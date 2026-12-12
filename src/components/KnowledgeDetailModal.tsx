@@ -22,13 +22,13 @@ export const KnowledgeDetailModal: React.FC = () => {
       onClick={closeKnowledgeModal}
     >
       <div
-        className="w-full max-w-2xl rounded-2xl border border-[#E5E5E3] bg-white overflow-hidden"
+        className="w-full max-w-3xl rounded-2xl border border-[#E5E5E3] bg-white overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between border-b border-[#E5E5E3] px-5 py-3.5 bg-[#FAFAFA]">
+        <div className="flex items-center justify-between border-b border-[#E5E5E3] px-6 py-4 bg-[#FAFAFA]">
           <div className="flex items-center gap-2 min-w-0">
-            <BookOpen className="w-4 h-4 text-[#DF5A2B] shrink-0" />
-            <span className="text-sm font-semibold text-[#18181B] truncate">
+            <BookOpen className="w-5 h-5 text-[#DF5A2B] shrink-0" />
+            <span className="text-[16px] font-semibold text-[#18181B] truncate">
               条文原文与版本详情
             </span>
           </div>
@@ -41,7 +41,7 @@ export const KnowledgeDetailModal: React.FC = () => {
           </button>
         </div>
 
-        <div className="p-5 max-h-[75vh] overflow-y-auto space-y-4 text-sm">
+        <div className="p-6 max-h-[78vh] overflow-y-auto space-y-5 text-[15px]">
           {refreshedNote && (
             <div className="rounded-lg bg-[#FFF4F0] border border-[#F5D0C5] px-3 py-2 text-xs text-[#DF5A2B]">
               {refreshedNote}
@@ -72,8 +72,8 @@ export const KnowledgeDetailModal: React.FC = () => {
                   </span>
                   <span className="text-xs text-[#16A34A] font-medium">{detail.versionLabel}</span>
                 </div>
-                <h3 className="text-base font-semibold text-[#18181B] leading-snug">{detail.title}</h3>
-                <div className="text-xs text-[#71717A] space-y-0.5">
+                <h3 className="text-[18px] font-semibold text-[#18181B] leading-snug">{detail.title}</h3>
+                <div className="text-[13.5px] text-[#71717A] space-y-1">
                   <div>发布机关：{detail.authority}</div>
                   <div>原文位置：{detail.originalLocation}</div>
                   <div>
@@ -83,33 +83,33 @@ export const KnowledgeDetailModal: React.FC = () => {
                 </div>
               </div>
 
-              <div className="space-y-1.5">
-                <div className="text-xs font-semibold text-[#18181B]">条文原文</div>
-                <div className="rounded-xl bg-[#F7F7F5] border border-[#E5E5E3] p-3.5 text-[13.5px] text-[#18181B] leading-relaxed">
+              <div className="space-y-2">
+                <div className="text-[14px] font-semibold text-[#18181B]">条文原文</div>
+                <div className="rounded-xl bg-[#F7F7F5] border border-[#E5E5E3] p-4 text-[15.5px] text-[#18181B] leading-8">
                   {detail.originalText}
                 </div>
               </div>
 
               {detail.majorCriterionSummary && (
-                <div className="rounded-xl bg-[#FEF2F2] border border-[#FECACA] p-3.5 text-xs text-[#B91C1C] leading-relaxed">
+                <div className="rounded-xl bg-[#FEF2F2] border border-[#FECACA] p-4 text-[14px] text-[#B91C1C] leading-relaxed">
                   <div className="font-semibold mb-1">适用边界与重大隐患判定提示</div>
                   {detail.majorCriterionSummary}
                 </div>
               )}
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="rounded-xl border border-[#E5E5E3] p-3.5 space-y-1.5">
-                  <div className="text-xs font-semibold text-[#18181B]">排查方法</div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div className="rounded-xl border border-[#E5E5E3] p-4 space-y-2">
+                  <div className="text-[14px] font-semibold text-[#18181B]">排查方法</div>
                   {detail.inspectionMethods.map((m, i) => (
-                    <div key={i} className="text-xs text-[#71717A] leading-relaxed">
+                    <div key={i} className="text-[14px] text-[#52525B] leading-relaxed">
                       {i + 1}. {m}
                     </div>
                   ))}
                 </div>
-                <div className="rounded-xl border border-[#E5E5E3] p-3.5 space-y-1.5">
-                  <div className="text-xs font-semibold text-[#DF5A2B]">易错点与避坑提示</div>
+                <div className="rounded-xl border border-[#E5E5E3] p-4 space-y-2">
+                  <div className="text-[14px] font-semibold text-[#DF5A2B]">易错点与避坑提示</div>
                   {detail.pitfalls.map((p, i) => (
-                    <div key={i} className="text-xs text-[#18181B] leading-relaxed">
+                    <div key={i} className="text-[14px] text-[#18181B] leading-relaxed">
                       • {p}
                     </div>
                   ))}

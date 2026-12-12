@@ -72,29 +72,29 @@ export const PcLedgerScreen: React.FC = () => {
   return (
     <div className="flex h-full overflow-hidden bg-white">
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
-        <header className="px-6 py-4 border-b border-[#E5E5E3] flex items-center justify-between gap-4 shrink-0">
+        <header className="px-7 py-5 border-b border-[#E5E5E3] flex items-center justify-between gap-4 shrink-0">
           <div>
-            <h1 className="text-[19px] font-semibold text-[#18181B]">治理台账</h1>
-            <p className="text-[12.5px] text-[#71717A] mt-0.5">
+            <h1 className="text-[22px] font-semibold text-[#18181B]">治理台账</h1>
+            <p className="text-[14px] text-[#71717A] mt-1">
               汇总检查单进度与确认成立的隐患治理情况
             </p>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-2.5 shrink-0">
             <button
               type="button"
               onClick={() => {
                 exportCasesToCsv(filtered, 'pc_governance_ledger');
                 showToast(`已导出 ${filtered.length} 张检查单 CSV`);
               }}
-              className="h-9 px-3.5 rounded-lg border border-[#E5E5E3] bg-white hover:bg-[#EFEFED] text-[12.5px] font-medium text-[#18181B] inline-flex items-center gap-1.5 cursor-pointer"
+              className="h-10 px-4 rounded-xl border border-[#E5E5E3] bg-white hover:bg-[#EFEFED] text-[14px] font-medium text-[#18181B] inline-flex items-center gap-1.5 cursor-pointer"
             >
-              <Download className="w-3.5 h-3.5 text-[#71717A]" />
+              <Download className="w-4 h-4 text-[#71717A]" />
               导出 CSV
             </button>
             <button
               type="button"
               onClick={() => startDirectDraft('confirmed')}
-              className="h-9 px-4 rounded-lg bg-[#DF5A2B] hover:bg-[#C94B20] text-white text-[12.5px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
+              className="h-10 px-4 rounded-xl bg-[#DF5A2B] hover:bg-[#C94B20] text-white text-[14px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
             >
               <FilePlus2 className="w-4 h-4" />
               直接登记已查明隐患
@@ -102,37 +102,37 @@ export const PcLedgerScreen: React.FC = () => {
           </div>
         </header>
 
-        <div className="flex-1 overflow-y-auto px-6 py-5 space-y-4">
-          <section className="space-y-1.5">
-            <div className="text-[11.5px] text-[#71717A] tabular-nums">
+        <div className="flex-1 overflow-y-auto px-7 py-6 space-y-5">
+          <section className="space-y-2">
+            <div className="text-[13.5px] text-[#71717A] tabular-nums">
               统计范围：{metrics.scopeLabel}
             </div>
-            <div className="grid grid-cols-2 lg:grid-cols-4 border border-[#E5E5E3] rounded-xl divide-x divide-[#E5E5E3] bg-white tabular-nums">
-              <div className="p-3.5">
-                <div className="text-[11.5px] text-[#71717A]">检查单办结率</div>
-                <div className="flex items-baseline gap-2 mt-1">
-                  <span className="text-[22px] font-semibold text-[#18181B]">
+            <div className="grid grid-cols-2 lg:grid-cols-4 border border-[#E5E5E3] rounded-2xl divide-x divide-[#E5E5E3] bg-white tabular-nums">
+              <div className="p-4">
+                <div className="text-[13.5px] text-[#71717A]">检查单办结率</div>
+                <div className="flex items-baseline gap-2 mt-1.5">
+                  <span className="text-[26px] font-semibold text-[#18181B]">
                     {metrics.caseClosureRatePct !== null ? `${metrics.caseClosureRatePct}%` : '—'}
                   </span>
-                  <span className="text-[12px] text-[#71717A]">
+                  <span className="text-[14px] text-[#71717A]">
                     {metrics.closedCases} / {metrics.totalCases} 单
                   </span>
                 </div>
               </div>
-              <div className="p-3.5">
-                <div className="text-[11.5px] text-[#71717A]">确认隐患闭环率</div>
-                <div className="flex items-baseline gap-2 mt-1">
-                  <span className="text-[22px] font-semibold text-[#16A34A]">
+              <div className="p-4">
+                <div className="text-[13.5px] text-[#71717A]">确认隐患闭环率</div>
+                <div className="flex items-baseline gap-2 mt-1.5">
+                  <span className="text-[26px] font-semibold text-[#16A34A]">
                     {metrics.hazardClosureRatePct !== null ? `${metrics.hazardClosureRatePct}%` : '—'}
                   </span>
-                  <span className="text-[12px] text-[#71717A]">
+                  <span className="text-[14px] text-[#71717A]">
                     {metrics.closedConfirmedItems} / {metrics.confirmedHazardItems} 项
                   </span>
                 </div>
               </div>
-              <div className="p-3.5">
-                <div className="text-[11.5px] text-[#71717A]">检查项分布（共 {metrics.totalItems} 项）</div>
-                <div className="text-[12.5px] text-[#18181B] mt-1.5 space-x-2">
+              <div className="p-4">
+                <div className="text-[13.5px] text-[#71717A]">检查项分布（共 {metrics.totalItems} 项）</div>
+                <div className="text-[14.5px] text-[#18181B] mt-2 space-x-2.5">
                   <span>
                     待核 <strong className="text-[#DF5A2B]">{metrics.pendingVerificationItems}</strong>
                   </span>
@@ -144,9 +144,9 @@ export const PcLedgerScreen: React.FC = () => {
                   </span>
                 </div>
               </div>
-              <div className="p-3.5">
-                <div className="text-[11.5px] text-[#71717A]">重大隐患与逾期</div>
-                <div className="text-[12.5px] text-[#18181B] mt-1.5 space-x-3">
+              <div className="p-4">
+                <div className="text-[13.5px] text-[#71717A]">重大隐患与逾期</div>
+                <div className="text-[14.5px] text-[#18181B] mt-2 space-x-3">
                   <span>
                     重大 <strong className="text-[#B91C1C]">{metrics.confirmedMajorItems}</strong> 项
                   </span>
@@ -160,7 +160,7 @@ export const PcLedgerScreen: React.FC = () => {
 
           {/* Filter Toolbar */}
           <section className="flex items-center justify-between gap-3 flex-wrap">
-            <div className="flex items-center gap-1.5 flex-wrap">
+            <div className="flex items-center gap-2 flex-wrap">
               {[
                 { k: 'all', l: '全部检查单' },
                 { k: 'pending_verify', l: '含待核查/补证' },
@@ -174,10 +174,10 @@ export const PcLedgerScreen: React.FC = () => {
                   onClick={() =>
                     setLedgerFilters((prev) => ({ ...prev, status: t.k as typeof prev.status }))
                   }
-                  className={`px-3 py-1.5 rounded-lg text-[12px] font-medium cursor-pointer ${
+                  className={`px-3.5 py-2 rounded-xl text-[14px] font-medium cursor-pointer ${
                     ledgerFilters.status === t.k
                       ? 'bg-[#18181B] text-white'
-                      : 'bg-white border border-[#E5E5E3] text-[#71717A] hover:text-[#18181B]'
+                      : 'bg-white border border-[#E5E5E3] text-[#52525B] hover:text-[#18181B]'
                   }`}
                 >
                   {t.l}
@@ -185,7 +185,7 @@ export const PcLedgerScreen: React.FC = () => {
               ))}
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2.5">
               <select
                 value={ledgerFilters.industry}
                 onChange={(e) =>
@@ -194,7 +194,7 @@ export const PcLedgerScreen: React.FC = () => {
                     industry: e.target.value as 'all' | IndustryKey,
                   }))
                 }
-                className="h-9 px-2.5 rounded-lg border border-[#E5E5E3] bg-white text-[12.5px]"
+                className="h-10 px-3 rounded-xl border border-[#E5E5E3] bg-white text-[14px]"
               >
                 <option value="all">全部行业</option>
                 {INDUSTRIES.map((i) => (
@@ -204,35 +204,35 @@ export const PcLedgerScreen: React.FC = () => {
                 ))}
               </select>
               <div className="relative">
-                <Search className="w-3.5 h-3.5 text-[#A1A1AA] absolute left-3 top-1/2 -translate-y-1/2" />
+                <Search className="w-4 h-4 text-[#A1A1AA] absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
                   value={ledgerFilters.query}
                   onChange={(e) => setLedgerFilters((prev) => ({ ...prev, query: e.target.value }))}
                   placeholder="搜单号、分项号、企业..."
-                  className="h-9 w-52 pl-8 pr-3 rounded-lg border border-[#E5E5E3] bg-[#FAFAFA] focus:bg-white text-[12.5px]"
+                  className="h-10 w-60 pl-9 pr-3.5 rounded-xl border border-[#E5E5E3] bg-[#FAFAFA] focus:bg-white text-[14px]"
                 />
               </div>
             </div>
           </section>
 
           {/* Table */}
-          <section className="border border-[#E5E5E3] rounded-xl overflow-hidden bg-white">
+          <section className="border border-[#E5E5E3] rounded-2xl overflow-x-auto bg-white">
             {filtered.length === 0 ? (
-              <div className="p-10 text-center text-[13px] text-[#71717A]">
+              <div className="p-12 text-center text-[15px] text-[#71717A]">
                 暂无符合条件的检查单
               </div>
             ) : (
-              <table className="w-full text-left border-collapse">
+              <table className="w-full min-w-[780px] text-left border-collapse">
                 <thead>
-                  <tr className="border-b border-[#E5E5E3] bg-[#FAFAFA] text-[12px] font-medium text-[#71717A]">
-                    <th className="py-2.5 px-4">检查单号与主体</th>
-                    <th className="py-2.5 px-4">企业与区域</th>
-                    <th className="py-2.5 px-4">检查项明细</th>
-                    <th className="py-2.5 px-4">整单状态</th>
-                    <th className="py-2.5 px-4 text-right">操作</th>
+                  <tr className="border-b border-[#E5E5E3] bg-[#FAFAFA] text-[13.5px] font-medium text-[#71717A]">
+                    <th className="py-3 px-4">检查单号与主体</th>
+                    <th className="py-3 px-4">企业与区域</th>
+                    <th className="py-3 px-4">检查项明细</th>
+                    <th className="py-3 px-4">整单状态</th>
+                    <th className="py-3 px-4 text-right">操作</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#E5E5E3] text-[12.5px]">
+                <tbody className="divide-y divide-[#E5E5E3] text-[14.5px]">
                   {filtered.map((c) => {
                     const selected = activeCase?.id === c.id;
                     const st = getCaseDisplayStatus(c, DEMO_TODAY);
@@ -244,22 +244,22 @@ export const PcLedgerScreen: React.FC = () => {
                           selected ? 'bg-[#FFF4F0]/60' : 'hover:bg-[#FAFAFA]'
                         }`}
                       >
-                        <td className="py-3 px-4 align-top">
-                          <div className="font-mono font-medium text-[#18181B] tabular-nums">{c.id}</div>
-                          <div className="text-[11px] text-[#71717A] mt-0.5">
+                        <td className="py-3.5 px-4 align-top">
+                          <div className="font-mono text-[14px] font-medium text-[#18181B] tabular-nums">{c.id}</div>
+                          <div className="text-[13px] text-[#71717A] mt-1">
                             {c.subjectMode === 'enterprise_internal' ? '企业内部巡查' : '监管检查'} · {c.industryLabel}
                           </div>
                         </td>
-                        <td className="py-3 px-4 align-top">
+                        <td className="py-3.5 px-4 align-top">
                           <div className="font-medium text-[#18181B]">{c.enterpriseName}</div>
-                          <div className="text-[11.5px] text-[#71717A] mt-0.5">{c.areaOrUnit}</div>
+                          <div className="text-[13.5px] text-[#71717A] mt-0.5">{c.areaOrUnit}</div>
                         </td>
-                        <td className="py-3 px-4 align-top space-y-1">
+                        <td className="py-3.5 px-4 align-top space-y-1.5">
                           {c.items.map((it) => (
-                            <div key={it.id} className="flex items-center gap-1.5 text-[12px]">
-                              <span className="font-mono text-[10.5px] text-[#71717A]">{it.seq}.</span>
+                            <div key={it.id} className="flex items-center gap-2 text-[14px]">
+                              <span className="font-mono text-[13px] text-[#71717A]">{it.seq}.</span>
                               <span
-                                className={`px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0 ${
+                                className={`px-2 py-0.5 rounded text-[12.5px] font-medium shrink-0 ${
                                   it.verificationStatus === 'confirmed'
                                     ? it.severity === 'major'
                                       ? 'bg-[#FEF2F2] text-[#B91C1C]'
@@ -279,13 +279,13 @@ export const PcLedgerScreen: React.FC = () => {
                                       ? '重复'
                                       : '待核查'}
                               </span>
-                              <span className="text-[#18181B] truncate max-w-[230px]">{it.title}</span>
+                              <span className="text-[#18181B] truncate max-w-[280px]">{it.title}</span>
                             </div>
                           ))}
                         </td>
-                        <td className="py-3 px-4 align-top">
+                        <td className="py-3.5 px-4 align-top">
                           <span
-                            className={`inline-flex px-2 py-0.5 rounded text-[11px] font-medium ${
+                            className={`inline-flex px-2.5 py-1 rounded-md text-[13px] font-medium ${
                               st.tone === 'emerald'
                                 ? 'bg-[#ECFDF5] text-[#16A34A]'
                                 : st.tone === 'crimson'
@@ -296,10 +296,10 @@ export const PcLedgerScreen: React.FC = () => {
                             {st.label}
                           </span>
                           {st.hasOverdue && (
-                            <div className="text-[11px] text-[#B91C1C] mt-1 font-medium">含逾期分项</div>
+                            <div className="text-[13px] text-[#B91C1C] mt-1 font-medium">含逾期分项</div>
                           )}
                         </td>
-                        <td className="py-3 px-4 align-top text-right">
+                        <td className="py-3.5 px-4 align-top text-right">
                           <button
                             type="button"
                             onClick={(e) => {
@@ -307,9 +307,9 @@ export const PcLedgerScreen: React.FC = () => {
                               setSelectedCaseId(c.id);
                               setPcRoute('workbench');
                             }}
-                            className="inline-flex items-center gap-1 text-[12.5px] font-medium text-[#DF5A2B] hover:underline cursor-pointer"
+                            className="inline-flex items-center gap-1 text-[14px] font-medium text-[#DF5A2B] hover:underline cursor-pointer whitespace-nowrap"
                           >
-                            进入核查工作台 <ArrowRight className="w-3.5 h-3.5" />
+                            进入核查工作台 <ArrowRight className="w-4 h-4" />
                           </button>
                         </td>
                       </tr>
@@ -322,23 +322,23 @@ export const PcLedgerScreen: React.FC = () => {
         </div>
       </div>
 
-      {/* Right Selected Case Quick Summary (Guaranteed strictly inside `filtered`!) */}
-      <aside className="w-[340px] shrink-0 border-l border-[#E5E5E3] bg-[#FAFAFA] flex flex-col overflow-hidden">
+      {/* Right Selected Case Quick Summary */}
+      <aside className="w-[396px] shrink-0 border-l border-[#E5E5E3] bg-[#FAFAFA] flex flex-col overflow-hidden">
         {!activeCase ? (
-          <div className="p-6 text-center text-[12.5px] text-[#71717A] my-auto">
+          <div className="p-6 text-center text-[14px] text-[#71717A] my-auto">
             当前筛选结果为空，无选中检查单。
           </div>
         ) : (
-          <div className="flex-1 overflow-y-auto p-4 space-y-3.5 text-[12.5px]">
-            <div className="space-y-1 border-b border-[#E5E5E3] pb-3">
-              <div className="font-mono text-[12px] font-semibold text-[#18181B]">{activeCase.id}</div>
-              <div className="font-semibold text-[14px] text-[#18181B]">{activeCase.enterpriseName}</div>
-              <div className="text-[12px] text-[#71717A]">{activeCase.areaOrUnit}</div>
-              <div className="text-[11.5px] text-[#71717A]">流转目标：{activeCase.routingTarget}</div>
+          <div className="flex-1 overflow-y-auto p-5 space-y-4 text-[14px]">
+            <div className="space-y-1.5 border-b border-[#E5E5E3] pb-4">
+              <div className="font-mono text-[13.5px] font-semibold text-[#18181B]">{activeCase.id}</div>
+              <div className="font-semibold text-[16px] text-[#18181B]">{activeCase.enterpriseName}</div>
+              <div className="text-[14px] text-[#52525B]">{activeCase.areaOrUnit}</div>
+              <div className="text-[13.5px] text-[#71717A]">流转目标：{activeCase.routingTarget}</div>
             </div>
 
-            <div className="space-y-2">
-              <div className="font-semibold text-[#18181B]">本单检查项（{activeCase.items.length}项）</div>
+            <div className="space-y-2.5">
+              <div className="font-semibold text-[15px] text-[#18181B]">本单检查项（{activeCase.items.length}项）</div>
               {activeCase.items.map((it) => {
                 const verLabel =
                   it.verificationStatus === 'confirmed'
@@ -367,14 +367,14 @@ export const PcLedgerScreen: React.FC = () => {
                           ? '整改中'
                           : '未入整改';
                 return (
-                  <div key={it.id} className="rounded-xl border border-[#E5E5E3] bg-white p-3 space-y-1">
-                    <div className="font-mono text-[11px] text-[#71717A]">{it.id}</div>
-                    <div className="font-medium text-[#18181B]">{it.title}</div>
-                    <div className="text-[11.5px] text-[#71717A]">
+                  <div key={it.id} className="rounded-xl border border-[#E5E5E3] bg-white p-3.5 space-y-1.5">
+                    <div className="font-mono text-[13px] text-[#71717A]">{it.id}</div>
+                    <div className="font-medium text-[14.5px] text-[#18181B] leading-snug">{it.title}</div>
+                    <div className="text-[13px] text-[#71717A]">
                       {verLabel} ｜ {sevLabel} ｜ {govLabel}
                     </div>
                     {it.missingConditions.length > 0 && (
-                      <div className="text-[11px] text-[#B91C1C]">待补：{it.missingConditions[0]}</div>
+                      <div className="text-[13px] text-[#B91C1C]">待补：{it.missingConditions[0]}</div>
                     )}
                   </div>
                 );
@@ -384,7 +384,7 @@ export const PcLedgerScreen: React.FC = () => {
             <button
               type="button"
               onClick={() => setPcRoute('workbench')}
-              className="w-full h-10 rounded-xl bg-[#DF5A2B] hover:bg-[#C94B20] text-white text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              className="w-full h-11 rounded-xl bg-[#DF5A2B] hover:bg-[#C94B20] text-white text-[15px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
             >
               进入核查工作台 <ArrowRight className="w-4 h-4" />
             </button>
@@ -402,14 +402,14 @@ export const PcWorkbenchScreen: React.FC = () => {
   return (
     <div className="flex h-full overflow-hidden bg-white">
       {/* Left Case Selector Column */}
-      <div className="w-[290px] shrink-0 border-r border-[#E5E5E3] bg-[#FAFAFA] flex flex-col">
-        <div className="p-4 border-b border-[#E5E5E3] bg-white">
-          <h2 className="text-[14.5px] font-semibold text-[#18181B]">检查事项</h2>
-          <p className="text-[11.5px] text-[#71717A] mt-0.5">
+      <div className="w-[330px] shrink-0 border-r border-[#E5E5E3] bg-[#FAFAFA] flex flex-col">
+        <div className="p-5 border-b border-[#E5E5E3] bg-white">
+          <h2 className="text-[16.5px] font-semibold text-[#18181B]">检查事项</h2>
+          <p className="text-[13.5px] text-[#71717A] mt-1">
             选择检查单，逐项开展核查与复查跟进
           </p>
         </div>
-        <div className="flex-1 overflow-y-auto p-3 space-y-2">
+        <div className="flex-1 overflow-y-auto p-3.5 space-y-2.5">
           {cases.map((c) => {
             const active = activeCase?.id === c.id;
             const st = getCaseDisplayStatus(c, DEMO_TODAY);
@@ -418,18 +418,18 @@ export const PcWorkbenchScreen: React.FC = () => {
                 key={c.id}
                 type="button"
                 onClick={() => setSelectedCaseId(c.id)}
-                className={`w-full text-left p-3 rounded-xl border transition-colors cursor-pointer space-y-1 ${
+                className={`w-full text-left p-3.5 rounded-xl border transition-colors cursor-pointer space-y-1.5 ${
                   active
                     ? 'border-[#DF5A2B] bg-[#FFF4F0]'
                     : 'border-[#E5E5E3] bg-white hover:bg-[#F7F7F5]'
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono text-[11px] text-[#71717A]">{c.id}</span>
-                  <span className="text-[10.5px] font-medium text-[#DF5A2B]">{st.label}</span>
+                  <span className="font-mono text-[13px] text-[#71717A]">{c.id}</span>
+                  <span className="text-[12.5px] font-medium text-[#DF5A2B]">{st.label}</span>
                 </div>
-                <div className="text-[13px] font-semibold text-[#18181B] truncate">{c.enterpriseName}</div>
-                <div className="text-[11.5px] text-[#71717A] truncate">
+                <div className="text-[15px] font-semibold text-[#18181B] truncate">{c.enterpriseName}</div>
+                <div className="text-[13.5px] text-[#71717A] truncate">
                   {c.areaOrUnit} · {c.items.length}项
                 </div>
               </button>
@@ -439,15 +439,15 @@ export const PcWorkbenchScreen: React.FC = () => {
       </div>
 
       {/* Right Full Per-Item Review & Recheck Workspace */}
-      <div className="flex-1 overflow-y-auto bg-[#F7F7F5] p-6">
+      <div className="flex-1 overflow-y-auto bg-[#F7F7F5] p-7">
         {!activeCase ? (
-          <div className="text-center text-[13px] text-[#71717A] py-20">暂无可核查的检查单</div>
+          <div className="text-center text-[15px] text-[#71717A] py-20">暂无可核查的检查单</div>
         ) : (
-          <div className="max-w-[960px] mx-auto">
+          <div className="max-w-[1160px] mx-auto">
             <CaseItemReviewPanel
               key={activeCase.id}
               targetCase={activeCase}
-              actorName="张工（PC端专业复核员）"
+              actorName="张工（专业复核员）"
             />
           </div>
         )}

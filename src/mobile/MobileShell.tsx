@@ -32,9 +32,9 @@ export const MobileShell: React.FC = () => {
   };
 
   return (
-    <div className="flex flex-col items-center justify-center py-4 px-3 min-h-[calc(100vh-48px)] bg-[#EFEFED]">
+    <div className="flex flex-col items-center justify-center py-4 px-3 min-h-[calc(100vh-56px)] bg-[#EFEFED]">
       {/* 390px Logical Mobile Viewport */}
-      <div className="w-full max-w-[390px] h-[820px] max-h-[calc(100vh-84px)] bg-[#F7F7F5] rounded-[28px] border border-[#D4D4D2] overflow-hidden flex flex-col relative">
+      <div className="w-full max-w-[390px] h-[820px] max-h-[calc(100vh-92px)] bg-[#F7F7F5] rounded-[28px] border border-[#D4D4D2] overflow-hidden flex flex-col relative">
         <div className="flex-1 overflow-y-auto no-scrollbar relative">{renderScreen()}</div>
 
         {mobileRoute !== 'case_detail' && (
@@ -65,14 +65,14 @@ export const MobileShell: React.FC = () => {
                   }`}
                 >
                   <div className="relative">
-                    <Icon className="w-4 h-4" />
+                    <Icon className="w-4.5 h-4.5" />
                     {tab.badge > 0 && (
-                      <span className="absolute -top-1 -right-2 min-w-[14px] h-[14px] px-0.5 rounded-full bg-[#DF5A2B] text-white text-[9px] font-semibold flex items-center justify-center tabular-nums">
+                      <span className="absolute -top-1 -right-2 min-w-[16px] h-[16px] px-1 rounded-full bg-[#DF5A2B] text-white text-[10px] font-semibold flex items-center justify-center tabular-nums">
                         {tab.badge}
                       </span>
                     )}
                   </div>
-                  <span className="text-[10.5px] font-medium mt-0.5">{tab.label}</span>
+                  <span className="text-[12px] font-medium mt-0.5">{tab.label}</span>
                 </button>
               );
             })}
