@@ -21,7 +21,7 @@ const WorkspaceApp: React.FC = () => {
             安巡智查 × 矿安智查
           </span>
           <span className="hidden lg:inline text-[11.5px] text-[#71717A] truncate tabular-nums">
-            同浏览器演示数据共享 · 检查单 {metrics.closedCases}/{metrics.totalCases} 办结 · 确认隐患 {metrics.confirmedHazardItems} 项
+            本地演示 · 检查单 {metrics.closedCases}/{metrics.totalCases} 办结 · 确认隐患 {metrics.confirmedHazardItems} 项
           </span>
         </div>
 
@@ -48,7 +48,7 @@ const WorkspaceApp: React.FC = () => {
             }`}
           >
             <Smartphone className="w-3.5 h-3.5 shrink-0" />
-            <span>移动端 · 安巡智查 (390px)</span>
+            <span>手机端 · 安巡智查</span>
           </button>
         </div>
 
@@ -56,10 +56,10 @@ const WorkspaceApp: React.FC = () => {
           type="button"
           onClick={resetDemoData}
           className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#E5E5E3] bg-white hover:bg-[#EFEFED] text-[12px] text-[#71717A] hover:text-[#18181B] cursor-pointer whitespace-nowrap shrink-0"
-          title="彻底重置所有演示数据、缓存、草稿与筛选条件"
+          title="重置演示数据"
         >
           <RotateCcw className="w-3.5 h-3.5" />
-          <span className="hidden md:inline">彻底重置演示</span>
+          <span className="hidden md:inline">重置数据</span>
         </button>
       </div>
 

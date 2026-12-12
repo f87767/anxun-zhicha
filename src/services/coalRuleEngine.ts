@@ -74,7 +74,7 @@ export function evaluateCoalProductionWindow(input: CoalWindowInput): CoalWindow
         ...(octOutput === null ? ['10月产量尚未补充（旧版按单月判定，但仍需补齐完整台账）'] : []),
       ],
       dataSources: [
-        `虚构演示档案 · 核定年产能 ${ratedAnnualCapacity} 万吨`,
+        `企业档案 · 核定年产能 ${ratedAnnualCapacity} 万吨`,
         '依据：应急管理部令第4号（2020年12月发布，2021年1月1日施行）',
       ],
     };
@@ -113,12 +113,12 @@ export function evaluateCoalProductionWindow(input: CoalWindowInput): CoalWindow
   const missingFacts: string[] = [];
   if (!capacityUnchanged) missingFacts.push('需确认 2026年8—10月 期间核定年产能是否发生变更');
   if (!caliberVerified) missingFacts.push('需核实各月自产原煤口径（剔除外购煤、库存调整）');
-  if (augOutput === null) missingFacts.push('缺少 2026年8月 自产原煤产量（严禁按零处理）');
-  if (sepOutput === null) missingFacts.push('缺少 2026年9月 自产原煤产量（严禁按零处理）');
-  if (octOutput === null) missingFacts.push('缺少 2026年10月 自产原煤产量（严禁按零处理，亦不得仅因9月超过30万吨直接判定）');
+  if (augOutput === null) missingFacts.push('缺少 2026年8月 自产原煤产量');
+  if (sepOutput === null) missingFacts.push('缺少 2026年9月 自产原煤产量');
+  if (octOutput === null) missingFacts.push('缺少 2026年10月 自产原煤产量，补充后方可按连续三个自然月合计判断');
 
   const dataSources = [
-    `虚构样例：清河井工煤矿（核定年产能 ${ratedAnnualCapacity} 万吨，期间未变，口径已核实）`,
+    `清河煤矿（井工）· 核定年产能 ${ratedAnnualCapacity} 万吨（期间未变，产量口径已核实）`,
     `2026年8月：${augOutput !== null ? `${augOutput} 万吨（调度月报 QH-2026-08）` : '待补充'}`,
     `2026年9月：${sepOutput !== null ? `${sepOutput} 万吨（调度月报 QH-2026-09）` : '待补充'}`,
     `2026年10月：${octOutput !== null ? `${octOutput} 万吨（调度月报 QH-2026-10）` : '未知 / 待补充'}`,
@@ -137,9 +137,9 @@ export function evaluateCoalProductionWindow(input: CoalWindowInput): CoalWindow
       totalValue: null,
       status: 'missing_data',
       conclusion:
-        '【尚不能确认构成重大事故隐患】按 2026年7月1日起施行的应急管理部令第21号，井工煤矿季度超能力按连续三个自然月合计超过核定年产能 30%（即 90.0 万吨）判定。当前 10 月产量未知，既不能按零处理，也不能仅凭 9 月单月 31.2 万吨超过 30 万吨直接判定，请先补充 10 月核实产量。',
+        '尚不能确认构成重大事故隐患：按 2026年7月1日起施行的应急管理部令第21号，井工煤矿季度超能力按连续三个自然月合计超过核定年产能 30%（90.0 万吨）判定。当前 10 月产量未知，不能按零计入，也不能仅以 9 月单月 31.2 万吨超过 30 万吨直接判定，请先补充 10 月核实产量。',
       scopeBoundaryNote:
-        '当前处于纯咨询分析阶段，未创建任何检查单或隐患记录；仅针对 2026年8—10月 窗口及该项条件核对，不推导全年合规。',
+        '仅针对 2026年8—10月 连续三个自然月窗口及该项条件核对，不推导全年合规。',
       calculationSteps: [
         `1. 查询日期 ${queryDate} ≥ 2026-07-01，适用应急管理部令第21号第四条第一项（井工煤矿连续三个自然月 > 核定产能 30%）。`,
         `2. 窗口阈值：${ratedAnnualCapacity} × 30% = ${thresholdValue} 万吨。`,
@@ -166,7 +166,7 @@ export function evaluateCoalProductionWindow(input: CoalWindowInput): CoalWindow
       thresholdFormula: `井工煤矿连续三个自然月阈值 = ${ratedAnnualCapacity} × 30% = ${thresholdValue} 万吨`,
       totalValue,
       status: 'exceeds_threshold',
-      conclusion: `【本窗口超过该项阈值】2026年8—10月三个自然月合计产量 ${totalValue} 万吨，超过核定年产能 30% 阈值（${thresholdValue} 万吨）计 ${diffValue} 万吨。在口径已核实且产能未变前提下，已触及第21号令第四条第一项条件，建议进入专业复核（当前仅咨询，未自动建单）。`,
+      conclusion: `本窗口超过该项阈值：2026年8—10月三个自然月合计产量 ${totalValue} 万吨，超过核定年产能 30% 阈值（${thresholdValue} 万吨）计 ${diffValue} 万吨。在口径已核实且产能未变前提下，已触及第21号令第四条第一项条件，建议提交专业复核。`,
       scopeBoundaryNote:
         '本结论仅针对 2026年8—10月 这一连续三个自然月窗口及“井工煤矿季度超 30%”单项条件；历史产量超限事实须通过原始计量凭证与产能治理材料核查，不可用整改照片抹去。',
       calculationSteps: [
@@ -190,7 +190,7 @@ export function evaluateCoalProductionWindow(input: CoalWindowInput): CoalWindow
       thresholdFormula: `井工煤矿连续三个自然月阈值 = ${ratedAnnualCapacity} × 30% = ${thresholdValue} 万吨（判定条件为“超过”，不含等于）`,
       totalValue,
       status: 'at_threshold',
-      conclusion: `【正好等于阈值，未超过该窗口阈值】2026年8—10月合计产量正好为 ${totalValue} 万吨，等于核定年产能 30%（${thresholdValue} 万吨）。按标准“超过 30%”的严格边界，本窗口尚未超过该项阈值，但已压线，建议重点关注后续月份及口径复核。`,
+      conclusion: `正好等于阈值，未超过：2026年8—10月合计产量为 ${totalValue} 万吨，等于核定年产能 30%（${thresholdValue} 万吨）。按标准“超过 30%”的条件，本窗口未超过该项阈值，但已压线，建议重点关注后续月份及口径复核。`,
       scopeBoundaryNote:
         '仅就 2026年8—10月 窗口及该项季度条件给出未超限结论，不能推导全年或其他相邻三个自然月窗口（如 9—11月）合规。',
       calculationSteps: [
@@ -213,7 +213,7 @@ export function evaluateCoalProductionWindow(input: CoalWindowInput): CoalWindow
     thresholdFormula: `井工煤矿连续三个自然月阈值 = ${ratedAnnualCapacity} × 30% = ${thresholdValue} 万吨`,
     totalValue,
     status: 'within_threshold',
-    conclusion: `【未超过该窗口阈值】2026年8—10月合计产量 ${totalValue} 万吨，低于核定年产能 30% 阈值（${thresholdValue} 万吨）计 ${diffValue} 万吨，按第21号令第四条第一项该窗口未超过季度超能力阈值。`,
+    conclusion: `未超过该窗口阈值：2026年8—10月合计产量 ${totalValue} 万吨，低于核定年产能 30% 阈值（${thresholdValue} 万吨）计 ${diffValue} 万吨，按第21号令第四条第一项该窗口未超过季度超能力阈值。`,
     scopeBoundaryNote:
       '本结论仅适用于 2026年8—10月 连续三个自然月窗口及该项季度条件，不能推导全年原煤产量（110% 红线）或其他窗口合规。',
     calculationSteps: [

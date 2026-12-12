@@ -390,7 +390,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       industry: ind,
       enterpriseId: ent.id,
       enterpriseName: ent.name,
-      areaOrUnit: ind === 'coal' ? '生产调度口径核查窗口' : '2号车间',
+      areaOrUnit: ind === 'coal' ? '生产调度核查窗口' : '2号车间',
       locationNote: ent.address,
       inspectorName: '陈志明（巡查员）',
       responsibleContact: ent.contact,
@@ -525,7 +525,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setReturnToDraftAfterQuery(false);
     if (platform === 'mobile') setMobileRoute('intake');
     else setPcRoute('intake');
-    showToast(`已由咨询 ${consultation.id} 创建录入草稿 ${draftId}（草稿未提交前不影响任何统计）`);
+    showToast(`已由咨询 ${consultation.id} 创建草稿 ${draftId}`);
   };
 
   /** Internal helper to commit a validated IntakeDraft into a formal InspectionCase (with idempotency check) */
@@ -554,7 +554,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       let exclusionOrDuplicateReason: string | undefined;
       if (!dItem.adopted && dItem.linkedExistingItemId) {
         verificationStatus = 'duplicate';
-        exclusionOrDuplicateReason = `关联已有事项 ${dItem.linkedExistingItemId}，不重复计数`;
+        exclusionOrDuplicateReason = `已归并至已有事项 ${dItem.linkedExistingItemId}`;
       } else if (!dItem.adopted) {
         verificationStatus = 'excluded';
         exclusionOrDuplicateReason = dItem.excludedReason || '录入时人工排除';
@@ -604,7 +604,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 ? '录入时排除线索'
                 : verificationStatus === 'duplicate'
                   ? '录入时归并重复事项'
-                  : '登记为待核查线索（未默认一般隐患）',
+                  : '登记待核查',
             detail:
               exclusionOrDuplicateReason ||
               (isConfirmed
@@ -669,7 +669,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       setActiveDraft(null);
       setReturnToDraftAfterQuery(false);
-      showToast('当前为模拟弱网模式，已完整暂存原企业与全部分项至离线队列（未改变统计）');
+      showToast('当前离线，已暂存至本地待同步队列');
       if (platform === 'mobile') setMobileRoute('profile');
       return null;
     }
@@ -677,9 +677,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const created = commitDraftToCase(activeDraft);
     setActiveDraft(null);
     setReturnToDraftAfterQuery(false);
-    showToast(
-      `已正式提交检查单 ${created.id}（含 ${created.items.length} 个独立分项，${created.generateNotice ? '已生成模拟内部告知单' : '未生成告知单'}）`,
-    );
+    showToast(`已提交检查单 ${created.id}（共 ${created.items.length} 项）`);
     if (platform === 'mobile') setMobileRoute('case_detail');
     else setPcRoute('workbench');
     return created;
@@ -696,7 +694,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const entry = offlineQueue.find((q) => q.clientDraftId === clientDraftId);
     if (!entry) return;
     if (entry.syncedCaseId || cases.some((c) => c.sourceClientDraftId === clientDraftId)) {
-      showToast('该离线草稿已补传完成，已自动防重，不会重复建单');
+      showToast('该离线记录已完成同步，无需重复提交');
       return;
     }
     const created = commitDraftToCase(entry.draft);
@@ -705,7 +703,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         q.clientDraftId === clientDraftId ? { ...q, syncedCaseId: created.id } : q,
       ),
     );
-    showToast(`离线记录已原样补传为 ${created.id}（保留原企业与全部 ${created.items.length} 项）`);
+    showToast(`离线记录已同步，生成检查单 ${created.id}`);
   };
 
   /** Independent per-item verification & severity override (PC or Mobile) */
@@ -799,10 +797,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                     verificationStatus === 'confirmed'
                       ? `核查成立（${finalSeverity === 'major' ? '重大事故隐患' : '一般隐患'}）`
                       : verificationStatus === 'excluded'
-                        ? '核查排除（不计入确认隐患）'
+                        ? '排除线索'
                         : verificationStatus === 'duplicate'
-                          ? '标记重复线索（不重复计数）'
-                          : '退回补证（待核查）',
+                          ? '标记重复'
+                          : '要求补证',
                   detail: `${reason}${newBasis ? `；依据：${newBasis}` : ''}`,
                 },
               ],
@@ -881,8 +879,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                   action: milestone === 'notified' ? '记录已通知整改' : '记录已签收通知',
                   detail:
                     milestone === 'signed'
-                      ? '责任方已签收整改通知（签收不等同已完成整改，仍需提交整改反馈并经复查通过）'
-                      : '已向整改责任人发出内部整改通知',
+                      ? '责任方已签收整改通知'
+                      : '已发出整改通知',
                 },
               ],
             };
@@ -890,7 +888,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         };
       }),
     );
-    showToast(milestone === 'signed' ? '已记录签收（签收不会自动完成整改）' : '已记录通知状态');
+    showToast(milestone === 'signed' ? '已记录签收' : '已记录通知');
   };
 
   const submitItemRectification = (
@@ -946,7 +944,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     // STRICT GUARD: Pending verification items CANNOT be directly verified/closed!
     if (targetItem.verificationStatus !== 'confirmed') {
-      showToast('待核查/需补证分项禁止直接核销，请先核实事实决定成立或排除');
+      showToast('请先完成本项核查确认，再进行复查核销');
       return;
     }
 
@@ -986,11 +984,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (passed) {
       showToast(
         caseClosedAfter
-          ? `分项 ${itemId} 复查通过，全部分项均已处置完毕，整单 ${caseId} 正式办结`
-          : `分项 ${itemId} 已复查通过（该单仍有其他未结分项，整单保持未办结）`,
+          ? `分项 ${itemId} 复查通过，整单 ${caseId} 已办结`
+          : `分项 ${itemId} 已复查通过（该单仍有其他待处理项）`,
       );
     } else {
-      showToast(`分项 ${itemId} 已逐项退回重改，不影响同单其他已通过分项`);
+      showToast(`分项 ${itemId} 已退回重改`);
     }
   };
 
@@ -998,9 +996,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const { detail, refreshedSnapshot } = await getKnowledgeDetail({ snapshot, ref }, fallbackQuery);
     setKnowledgeModal({
       detail,
-      refreshedNote: refreshedSnapshot
-        ? `原引用快照已过期，已自动重新检索并切换至最新快照 ${refreshedSnapshot}`
-        : undefined,
+      refreshedNote: refreshedSnapshot ? '条文版本已自动更新为最新内容' : undefined,
     });
   };
 
@@ -1034,7 +1030,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setSelectedEnterpriseId(FICTIONAL_ENTERPRISES[1].id);
     setKnowledgeModal(null);
     setPreviewNoticeCaseId(null);
-    showToast('已彻底清空缓存、草稿、旧会话与筛选条件，恢复一致的演示基线');
+    showToast('演示数据已重置');
   };
 
   return (

@@ -29,7 +29,7 @@ export const KnowledgeDetailModal: React.FC = () => {
           <div className="flex items-center gap-2 min-w-0">
             <BookOpen className="w-4 h-4 text-[#DF5A2B] shrink-0" />
             <span className="text-sm font-semibold text-[#18181B] truncate">
-              条文原文与版本溯源（POST /api/v1/search/detail）
+              条文原文与版本详情
             </span>
           </div>
           <button
@@ -53,7 +53,7 @@ export const KnowledgeDetailModal: React.FC = () => {
               <AlertTriangle className="w-5 h-5 text-[#DF5A2B] mx-auto" />
               <div className="text-sm font-semibold text-[#18181B]">未在知识库中找到该引用原文</div>
               <p className="text-xs text-[#71717A]">
-                当前知识引擎样例库无此条文快照，系统不编造原文，请核对官方正式文本。
+                暂未检索到对应条文原文，请核对官方正式文本。
               </p>
             </div>
           ) : (
@@ -77,11 +77,8 @@ export const KnowledgeDetailModal: React.FC = () => {
                   <div>发布机关：{detail.authority}</div>
                   <div>原文位置：{detail.originalLocation}</div>
                   <div>
-                    适用对象与期间：{detail.applicableScope}（施行自 {detail.effectiveFrom}
-                    {detail.effectiveUntil ? ` 至 ${detail.effectiveUntil}` : ' 起'}）
-                  </div>
-                  <div className="font-mono text-[11px] text-[#A1A1AA]">
-                    snapshot: {detail.snapshot} · ref: {detail.ref}
+                    适用对象与期间：{detail.applicableScope}（自 {detail.effectiveFrom}
+                    {detail.effectiveUntil ? ` 至 ${detail.effectiveUntil}` : ' 起施行'}）
                   </div>
                 </div>
               </div>

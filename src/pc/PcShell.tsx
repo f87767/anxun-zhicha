@@ -85,40 +85,40 @@ export const PcShell: React.FC = () => {
             </div>
           </div>
           <div className="text-[11px] text-[#71717A] pt-1">
-            当前主体：{subjectMode === 'enterprise_internal' ? '企业内部巡查复核' : '监管检查演示'}
+            当前模式：{subjectMode === 'enterprise_internal' ? '企业内部巡查' : '监管检查（演示）'}
           </div>
         </div>
 
         <nav className="flex-1 p-2.5 space-y-4 overflow-y-auto">
           <div className="space-y-1">
             <div className="px-3 text-[10.5px] font-semibold text-[#A1A1AA] uppercase tracking-wider">
-              业务 A · 独立查询
+              法规与排查咨询
             </div>
-            {navBtn('query', '隐患与法规查询', Search)}
+            {navBtn('query', '法规与隐患查询', Search)}
           </div>
 
           <div className="space-y-1">
             <div className="px-3 text-[10.5px] font-semibold text-[#A1A1AA] uppercase tracking-wider">
-              业务 B · 录入与核查
+              隐患登记与核查
             </div>
-            {navBtn('intake', '隐患录入草稿', FilePlus2, activeDraft ? 1 : 0)}
+            {navBtn('intake', '隐患登记', FilePlus2, activeDraft ? 1 : 0)}
             {navBtn('workbench', '核查工作台', SlidersHorizontal, metrics.pendingVerificationItems)}
-            {navBtn('ledger', '治理台账与统计', ClipboardList, metrics.confirmedHazardItems)}
+            {navBtn('ledger', '治理台账', ClipboardList, metrics.confirmedHazardItems)}
           </div>
 
           <div className="space-y-1">
             <div className="px-3 text-[10.5px] font-semibold text-[#A1A1AA] uppercase tracking-wider">
-              共享数据与依据
+              资料与依据
             </div>
-            {navBtn('enterprise', '企业档案（按需）', Database)}
+            {navBtn('enterprise', '企业档案', Database)}
             {navBtn('knowledge', '专业知识库', BookOpen)}
           </div>
         </nav>
 
         <div className="p-3.5 border-t border-[#E5E5E3] space-y-1.5 text-[11px] text-[#71717A]">
           <div className="rounded-lg border border-[#E5E5E3] bg-white px-2.5 py-2 space-y-0.5">
-            <div className="font-medium text-[#18181B]">同浏览器演示状态共享</div>
-            <div>手机与电脑视图读取同一份本地演示状态，非真实跨设备联网同步。</div>
+            <div className="font-medium text-[#18181B]">本地演示版</div>
+            <div>数据暂存于当前浏览器，手机与电脑视图即时联动。</div>
           </div>
         </div>
       </aside>

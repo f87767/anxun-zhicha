@@ -46,20 +46,20 @@ export async function runSimulatedConsultation(
       : null;
 
   let enterpriseLookupStatus: ConsultationRecord['enterpriseLookupStatus'] = 'disabled';
-  let enterpriseLookupNote = '已关闭企业档案联查，仅依据通用法规与您提供的信息作答。';
+  let enterpriseLookupNote = '未开启企业档案联查，仅按通用法规与当前描述作答。';
   if (params.useEnterpriseArchive) {
     if (!params.enterpriseId) {
       enterpriseLookupStatus = 'not_found';
-      enterpriseLookupNote = '当前未选择具体企业（查法规/查方法不强制选企业）。';
+      enterpriseLookupNote = '未选择具体企业，按通用法规口径作答。';
     } else if (!matchedEnt) {
       enterpriseLookupStatus = 'not_found';
-      enterpriseLookupNote = '未在模拟企业档案库中查到该企业记录，不编造任何历史台账。';
+      enterpriseLookupNote = '未查到该企业建档记录。';
     } else if (matchedEnt.hasConflictDemo) {
       enterpriseLookupStatus = 'conflict';
       enterpriseLookupNote = matchedEnt.conflictDescription || '企业档案材料存在矛盾，需人工核对原件。';
     } else {
       enterpriseLookupStatus = 'matched';
-      enterpriseLookupNote = `已读取虚构演示档案 ${matchedEnt.archiveCode}（${matchedEnt.name}）。`;
+      enterpriseLookupNote = `已关联企业档案 ${matchedEnt.archiveCode}（${matchedEnt.name}）。`;
     }
   }
 
@@ -172,7 +172,7 @@ export async function runSimulatedConsultation(
       sampleId: 'sample_dust_method',
       evidenceRefs: [],
       conciseAnswer:
-        '检查金属抛光企业前，应先辨识打磨物料（如铝、镁等）是否属于可燃爆粉尘。若属于粉尘爆炸危险场所，须对照《工贸企业重大事故隐患判定标准》（应急管理部令第10号）第十一条，重点核查建筑结构、除尘系统控爆与锁气卸灰、防爆电气及班后粉尘清扫落实情况，并同步调阅制度、辨识清单、除尘设计验收和清扫记录。下方已生成待查清单（仅用于查前准备，不统计为已发现隐患）。',
+        '检查金属抛光企业前，应先辨识打磨物料（如铝、镁等）是否属于可燃爆粉尘。若属于粉尘爆炸危险场所，须对照《工贸企业重大事故隐患判定标准》（应急管理部令第10号）第十一条，重点核查建筑结构、除尘系统控爆与锁气卸灰、防爆电气及班后粉尘清扫落实情况，并同步调阅制度、辨识清单、除尘设计验收和清扫记录。下方已整理待查清单供现场核对。',
       applicableScopeAndPeriod: `${detail?.applicableScope || '存在粉尘爆炸危险的工贸企业'} · ${detail?.versionLabel || '现行有效'}`,
       citations: detail
         ? [
@@ -237,19 +237,19 @@ export async function runSimulatedConsultation(
       const customEv: EvidenceRef = {
         id: `ev-custom-${Date.now()}`,
         type: 'photo',
-        label: '用户自定义上传照片（未接入真实视觉识别）',
+        label: '已上传现场照片',
         url: params.customPhotoUrl,
         capturedAt: `今天 ${hhmm}`,
         isDemoSample: false,
         isCustomUpload: true,
-        sourceNote: '当前未接入真实视觉识别模型，系统不套用内置样例结论，请人工记录现场事实',
+        sourceNote: '暂不支持自动识图，请人工记录画面可见事实',
       };
       return {
         id,
         createdAt: `今天 ${hhmm}`,
         category: 'photo',
         industry: params.industry,
-        queryText: params.queryText || '自定义图片看图咨询',
+        queryText: params.queryText || '现场照片咨询',
         queryDate: params.queryDate,
         useEnterpriseArchive: params.useEnterpriseArchive,
         enterpriseId: params.enterpriseId,
@@ -258,23 +258,23 @@ export async function runSimulatedConsultation(
         sampleId: 'custom',
         evidenceRefs: [customEv],
         conciseAnswer:
-          '【未接入真实视觉识别能力 · 待人工补充】您上传了自定义图片。系统不会套用内置车间样例的“出口堵塞/灭火器”答案，也不会编造法规依据。请先人工描述画面中可确认的现场事实，再按需检索法规或转为人工录入草稿。',
-        applicableScopeAndPeriod: '待人工明确现场情景与适用行业后匹配具体法规版本',
+          '当前环境暂未接通自动识图能力，无法直接解析自定义图片内容。请先人工描述画面中可确认的现场情况，再检索适用法规或转为检查草稿留存。',
+        applicableScopeAndPeriod: '待补充现场情景与适用行业后匹配对应法规',
         citations: [],
         knownFacts: [
           {
             id: 'kf-custom-1',
-            text: '已接收 1 张用户自定义图片（可随草稿一并留存为现场证据）',
+            text: '已接收 1 张现场照片（转入检查时可一并作为证据保存）',
             kind: 'verified_fact',
             sourceLabel: '用户上传',
           },
         ],
         missingConditions: [
-          '当前前端演示环境未接通真实视觉模型，需人工补充画面可见事实',
-          '需人工明确检查场所、涉及设备/通道及待核查的具体条件',
+          '请人工补充照片中的场所位置、可见问题与现场情况',
+          '需明确适用行业及待核查的具体条件',
         ],
-        inspectionMethods: ['请结合现场实际拍摄多角度照片（全景定位 + 关键部位近景），并按行业在知识库检索对应条文。'],
-        pitfalls: ['不得将模拟样例的识别结果套用到真实自定义图片中。'],
+        inspectionMethods: ['建议拍摄全景定位图与关键部位近景图，并按行业在知识库检索对应条文。'],
+        pitfalls: ['请以现场实测与近景证据为准，避免仅凭远景推断。'],
         illustrativeCases: [],
         rectificationAndRecheckAdvice: ['请先人工核实事实并补充依据后再决定是否立项整改。'],
         preCheckList: [],
@@ -290,11 +290,11 @@ export async function runSimulatedConsultation(
     const sampleEv: EvidenceRef = {
       id: 'ev-sample-exit-photo',
       type: 'photo',
-      label: '【内置样例 A】车间东侧安全出口全景图',
+      label: '车间东侧安全出口全景图（示例照片）',
       url: '/images/workshop-before.jpg',
       capturedAt: `今天 ${hhmm}`,
       isDemoSample: true,
-      sourceNote: '内置标注样例图片（仅本样例启用模拟看图拆解，不代表真实视觉模型）',
+      sourceNote: '示例全景照片，用于展示画面可见事实与待核查缺口的区分',
     };
 
     return {
@@ -311,8 +311,8 @@ export async function runSimulatedConsultation(
       sampleId: 'sample_exit_photo',
       evidenceRefs: [sampleEv],
       conciseAnswer:
-        '【内置样例模拟看图咨询 · 未建单】画面中可观察到两处需关注线索：① 绿色安全出口门前堆放纸箱占用疏散区域（涉及《安全生产法》第四十二条第二款，不可直接套用工贸第11条粉尘条款判重）；② 右侧墙面灭火器侧前方有货箱靠近，但**仅凭全景照片绝对不能断定灭火器压力不足或失效**，必须到现场补拍压力表近景并核验有效期。当前为纯咨询，检查单、确认隐患与整改任务均未增加。',
-      applicableScopeAndPeriod: '工贸 / 通用生产场所 · 现行有效法规（仅咨询阶段）',
+        '画面中可见两处需关注线索：① 绿色安全出口门前堆放纸箱占用疏散区域（涉及《安全生产法》第四十二条第二款，不适用工贸第11条粉尘条款判重）；② 右侧墙面灭火器侧前方有货箱靠近，但仅凭全景照片无法判断灭火器压力是否不足或在有效期内，须到现场补拍压力表近景核实。',
+      applicableScopeAndPeriod: '工贸 / 通用生产场所 · 现行有效法规',
       citations: [
         ...(exitDetail
           ? [
@@ -459,10 +459,10 @@ export async function runSimulatedConsultation(
     const coalEv: EvidenceRef = {
       id: `ev-coal-window-${Date.now()}`,
       type: 'ledger_record',
-      label: `虚构清河煤矿 ${evaluation.windowLabel} 产量台账核对记录`,
+      label: `清河煤矿 ${evaluation.windowLabel} 产量核对记录`,
       capturedAt: `今天 ${hhmm}`,
       isDemoSample: true,
-      sourceNote: `8月=${coalInput.augOutput ?? '未知'}，9月=${coalInput.sepOutput ?? '未知'}，10月=${coalInput.octOutput ?? '未知'}（万吨）`,
+      sourceNote: `8月=${coalInput.augOutput ?? '待补'}，9月=${coalInput.sepOutput ?? '待补'}，10月=${coalInput.octOutput ?? '待补'}（万吨）`,
     };
 
     return {
@@ -496,15 +496,15 @@ export async function runSimulatedConsultation(
       knownFacts: [
         {
           id: 'kf-b-1',
-          text: `对象类型：${coalInput.mineType === 'underground' ? '井工煤矿' : '露天煤矿'}（虚构样例：清河煤矿）；核定年产能 ${coalInput.ratedAnnualCapacity} 万吨${coalInput.capacityUnchanged ? '（期间未变）' : '（期间变更待核）'}`,
+          text: `对象类型：${coalInput.mineType === 'underground' ? '井工煤矿' : '露天煤矿'}（清河煤矿）；核定年产能 ${coalInput.ratedAnnualCapacity} 万吨${coalInput.capacityUnchanged ? '（期间未变）' : '（期间变更待核）'}`,
           kind: 'verified_fact',
-          sourceLabel: '企业事实参数',
+          sourceLabel: '核查参数',
         },
         {
           id: 'kf-b-2',
-          text: `窗口各月产量：8月 ${coalInput.augOutput ?? '未知'} 万吨、9月 ${coalInput.sepOutput ?? '未知'} 万吨、10月 ${coalInput.octOutput ?? '未知'} 万吨（${coalInput.caliberVerified ? '取值口径已核实' : '口径待核实'}）`,
+          text: `窗口各月产量：8月 ${coalInput.augOutput ?? '待补'} 万吨、9月 ${coalInput.sepOutput ?? '待补'} 万吨、10月 ${coalInput.octOutput ?? '待补'} 万吨（${coalInput.caliberVerified ? '取值口径已核实' : '口径待核实'}）`,
           kind: 'verified_fact',
-          sourceLabel: params.useEnterpriseArchive ? '模拟企业台账与参数输入' : '用户手动输入（未开启档案联查）',
+          sourceLabel: params.useEnterpriseArchive ? '企业台账与参数输入' : '手动输入',
         },
         ...(matchedEnt && matchedEnt.enterprisePolicies.length > 0
           ? [
@@ -587,8 +587,8 @@ export async function runSimulatedConsultation(
     sampleId: 'custom',
     evidenceRefs: [],
     conciseAnswer: firstDetail
-      ? `已从只读知识库检索到相关条目《${firstDetail.title}》，请结合原文位置与现场实际条件核对，勿直接套用未核实的推断。`
-      : '【待核 · 知识库未检索到直接对应条文】当前前端只读样例知识库中未匹配到该问题的明确法规依据。系统不会编造法规条文、真实事故案例或所谓已查到的台账，请补充更具体关键词或在接入完整知识引擎后重新检索。',
+      ? `已检索到相关条文《${firstDetail.title}》，请结合原文及现场实际情况核对。`
+      : '暂未匹配到直接对应的法规条文，请调整关键词重新检索，或查阅现行正式文本。',
     applicableScopeAndPeriod: firstDetail
       ? `${firstDetail.applicableScope} · ${firstDetail.versionLabel}`
       : '待核（无匹配条文）',

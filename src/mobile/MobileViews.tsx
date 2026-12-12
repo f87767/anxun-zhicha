@@ -21,7 +21,6 @@ import { exportCasesToCsv } from '../services/mockDomainService';
 import { searchKnowledge } from '../services/knowledgeApi';
 import { KnowledgeSearchCandidate } from '../types';
 import { CaseItemReviewPanel } from '../components/CaseItemReviewPanel';
-import { BACKEND_INTEGRATION_CHECKLIST } from '../services/backendContract';
 
 export const MobileLedgerView: React.FC = () => {
   const {
@@ -70,8 +69,8 @@ export const MobileLedgerView: React.FC = () => {
       <div className="bg-white border border-[#E5E5E3] rounded-2xl p-3.5 space-y-2.5">
         <div className="flex items-center justify-between gap-2">
           <div>
-            <h1 className="text-[15.5px] font-semibold text-[#18181B]">检查单与治理台账</h1>
-            <p className="text-[11px] text-[#71717A]">治理统计仅计入「已确认成立」分项，草稿与待查清单不入账</p>
+            <h1 className="text-[15.5px] font-semibold text-[#18181B]">治理台账</h1>
+            <p className="text-[11px] text-[#71717A]">仅统计已确认成立的隐患项</p>
           </div>
           <button
             type="button"
@@ -124,7 +123,7 @@ export const MobileLedgerView: React.FC = () => {
       {/* Exact Reconcilable Metrics (Zero Magic Offsets!) */}
       <div className="bg-white border border-[#E5E5E3] rounded-2xl p-3 grid grid-cols-2 gap-2 text-[11.5px] tabular-nums">
         <div className="rounded-xl bg-[#FAFAFA] border border-[#E5E5E3] p-2.5">
-          <div className="text-[#71717A]">检查单办结率（单数口径）</div>
+          <div className="text-[#71717A]">检查单办结率</div>
           <div className="text-[15px] font-semibold text-[#18181B] mt-0.5">
             {metrics.caseClosureRatePct !== null ? `${metrics.caseClosureRatePct}%` : '—'}
             <span className="text-[11px] font-normal text-[#71717A] ml-1.5">
@@ -133,7 +132,7 @@ export const MobileLedgerView: React.FC = () => {
           </div>
         </div>
         <div className="rounded-xl bg-[#FAFAFA] border border-[#E5E5E3] p-2.5">
-          <div className="text-[#71717A]">确认隐患闭环率（分项口径）</div>
+          <div className="text-[#71717A]">确认隐患闭环率</div>
           <div className="text-[15px] font-semibold text-[#16A34A] mt-0.5">
             {metrics.hazardClosureRatePct !== null ? `${metrics.hazardClosureRatePct}%` : '—'}
             <span className="text-[11px] font-normal text-[#71717A] ml-1.5">
@@ -142,14 +141,14 @@ export const MobileLedgerView: React.FC = () => {
           </div>
         </div>
         <div className="rounded-xl bg-[#FAFAFA] border border-[#E5E5E3] p-2">
-          <span className="text-[#71717A]">总分项 {metrics.totalItems}：</span>
+          <span className="text-[#71717A]">总项 {metrics.totalItems}：</span>
           <span className="text-[#DF5A2B] font-medium">待核 {metrics.pendingVerificationItems}</span> ·{' '}
           <span className="text-[#18181B]">排除/重复 {metrics.excludedOrDuplicateItems}</span>
         </div>
         <div className="rounded-xl bg-[#FAFAFA] border border-[#E5E5E3] p-2">
           <span className="text-[#71717A]">确认重大：</span>
           <strong className="text-[#B91C1C]">{metrics.confirmedMajorItems}</strong> ·{' '}
-          <span className="text-[#71717A]">动态逾期：</span>
+          <span className="text-[#71717A]">逾期：</span>
           <strong className="text-[#B91C1C]">{metrics.overdueConfirmedItems}</strong>
         </div>
       </div>
@@ -259,11 +258,11 @@ export const MobileKnowledgeView: React.FC = () => {
     <div className="px-3.5 py-3.5 pb-24 space-y-3">
       <div className="bg-white border border-[#E5E5E3] rounded-2xl p-3.5 space-y-2">
         <div className="flex items-center justify-between">
-          <h1 className="text-[15.5px] font-semibold text-[#18181B]">专业知识库（只读检索）</h1>
-          <span className="font-mono text-[10px] text-[#71717A]">{snapshot || 'loading'}</span>
+          <h1 className="text-[15.5px] font-semibold text-[#18181B]">专业知识库</h1>
+          <span className="text-[11px] text-[#71717A]">现行法规与标准</span>
         </div>
         <p className="text-[11px] text-[#71717A]">
-          按 POST /api/v1/search 与 /search/detail 只读契约检索，两项业务共用依据
+          检索现行安全法规、重大隐患判定标准与现场排查要点
         </p>
         <input
           value={q}
@@ -313,11 +312,11 @@ export const MobileProfileView: React.FC = () => {
       <div className="bg-white border border-[#E5E5E3] rounded-2xl p-4 space-y-3">
         <div className="flex items-center justify-between">
           <div>
-            <div className="text-[15px] font-semibold text-[#18181B]">陈志明（巡查员）</div>
-            <div className="text-[11.5px] text-[#71717A]">企业内部巡查演示账号 · 无多岗位权限隔离</div>
+            <div className="text-[15px] font-semibold text-[#18181B]">陈志明</div>
+            <div className="text-[11.5px] text-[#71717A]">一线安全巡查员 · 华盛安环部</div>
           </div>
           <span className="px-2 py-0.5 rounded bg-[#F3F3F1] text-[10.5px] text-[#71717A]">
-            同浏览器共享演示态
+            本地演示
           </span>
         </div>
 
@@ -343,31 +342,31 @@ export const MobileProfileView: React.FC = () => {
         </div>
       </div>
 
-      {/* Offline Queue (Preserves exact original draft + idempotent dedupe!) */}
+      {/* Offline Queue */}
       <div className="bg-white border border-[#E5E5E3] rounded-2xl p-4 space-y-2.5">
         <div className="flex items-center justify-between">
-          <h2 className="text-[13.5px] font-semibold text-[#18181B]">弱网离线补传队列（防重保真）</h2>
+          <h2 className="text-[13.5px] font-semibold text-[#18181B]">离线待同步队列</h2>
           <label className="inline-flex items-center gap-1.5 text-[11.5px] text-[#18181B] cursor-pointer">
             <input
               type="checkbox"
               checked={offlineMode}
               onChange={(e) => {
                 setOfflineMode(e.target.checked);
-                showToast(e.target.checked ? '已开启模拟弱网模式' : '已关闭模拟弱网模式');
+                showToast(e.target.checked ? '已切换为离线模式' : '已恢复在线模式');
               }}
               className="accent-[#DF5A2B]"
             />
-            模拟弱网
+            离线模式
           </label>
         </div>
         <p className="text-[11.5px] text-[#71717A]">
-          补传严格保留原企业、全部分项、时间与证据；按 clientDraftId 防重，重复点击不会重复建单。
+          弱网或离线环境下提交的检查记录会暂存在本机，恢复网络后可一键补传。
         </p>
 
         {offlineQueue.length === 0 ? (
           <div className="rounded-xl bg-[#FAFAFA] border border-[#E5E5E3] p-3 text-center text-[12px] text-[#71717A]">
             <WifiOff className="w-4 h-4 mx-auto mb-1 text-[#A1A1AA]" />
-            暂无离线暂存记录（可在开启“模拟弱网”后提交草稿测试）
+            暂无待同步的离线记录
           </div>
         ) : (
           <div className="space-y-2">
@@ -383,21 +382,12 @@ export const MobileProfileView: React.FC = () => {
                   <span className="font-mono text-[10.5px] text-[#71717A]">{entry.queuedAt}</span>
                 </div>
                 <div className="text-[#71717A]">
-                  共保留 {entry.draft.items.length} 条分项、{entry.draft.evidencePool.length} 份证据：
+                  共 {entry.draft.items.length} 项、{entry.draft.evidencePool.length} 份证据：
                   {entry.draft.items.map((i) => i.title || '未命名').join(' / ')}
                 </div>
                 {entry.syncedCaseId ? (
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[#16A34A] inline-flex items-center gap-1 text-[11.5px]">
-                      <CheckCircle2 className="w-3.5 h-3.5" /> 已补传为 {entry.syncedCaseId}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => syncOfflineQueuedDraft(entry.clientDraftId)}
-                      className="px-2 py-1 rounded border border-[#E5E5E3] bg-white text-[11px] text-[#71717A] cursor-pointer"
-                    >
-                      测试重复点击（防重）
-                    </button>
+                  <div className="text-[#16A34A] inline-flex items-center gap-1 text-[11.5px]">
+                    <CheckCircle2 className="w-3.5 h-3.5" /> 已同步（{entry.syncedCaseId}）
                   </div>
                 ) : (
                   <button
@@ -405,7 +395,7 @@ export const MobileProfileView: React.FC = () => {
                     onClick={() => syncOfflineQueuedDraft(entry.clientDraftId)}
                     className="w-full h-9 rounded-lg bg-[#DF5A2B] hover:bg-[#C94B20] text-white text-[12.5px] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer"
                   >
-                    <CloudUpload className="w-4 h-4" /> 原样补传至业务台账
+                    <CloudUpload className="w-4 h-4" /> 立即同步至台账
                   </button>
                 )}
               </div>
@@ -414,20 +404,10 @@ export const MobileProfileView: React.FC = () => {
         )}
       </div>
 
-      {/* Honest Simulated Capability Disclosure */}
-      <div className="bg-white border border-[#E5E5E3] rounded-2xl p-4 space-y-2">
-        <div className="text-[12.5px] font-semibold text-[#18181B] inline-flex items-center gap-1.5">
-          <AlertCircle className="w-3.5 h-3.5 text-[#DF5A2B]" />
-          前端演示能力与模拟边界说明
-        </div>
-        <div className="space-y-1.5 text-[11px] text-[#71717A]">
-          {BACKEND_INTEGRATION_CHECKLIST.map((b) => (
-            <div key={b.capability} className="border-t border-[#E5E5E3] pt-1.5 first:border-t-0 first:pt-0">
-              <div className="font-medium text-[#18181B]">{b.capability}</div>
-              <div>{b.note}</div>
-            </div>
-          ))}
-        </div>
+      {/* Subtle local demo note */}
+      <div className="bg-white border border-[#E5E5E3] rounded-2xl px-4 py-3 text-[11.5px] text-[#71717A] flex items-start gap-2">
+        <AlertCircle className="w-3.5 h-3.5 text-[#A1A1AA] shrink-0 mt-0.5" />
+        <span>当前为本地演示版，手机端与电脑端数据保存在本浏览器中，不向外部发送通知。</span>
       </div>
     </div>
   );

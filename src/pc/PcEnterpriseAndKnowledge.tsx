@@ -6,13 +6,11 @@ import {
   Building2,
   Database,
   Search,
-  Server,
 } from 'lucide-react';
 import { useApp } from '../store/AppContext';
 import { FICTIONAL_ENTERPRISES } from '../data/mockData';
 import { searchKnowledge } from '../services/knowledgeApi';
 import { KnowledgeSearchCandidate } from '../types';
-import { BACKEND_INTEGRATION_CHECKLIST } from '../services/backendContract';
 
 export const PcEnterpriseScreen: React.FC = () => {
   const {
@@ -36,9 +34,9 @@ export const PcEnterpriseScreen: React.FC = () => {
     <div className="flex h-full overflow-hidden bg-white">
       <div className="w-[300px] shrink-0 border-r border-[#E5E5E3] bg-[#FAFAFA] flex flex-col">
         <div className="p-4 border-b border-[#E5E5E3] bg-white">
-          <h2 className="text-[15px] font-semibold text-[#18181B]">企业档案（按需事实来源）</h2>
+          <h2 className="text-[15px] font-semibold text-[#18181B]">企业档案</h2>
           <p className="text-[11.5px] text-[#71717A] mt-0.5">
-            全部为虚构演示样例企业，不得用真实企业名称拼接未经核实的重大事故隐患案例
+            查看企业基础信息、制度及生产台账（当前均为示例企业数据）
           </p>
         </div>
 
@@ -62,7 +60,7 @@ export const PcEnterpriseScreen: React.FC = () => {
                 </div>
                 <div className="text-[11.5px] text-[#71717A] mt-0.5">{ent.industryLabel}</div>
                 {ent.hasConflictDemo && (
-                  <div className="text-[11px] text-[#B91C1C] mt-1 font-medium">存在台账材料矛盾样例</div>
+                  <div className="text-[11px] text-[#B91C1C] mt-1 font-medium">台账材料存在不一致</div>
                 )}
               </button>
             );
@@ -97,7 +95,7 @@ export const PcEnterpriseScreen: React.FC = () => {
             }}
             className="h-9 px-3.5 rounded-lg bg-[#DF5A2B] hover:bg-[#C94B20] text-white text-[12.5px] font-medium inline-flex items-center gap-1 cursor-pointer"
           >
-            在独立查询中按需联查该企业（不建单） <ArrowRight className="w-3.5 h-3.5" />
+            带入查询分析 <ArrowRight className="w-3.5 h-3.5" />
           </button>
         </header>
 
@@ -114,7 +112,7 @@ export const PcEnterpriseScreen: React.FC = () => {
         {/* Enterprise Policies (Strictly separated from legal requirements!) */}
         <section className="rounded-xl border border-[#E5E5E3] bg-[#FAFAFA] p-4 space-y-2">
           <div className="text-[13px] font-semibold text-[#18181B]">
-            企业制度（与国家法规要求严格区分）
+            企业内部安全制度
           </div>
           {activeEnt.enterprisePolicies.map((p, i) => (
             <div key={i} className="text-[12.5px] text-[#71717A]">
@@ -167,7 +165,7 @@ export const PcEnterpriseScreen: React.FC = () => {
         {activeEnt.monthlyRecords2025 && (
           <section className="space-y-2 rounded-xl border border-[#E5E5E3] bg-[#FAFAFA] p-4">
             <div className="text-[13px] font-semibold text-[#18181B]">
-              2025年历史归档示例（适用当时施行的应急管理部令第4号，严禁混入2026年新版第21号令窗口）
+              2025 年历史产量归档（当时适用应急管理部令第4号）
             </div>
             {activeEnt.monthlyRecords2025.map((r) => (
               <div key={r.month} className="text-[12.5px] text-[#71717A] tabular-nums">
@@ -180,7 +178,7 @@ export const PcEnterpriseScreen: React.FC = () => {
         {/* Linked Inspection Cases for THIS Enterprise Only */}
         <section className="space-y-2">
           <h3 className="text-[14px] font-semibold text-[#18181B]">
-            本企业关联检查单（共 {relatedCases.length} 单，按 enterpriseId 严格隔离）
+            本企业检查单（共 {relatedCases.length} 单）
           </h3>
           {relatedCases.length === 0 ? (
             <div className="rounded-xl border border-[#E5E5E3] p-5 text-center text-[12.5px] text-[#71717A]">
@@ -220,7 +218,6 @@ export const PcKnowledgeScreen: React.FC = () => {
   const { openKnowledgeCitation } = useApp();
   const [query, setQuery] = useState('');
   const [snapshot, setSnapshot] = useState('');
-  const [isSimulated, setIsSimulated] = useState(true);
   const [candidates, setCandidates] = useState<KnowledgeSearchCandidate[]>([]);
 
   useEffect(() => {
@@ -228,7 +225,6 @@ export const PcKnowledgeScreen: React.FC = () => {
     void searchKnowledge({ query, limit: 10 }).then((res) => {
       if (!active) return;
       setSnapshot(res.snapshot);
-      setIsSimulated(res.isSimulated);
       setCandidates(res.candidates);
     });
     return () => {
@@ -240,14 +236,9 @@ export const PcKnowledgeScreen: React.FC = () => {
     <div className="h-full overflow-y-auto bg-white px-8 py-6">
       <div className="max-w-[980px] mx-auto space-y-6">
         <div className="space-y-1.5">
-          <div className="flex items-center gap-2">
-            <h1 className="text-[21px] font-semibold text-[#18181B]">专业知识库（两项业务共用依据）</h1>
-            <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-[#F3F3F1] text-[#71717A]">
-              snapshot: {snapshot || '...'} {isSimulated ? '· 本地合规模拟适配' : '· 已接通线上知识引擎'}
-            </span>
-          </div>
+          <h1 className="text-[21px] font-semibold text-[#18181B]">专业知识库</h1>
           <p className="text-[13px] text-[#71717A]">
-            只读对接 POST /api/v1/search 与 POST /api/v1/search/detail；不把知识后台上传/发布接口当作隐患录入通道。
+            检索现行安全生产法规、重大事故隐患判定标准、排查方法与参考案例
           </p>
         </div>
 
@@ -281,7 +272,7 @@ export const PcKnowledgeScreen: React.FC = () => {
                   </span>
                   <span className="text-[11.5px] text-[#16A34A]">{cand.versionLabel}</span>
                 </div>
-                <span className="font-mono text-[11px] text-[#A1A1AA]">{cand.ref}</span>
+                <span className="text-[11.5px] text-[#71717A]">{cand.industryLabel}</span>
               </div>
               <h2 className="text-[15px] font-semibold text-[#18181B]">{cand.title}</h2>
               <p className="text-[13px] text-[#71717A] leading-relaxed">{cand.excerpt}</p>
@@ -292,29 +283,12 @@ export const PcKnowledgeScreen: React.FC = () => {
                   onClick={() => void openKnowledgeCitation(snapshot, cand.ref, query)}
                   className="text-[#DF5A2B] font-medium hover:underline inline-flex items-center gap-1 cursor-pointer"
                 >
-                  <BookOpen className="w-3.5 h-3.5" /> 调取原文详情 →
+                  <BookOpen className="w-3.5 h-3.5" /> 查看原文详情 →
                 </button>
               </div>
             </article>
           ))}
         </div>
-
-        {/* Backend Integration Contract Checklist */}
-        <section className="rounded-2xl border border-[#E5E5E3] bg-[#FAFAFA] p-5 space-y-3">
-          <div className="flex items-center gap-2 text-[14px] font-semibold text-[#18181B]">
-            <Server className="w-4 h-4 text-[#DF5A2B]" />
-            前后端能力边界与待对接服务清单
-          </div>
-          <div className="divide-y divide-[#E5E5E3] text-[12.5px]">
-            {BACKEND_INTEGRATION_CHECKLIST.map((row) => (
-              <div key={row.capability} className="py-2.5 grid grid-cols-1 sm:grid-cols-[220px_240px_1fr] gap-2">
-                <div className="font-medium text-[#18181B]">{row.capability}</div>
-                <div className="font-mono text-[11.5px] text-[#DF5A2B]">{row.endpointOrContract}</div>
-                <div className="text-[#71717A]">{row.note}</div>
-              </div>
-            ))}
-          </div>
-        </section>
       </div>
     </div>
   );

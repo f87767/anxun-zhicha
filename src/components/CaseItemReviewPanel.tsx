@@ -96,11 +96,11 @@ export const CaseItemReviewPanel: React.FC<Props> = ({
       const ev: EvidenceRef = {
         id: `ev-supp-ok-${Date.now()}`,
         type: 'photo',
-        label: '补拍近景：灭火器点位畅通且压力表位于绿区（模拟样例）',
+        label: '补拍近景：灭火器点位畅通且压力表位于绿区',
         url: '/images/workshop-after.jpg',
         capturedAt: '刚刚补证',
         isDemoSample: true,
-        sourceNote: '现场补拍近景证实灭火器指针处于绿区、在有效期内且前方货箱已移走',
+        sourceNote: '现场补拍近景证实灭火器指针处于绿区、在有效期内且前方无遮挡',
       };
       addSupplementalEvidence(
         targetCase.id,
@@ -117,7 +117,7 @@ export const CaseItemReviewPanel: React.FC<Props> = ({
       const ev: EvidenceRef = {
         id: `ev-supp-red-${Date.now()}`,
         type: 'photo',
-        label: '补拍近景：灭火器压力表指针处于红区欠压（模拟样例）',
+        label: '补拍近景：灭火器压力表指针处于红区欠压',
         url: '/images/extinguisher-closeup.jpg',
         capturedAt: '刚刚补证',
         isDemoSample: true,
@@ -139,7 +139,7 @@ export const CaseItemReviewPanel: React.FC<Props> = ({
       const ev: EvidenceRef = {
         id: `ev-supp-coal-${Date.now()}`,
         type: 'ledger_record',
-        label: '补充凭证：2026年10月调度月报 QH-2026-10（实产 31.0 万吨，模拟）',
+        label: '补充凭证：2026年10月调度月报 QH-2026-10（实产 31.0 万吨）',
         capturedAt: '刚刚补证',
         isDemoSample: true,
         sourceNote: '三个自然月合计 28.0 + 31.2 + 31.0 = 90.2 万吨 > 90.0 万吨（核定年产能 300 × 30%）',
@@ -182,11 +182,11 @@ export const CaseItemReviewPanel: React.FC<Props> = ({
               </span>
               {caseBadge.hasOverdue && (
                 <span className="px-2 py-0.5 rounded-[6px] bg-[#FEF2F2] text-[#B91C1C] text-[11px] font-medium">
-                  含逾期项（动态计算）
+                  含逾期项
                 </span>
               )}
               <span className="px-2 py-0.5 rounded bg-[#F3F3F1] text-[11px] text-[#71717A]">
-                {targetCase.subjectMode === 'enterprise_internal' ? '企业内部巡查' : '监管检查演示'}
+                {targetCase.subjectMode === 'enterprise_internal' ? '企业内部巡查' : '监管检查'}
               </span>
             </div>
             <h2 className="text-[16px] font-semibold text-[#18181B]">
@@ -213,11 +213,11 @@ export const CaseItemReviewPanel: React.FC<Props> = ({
                 className="h-8 px-3 rounded-lg border border-[#E5E5E3] bg-white hover:bg-[#EFEFED] text-[12px] font-medium text-[#18181B] inline-flex items-center gap-1 cursor-pointer"
               >
                 <FileText className="w-3.5 h-3.5 text-[#DF5A2B]" />
-                模拟通知单预览
+                查看通知单
               </button>
             ) : (
               <span className="h-8 px-2.5 rounded-lg border border-[#E5E5E3] bg-[#FAFAFA] text-[11.5px] text-[#71717A] inline-flex items-center">
-                未生成告知单
+                未生成通知单
               </span>
             )}
             <button
@@ -235,7 +235,7 @@ export const CaseItemReviewPanel: React.FC<Props> = ({
         </div>
 
         <div className="text-[11.5px] text-[#71717A] bg-[#FAFAFA] border border-[#E5E5E3] rounded-lg px-3 py-2">
-          整单办结规则：仅当本单全部 {targetCase.items.length} 个分项均已有核查决定，且所有确认成立的隐患项均已复查通过时，整单才标记为「整单已办结」。现场紧急处置不因等待复核而推迟。
+          本单共 {targetCase.items.length} 项：全部完成核查且确认成立项均复查通过后，整单自动办结。
         </div>
       </div>
 
@@ -275,9 +275,9 @@ export const CaseItemReviewPanel: React.FC<Props> = ({
                     {item.verificationStatus === 'confirmed'
                       ? '已确认成立'
                       : item.verificationStatus === 'excluded'
-                        ? '已排除（不计入确认隐患）'
+                        ? '已排除'
                         : item.verificationStatus === 'duplicate'
-                          ? '重复线索（不重复计数）'
+                          ? '重复线索'
                           : item.verificationStatus === 'needs_evidence'
                             ? '需补证'
                             : '待核查'}
@@ -410,7 +410,7 @@ export const CaseItemReviewPanel: React.FC<Props> = ({
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <span className="font-semibold text-[#18181B] inline-flex items-center gap-1.5">
                     <ShieldAlert className="w-3.5 h-3.5 text-[#DF5A2B]" />
-                    独立专业核查 / 补证 / 改判（留痕记录原结论、理由与新依据）
+                    专业核查 / 补证 / 改判
                   </span>
                   {isPending && (
                     <div className="flex items-center gap-1.5 flex-wrap">
@@ -421,14 +421,14 @@ export const CaseItemReviewPanel: React.FC<Props> = ({
                             onClick={() => handleSupplementDemoPhoto(item, 'ok_green')}
                             className="px-2 py-1 rounded-lg border border-[#16A34A] bg-[#ECFDF5] text-[#16A34A] text-[11px] font-medium cursor-pointer"
                           >
-                            补证样例：近景绿区完好（准备排除）
+                            补充示例照：压力正常（绿区）
                           </button>
                           <button
                             type="button"
                             onClick={() => handleSupplementDemoPhoto(item, 'low_red')}
                             className="px-2 py-1 rounded-lg border border-[#DF5A2B] bg-[#FFF4F0] text-[#DF5A2B] text-[11px] font-medium cursor-pointer"
                           >
-                            补证样例：近景红区欠压（准备成立）
+                            补充示例照：压力不足（红区）
                           </button>
                         </>
                       ) : (
@@ -437,7 +437,7 @@ export const CaseItemReviewPanel: React.FC<Props> = ({
                           onClick={() => handleSupplementDemoPhoto(item, 'coal_oct')}
                           className="px-2 py-1 rounded-lg border border-[#DF5A2B] bg-[#FFF4F0] text-[#DF5A2B] text-[11px] font-medium cursor-pointer"
                         >
-                          补证样例：补齐10月产量凭证（31.0万吨）
+                          补充 10 月产量凭证（31.0 万吨）
                         </button>
                       )}
                     </div>
@@ -454,10 +454,10 @@ export const CaseItemReviewPanel: React.FC<Props> = ({
                     }
                     className="h-8 px-2 rounded-lg border border-[#E5E5E3] bg-white"
                   >
-                    <option value="confirmed">决定：确认成立（入治理台账）</option>
-                    <option value="needs_evidence">决定：需补证（保持待核）</option>
-                    <option value="excluded">决定：排除线索（不计入隐患）</option>
-                    <option value="duplicate">决定：重复线索（归并已有项）</option>
+                    <option value="confirmed">决定：确认成立</option>
+                    <option value="needs_evidence">决定：要求补证</option>
+                    <option value="excluded">决定：排除线索</option>
+                    <option value="duplicate">决定：归并重复</option>
                   </select>
 
                   <select
@@ -526,7 +526,7 @@ export const CaseItemReviewPanel: React.FC<Props> = ({
               {isPending ? (
                 <div className="rounded-xl border border-dashed border-[#DF5A2B] bg-[#FFF4F0]/50 px-3 py-2.5 text-[#DF5A2B] flex items-center gap-2">
                   <AlertCircle className="w-4 h-4 shrink-0" />
-                  <span>本项尚处于「待核查/需补证」，禁止直接核销；须先在上方核实事实并决定成立或排除。</span>
+                  <span>请先完成本项核查确认，再进入整改与复查流程。</span>
                 </div>
               ) : isConfirmed ? (
                 <div className="rounded-xl border border-[#E5E5E3] p-3.5 space-y-3">
@@ -545,7 +545,7 @@ export const CaseItemReviewPanel: React.FC<Props> = ({
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
                     {[
                       { label: '1. 已通知', val: item.notifiedAt },
-                      { label: '2. 已签收（非完工）', val: item.signedAt },
+                      { label: '2. 已签收', val: item.signedAt },
                       { label: '3. 已反馈整改', val: item.rectificationSubmittedAt },
                       { label: '4. 复查通过', val: item.recheckPassedAt },
                     ].map((ms) => (
@@ -563,7 +563,7 @@ export const CaseItemReviewPanel: React.FC<Props> = ({
 
                   {item.recheckMode === 'record_audit' && (
                     <div className="rounded-lg bg-[#FFF4F0] border border-[#F5D0C5] px-3 py-2 text-[11.5px] text-[#DF5A2B]">
-                      台账/产量类核查约束：须按原始计量记录、检定凭证或治理验收材料复核；历史产量超限事实不能通过单张整改后照片抹去。
+                      产量与台账类问题须凭原始计量记录、检定凭证或治理验收材料复核，不以单张现场照片替代。
                     </div>
                   )}
 
@@ -598,7 +598,7 @@ export const CaseItemReviewPanel: React.FC<Props> = ({
                             onClick={() => markItemMilestone(targetCase.id, item.id, 'signed', item.ownerName)}
                             className="h-8 px-3 rounded-lg border border-[#E5E5E3] bg-white hover:bg-[#F7F7F5] text-[12px] font-medium text-[#18181B] cursor-pointer"
                           >
-                            模拟记录：责任人已签收（不自动完成整改）
+                            记录已签收
                           </button>
                         )}
                       </div>
@@ -630,16 +630,16 @@ export const CaseItemReviewPanel: React.FC<Props> = ({
                                   ? {
                                       id: `ev-rect-${Date.now()}`,
                                       type: 'photo',
-                                      label: '整改后现场实拍（模拟样例）',
+                                      label: '整改后现场照片',
                                       url: '/images/workshop-after.jpg',
                                       capturedAt: '刚刚反馈',
                                       isDemoSample: true,
-                                      sourceNote: '责任方提交的整改后现场照',
+                                      sourceNote: '责任方提交的整改后现场照片',
                                     }
                                   : {
                                       id: `ev-rect-doc-${Date.now()}`,
                                       type: 'document',
-                                      label: '原始记录与整改验收材料包（模拟）',
+                                      label: '整改凭证与验收材料',
                                       capturedAt: '刚刚反馈',
                                       isDemoSample: true,
                                       sourceNote: fb,

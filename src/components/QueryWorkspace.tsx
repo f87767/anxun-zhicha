@@ -182,7 +182,7 @@ export const QueryWorkspace: React.FC<Props> = ({ compact = false }) => {
       {returnToDraftAfterQuery && activeDraft && (
         <div className="rounded-xl border border-[#DF5A2B] bg-[#FFF4F0] px-3.5 py-2.5 flex items-center justify-between gap-2">
           <div className="text-[12px] text-[#18181B]">
-            已保留原录入草稿 <span className="font-mono font-semibold text-[#DF5A2B]">{activeDraft.id}</span>（{activeDraft.items.length} 项），查询法规不会另建新单。
+            已暂存草稿 <span className="font-mono font-semibold text-[#DF5A2B]">{activeDraft.id}</span>（{activeDraft.items.length} 项），查完后可继续填写。
           </div>
           <button
             type="button"
@@ -199,13 +199,13 @@ export const QueryWorkspace: React.FC<Props> = ({ compact = false }) => {
         <div className="flex items-start justify-between gap-2 flex-wrap">
           <div>
             <div className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#DF5A2B] bg-[#FFF4F0] px-2 py-0.5 rounded">
-              独立业务 A · 隐患与法规查询
+              法规与隐患查询
             </div>
             <h1 className={compact ? 'text-[16px] font-semibold text-[#18181B] mt-1' : 'text-[20px] font-semibold text-[#18181B] mt-1'}>
               查规定、查方法、看图咨询与事实分析
             </h1>
             <p className="text-[12px] text-[#71717A] mt-0.5">
-              纯查询不会自动建单或改变台账统计；仅在您明确点击「转为检查事项」后才生成录入草稿。
+              仅用于查询与判断参考；需要立项检查时可再转为检查事项。
             </p>
           </div>
         </div>
@@ -275,7 +275,7 @@ export const QueryWorkspace: React.FC<Props> = ({ compact = false }) => {
 
           <div className="space-y-1">
             <div className="flex items-center justify-between">
-              <span className="text-[#71717A]">企业档案（按需可选）</span>
+              <span className="text-[#71717A]">关联企业（选填）</span>
               <label className="inline-flex items-center gap-1 cursor-pointer text-[11px] text-[#18181B]">
                 <input
                   type="checkbox"
@@ -298,13 +298,13 @@ export const QueryWorkspace: React.FC<Props> = ({ compact = false }) => {
               }}
               className="w-full h-8 px-2 rounded-lg border border-[#E5E5E3] bg-white text-[#18181B] disabled:opacity-50"
             >
-              <option value="">不选企业（纯通用查询）</option>
+              <option value="">不关联企业</option>
               {FICTIONAL_ENTERPRISES.map((ent) => (
                 <option key={ent.id} value={ent.id}>
                   {ent.name}
                 </option>
               ))}
-              <option value="ent-missing-test">未建档测试企业（模拟查无记录）</option>
+              <option value="ent-missing-test">其他未建档企业</option>
             </select>
           </div>
         </div>
@@ -314,7 +314,7 @@ export const QueryWorkspace: React.FC<Props> = ({ compact = false }) => {
           <div className="rounded-xl border border-[#E5E5E3] bg-[#FAFAFA] p-3 space-y-2.5">
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <div className="text-[12px] font-medium text-[#18181B]">
-                看图咨询素材（仅内置标注样例启用模拟拆解；自定义上传图片不套用样例答案）
+                现场照片（可直接体验示例照片，或上传本地照片人工记录）
               </div>
               <input
                 ref={fileInputRef}
@@ -339,7 +339,7 @@ export const QueryWorkspace: React.FC<Props> = ({ compact = false }) => {
                 className="h-9 px-3.5 rounded-lg bg-[#DF5A2B] hover:bg-[#C94B20] text-white text-[12.5px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <Camera className="w-3.5 h-3.5" />
-                运行案例 A：内置车间全景样例看图咨询
+                使用示例车间照片
               </button>
               <button
                 type="button"
@@ -347,7 +347,7 @@ export const QueryWorkspace: React.FC<Props> = ({ compact = false }) => {
                 className="h-9 px-3 rounded-lg border border-[#E5E5E3] bg-white hover:bg-[#EFEFED] text-[#18181B] text-[12.5px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <Upload className="w-3.5 h-3.5 text-[#71717A]" />
-                上传自定义图片（测试人工补充）
+                上传现场照片
               </button>
             </div>
           </div>
@@ -357,7 +357,7 @@ export const QueryWorkspace: React.FC<Props> = ({ compact = false }) => {
           <div className="rounded-xl border border-[#E5E5E3] bg-[#FAFAFA] p-3.5 space-y-3 text-[12px]">
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <div className="font-semibold text-[#18181B]">
-                案例 B：虚构清河煤矿 · 2026年8—10月产量窗口试算（前端演示规则隔离模块）
+                清河煤矿 · 2026年8—10月产量核对
               </div>
               <div className="flex items-center gap-1.5">
                 <button
@@ -435,11 +435,11 @@ export const QueryWorkspace: React.FC<Props> = ({ compact = false }) => {
                 />
               </label>
               <label className="space-y-1">
-                <span className="text-[#71717A] block">10月产量（留空=未知）</span>
+                <span className="text-[#71717A] block">10月产量（万吨）</span>
                 <input
                   type="text"
                   value={coalOct}
-                  placeholder="未知（严禁按0）"
+                  placeholder="待补充"
                   onChange={(e) => {
                     setCoalOct(e.target.value);
                     cancelStaleQueryAndClearConclusion();
@@ -451,12 +451,12 @@ export const QueryWorkspace: React.FC<Props> = ({ compact = false }) => {
 
             {/* 1-Click Boundary Test Buttons */}
             <div className="flex items-center gap-1.5 flex-wrap">
-              <span className="text-[#71717A]">快速验证边界：</span>
+              <span className="text-[#71717A]">快速填入：</span>
               {[
-                { label: '10月未知（缺月）', oct: '' },
+                { label: '10月待补', oct: '' },
                 { label: '10月=30（合计89.2）', oct: '30' },
-                { label: '10月=30.8（正好90.0）', oct: '30.8' },
-                { label: '10月=31（合计90.2超阈值）', oct: '31' },
+                { label: '10月=30.8（合计90.0）', oct: '30.8' },
+                { label: '10月=31（合计90.2）', oct: '31' },
               ].map((b) => (
                 <button
                   key={b.label}
@@ -538,7 +538,7 @@ export const QueryWorkspace: React.FC<Props> = ({ compact = false }) => {
       {consultations.length > 0 && (
         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
           <span className="text-[11.5px] text-[#71717A] inline-flex items-center gap-1 shrink-0">
-            <History className="w-3.5 h-3.5" /> 咨询历史（不建单）：
+            <History className="w-3.5 h-3.5" /> 咨询记录：
           </span>
           {consultations.map((c) => (
             <button
@@ -570,7 +570,7 @@ export const QueryWorkspace: React.FC<Props> = ({ compact = false }) => {
                 {activeConsultation.id}
               </span>
               <span className="text-[11.5px] font-medium text-[#16A34A] bg-[#ECFDF5] px-2 py-0.5 rounded">
-                纯查询咨询 · 零建单 · 不改变台账统计
+                仅咨询
               </span>
             </div>
             <span className="text-[11.5px] text-[#71717A] tabular-nums">
@@ -640,7 +640,7 @@ export const QueryWorkspace: React.FC<Props> = ({ compact = false }) => {
             <div className="p-4 space-y-2.5 bg-[#FAFAFA]">
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="text-[12.5px] font-semibold text-[#18181B]">
-                  核查窗口计算过程与版本口径（{activeConsultation.coalEvaluation.windowLabel}）
+                  核查窗口计算过程（{activeConsultation.coalEvaluation.windowLabel}）
                 </div>
                 <span
                   className={`px-2 py-0.5 rounded text-[11px] font-medium ${
@@ -660,7 +660,7 @@ export const QueryWorkspace: React.FC<Props> = ({ compact = false }) => {
                         ? '未超过本窗口阈值'
                         : activeConsultation.coalEvaluation.status === 'rule_not_applicable'
                           ? '该条款不适用于露天煤矿'
-                          : '缺月待补 · 严禁按零或直接判重'}
+                          : '待补 10 月产量'}
                 </span>
               </div>
               <div className="rounded-xl bg-white border border-[#E5E5E3] p-3 space-y-1 text-[12px] text-[#18181B] tabular-nums">
@@ -683,7 +683,7 @@ export const QueryWorkspace: React.FC<Props> = ({ compact = false }) => {
             {activeConsultation.citations.length === 0 ? (
               <div className="text-[12px] text-[#71717A] flex items-center gap-1.5">
                 <AlertCircle className="w-4 h-4 text-[#DF5A2B]" />
-                待核：未匹配到明确法规条文，系统不编造依据。
+                暂未匹配到直接对应的法规条文，请换关键词检索或人工核对。
               </div>
             ) : (
               <div className="space-y-2">
@@ -751,7 +751,7 @@ export const QueryWorkspace: React.FC<Props> = ({ compact = false }) => {
             </div>
 
             <div className="space-y-2">
-              <div className="text-[12px] font-semibold text-[#B91C1C]">尚缺条件（只追问会改变判断的缺失事实）</div>
+              <div className="text-[12px] font-semibold text-[#B91C1C]">待补充信息</div>
               <div className="space-y-1.5">
                 {activeConsultation.missingConditions.length === 0 ? (
                   <div className="text-[12px] text-[#71717A]">当前问题关键条件完整。</div>
@@ -775,7 +775,7 @@ export const QueryWorkspace: React.FC<Props> = ({ compact = false }) => {
               <div className="flex items-center justify-between gap-2">
                 <div className="text-[12.5px] font-semibold text-[#18181B] inline-flex items-center gap-1.5">
                   <CheckSquare className="w-4 h-4 text-[#DF5A2B]" />
-                  待查项目清单（仅用于查前准备，不统计为已发现隐患）
+                  待查项目清单（供查前准备与现场核对）
                 </div>
                 <span className="text-[11px] text-[#71717A] tabular-nums">
                   已勾选 {activeConsultation.preCheckList.filter((i) => i.checked).length} /{' '}
@@ -828,7 +828,7 @@ export const QueryWorkspace: React.FC<Props> = ({ compact = false }) => {
               className="text-[12px] font-medium text-[#71717A] hover:text-[#18181B] inline-flex items-center gap-1 cursor-pointer"
             >
               {showOptionalSections ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-              {showOptionalSections ? '收起' : '按需展开'}：解释性案例、易错点、整改与复查建议
+              {showOptionalSections ? '收起' : '展开'}：参考案例、易错点与复查建议
             </button>
 
             {showOptionalSections && (
@@ -870,7 +870,7 @@ export const QueryWorkspace: React.FC<Props> = ({ compact = false }) => {
             {activeConsultation.candidateFindings.length > 0 && (
               <div className="space-y-2">
                 <div className="text-[12.5px] font-semibold text-[#18181B]">
-                  可选转为检查事项的候选线索（每项单独绑定依据；转入后均为“待核实草稿”，不会自动变为已确认事实）
+                  可选转为检查事项的候选线索（转入后默认待核实）
                 </div>
                 {activeConsultation.candidateFindings.map((cand) => {
                   const checked = selectedCandidateIds.includes(cand.id);
@@ -906,7 +906,7 @@ export const QueryWorkspace: React.FC<Props> = ({ compact = false }) => {
 
             <div className="flex items-center justify-between gap-2 flex-wrap pt-1">
               <span className="text-[11.5px] text-[#71717A]">
-                仅当您主动点击右侧按钮时，才带入来源咨询号 <span className="font-mono">{activeConsultation.id}</span> 创建录入草稿
+                来源咨询编号：<span className="font-mono">{activeConsultation.id}</span>
               </span>
               <button
                 type="button"

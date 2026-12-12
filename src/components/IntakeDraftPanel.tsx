@@ -88,13 +88,13 @@ export const IntakeDraftPanel: React.FC<Props> = ({ compact = false }) => {
       capturedAt: '刚刚上传',
       isDemoSample: false,
       isCustomUpload: true,
-      sourceNote: '自定义上传图片（未接入视觉识别，不自动套用样例结论，请人工填写各分项证明内容）',
+      sourceNote: '已上传现场照片，请人工补充画面事实与证明说明',
     };
     setActiveDraft({
       ...activeDraft,
       evidencePool: [...activeDraft.evidencePool, ev],
     });
-    showToast('已加入本单证据池（自定义图不自动生成假隐患，请人工填写分项）');
+    showToast('照片已添加到本单证据列表');
     e.target.value = '';
   };
 
@@ -103,11 +103,11 @@ export const IntakeDraftPanel: React.FC<Props> = ({ compact = false }) => {
     const ev: EvidenceRef = {
       id: `ev-sample-wide-${Date.now()}`,
       type: 'photo',
-      label: '【内置样例 A】2号车间东侧安全出口全景图',
+      label: '2号车间东侧安全出口全景图（示例照片）',
       url: '/images/workshop-before.jpg',
-      capturedAt: '刚刚（内置样例）',
+      capturedAt: '刚刚',
       isDemoSample: true,
-      sourceNote: '内置演示样例图片，可用于测试“同一张照片被两项分项分别引用并说明证明范围”',
+      sourceNote: '示例现场全景照片，可由多条分项共同引用',
     };
     const item1: DraftItem = {
       tempId: `tmp-a1-${Date.now()}`,
@@ -129,7 +129,7 @@ export const IntakeDraftPanel: React.FC<Props> = ({ compact = false }) => {
       },
       manualBasisText: '',
       confirmerName: '',
-      findingSource: '内置样例辅助排查候选（待核实）',
+      findingSource: '辅助排查候选（待核实）',
       ownerName: activeDraft.responsibleContact,
       rectificationRequirement: '核实成立后立即清理出口堆放纸箱并保持畅通',
       dueDate: '2026-12-14',
@@ -156,7 +156,7 @@ export const IntakeDraftPanel: React.FC<Props> = ({ compact = false }) => {
       },
       manualBasisText: '',
       confirmerName: '',
-      findingSource: '内置样例辅助排查候选（待补证）',
+      findingSource: '辅助排查候选（待补证）',
       ownerName: activeDraft.responsibleContact,
       rectificationRequirement: '补证核实后再决定是否整改或排除',
       dueDate: '2026-12-15',
@@ -174,7 +174,7 @@ export const IntakeDraftPanel: React.FC<Props> = ({ compact = false }) => {
       evidencePool: [...activeDraft.evidencePool, ev],
       items: [item1, item2],
     });
-    showToast('已载入内置样例 A 的 2 条候选线索（默认待核实，可逐项采纳、修改、排除或关联已有事项）');
+    showToast('已载入 2 条示例候选线索，可逐项采纳、修改或排除');
   };
 
   return (
@@ -184,10 +184,10 @@ export const IntakeDraftPanel: React.FC<Props> = ({ compact = false }) => {
         <div className="flex items-start justify-between gap-3 flex-wrap">
           <div>
             <div className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#18181B] bg-[#F3F3F1] px-2 py-0.5 rounded">
-              独立业务 B · 隐患录入与核查
+              隐患登记与核查
             </div>
             <h1 className={compact ? 'text-[16px] font-semibold text-[#18181B] mt-1' : 'text-[20px] font-semibold text-[#18181B] mt-1'}>
-              登记真实检查发现 · 三种起点独立录入
+              登记现场检查发现
             </h1>
           </div>
 
@@ -204,7 +204,7 @@ export const IntakeDraftPanel: React.FC<Props> = ({ compact = false }) => {
                   : 'text-[#71717A]'
               }`}
             >
-              企业内部巡查与复核（默认）
+              企业内部巡查
             </button>
             <button
               type="button"
@@ -218,15 +218,15 @@ export const IntakeDraftPanel: React.FC<Props> = ({ compact = false }) => {
                   : 'text-[#71717A]'
               }`}
             >
-              监管检查场景（演示）
+              监管检查（演示）
             </button>
           </div>
         </div>
 
         <div className="text-[12px] text-[#71717A] bg-[#FAFAFA] border border-[#E5E5E3] rounded-xl px-3 py-2">
           {subjectMode === 'enterprise_internal'
-            ? '当前业务主体：企业内部安全巡查与专业复核。提交后流转至企业内部安环复核组，不会默认上报监管部门、不会自动生成正式行政执法文书。'
-            : '当前业务主体：监管检查场景（演示模拟）。所有文书与上报流转仅在本地演示，不发送真实外部通知。'}
+            ? '当前模式：企业内部安全巡查与复核，提交后流转至企业安环部门处理。'
+            : '当前模式：监管检查场景（本地演示，不向外部系统发送通知）。'}
         </div>
       </div>
 
@@ -292,7 +292,7 @@ export const IntakeDraftPanel: React.FC<Props> = ({ compact = false }) => {
                   来源咨询 {activeDraft.sourceConsultationId}
                 </span>
               )}
-              <span className="text-[11.5px] text-[#71717A]">草稿未提交，不影响任何统计</span>
+              <span className="text-[11.5px] text-[#71717A]">草稿 · 未提交</span>
             </div>
 
             <div className="flex items-center gap-2">
@@ -319,7 +319,7 @@ export const IntakeDraftPanel: React.FC<Props> = ({ compact = false }) => {
           {/* Case Metadata */}
           <div className="p-4 grid grid-cols-1 sm:grid-cols-2 gap-3 text-[12.5px]">
             <label className="space-y-1">
-              <span className="text-[#71717A] text-[11.5px] block">检查对象（虚构演示企业）</span>
+              <span className="text-[#71717A] text-[11.5px] block">检查对象</span>
               <select
                 value={activeDraft.enterpriseId}
                 onChange={(e) => {
@@ -376,7 +376,7 @@ export const IntakeDraftPanel: React.FC<Props> = ({ compact = false }) => {
           <div className="p-4 bg-[#FAFAFA] space-y-2.5">
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <span className="text-[12.5px] font-semibold text-[#18181B]">
-                本单共享证据池（共 {activeDraft.evidencePool.length} 份；多条分项可引用同一张照片并各自说明证明内容）
+                现场证据材料（{activeDraft.evidencePool.length} 份）
               </span>
               <div className="flex items-center gap-2">
                 <input
@@ -392,7 +392,7 @@ export const IntakeDraftPanel: React.FC<Props> = ({ compact = false }) => {
                     onClick={attachBuiltInSamplePhotoToDraft}
                     className="h-8 px-2.5 rounded-lg border border-[#DF5A2B] bg-[#FFF4F0] text-[#DF5A2B] text-[11.5px] font-medium cursor-pointer"
                   >
-                    载入内置样例 A（拆出2条待核候选）
+                    载入示例照片与候选线索
                   </button>
                 )}
                 <button
@@ -401,7 +401,7 @@ export const IntakeDraftPanel: React.FC<Props> = ({ compact = false }) => {
                   className="h-8 px-2.5 rounded-lg border border-[#E5E5E3] bg-white hover:bg-[#EFEFED] text-[#18181B] text-[11.5px] font-medium inline-flex items-center gap-1 cursor-pointer"
                 >
                   <Upload className="w-3.5 h-3.5" />
-                  上传自定义照片（人工补充）
+                  上传现场照片
                 </button>
               </div>
             </div>
@@ -430,7 +430,7 @@ export const IntakeDraftPanel: React.FC<Props> = ({ compact = false }) => {
           <div className="p-4 space-y-3.5">
             <div className="flex items-center justify-between">
               <div className="text-[13px] font-semibold text-[#18181B]">
-                检查分项清单（每项将生成独立编号、独立状态与独立处置记录）
+                检查发现明细（共 {activeDraft.items.length} 项）
               </div>
               <button
                 type="button"
@@ -476,8 +476,8 @@ export const IntakeDraftPanel: React.FC<Props> = ({ compact = false }) => {
                         }}
                         className="h-7 px-2 rounded border border-[#E5E5E3] bg-[#FAFAFA] text-[11.5px]"
                       >
-                        <option value="pending_verification">待核查（证据不足时不判级）</option>
-                        <option value="confirmed">已查明确认成立（直接进治理台账）</option>
+                        <option value="pending_verification">待核查（暂不定级）</option>
+                        <option value="confirmed">已查明成立</option>
                       </select>
                     )}
 
@@ -552,7 +552,7 @@ export const IntakeDraftPanel: React.FC<Props> = ({ compact = false }) => {
                       }
                       className="h-8 px-2 rounded-lg border border-[#E5E5E3] bg-white text-[12px]"
                     >
-                      <option value="">或关联已有分项（标记重复，不重复计数）</option>
+                      <option value="">或关联已有记录（归并重复）</option>
                       {allExistingItems.map((ex) => (
                         <option key={ex.id} value={ex.id}>
                           {ex.id} · {ex.title.slice(0, 18)}
@@ -585,9 +585,7 @@ export const IntakeDraftPanel: React.FC<Props> = ({ compact = false }) => {
                     </div>
 
                     <label className="space-y-1">
-                      <span className="text-[11px] text-[#71717A] block">
-                        复核方式（产量/台账类不可仅凭照片核销）
-                      </span>
+                      <span className="text-[11px] text-[#71717A] block">复核方式</span>
                       <select
                         value={item.recheckMode}
                         onChange={(e) =>
@@ -665,11 +663,11 @@ export const IntakeDraftPanel: React.FC<Props> = ({ compact = false }) => {
               <div>
                 <div className="font-medium text-[#18181B]">
                   {activeDraft.subjectMode === 'enterprise_internal'
-                    ? '同时生成模拟《内部隐患整改通知单》'
-                    : '同时生成模拟《监管检查整改告知书》（演示）'}
+                    ? '同步生成《内部隐患整改通知单》'
+                    : '同步生成《现场隐患整改告知书》'}
                 </div>
                 <div className="text-[11px] text-[#71717A]">
-                  关闭时不会生成告知单，且详情页如实显示“未生成”
+                  可按需开关，关闭时不生成通知单
                 </div>
               </div>
               <input
@@ -682,7 +680,7 @@ export const IntakeDraftPanel: React.FC<Props> = ({ compact = false }) => {
 
             <div className="rounded-lg bg-white border border-[#E5E5E3] px-3 py-2 flex items-start gap-2 text-[11.5px] text-[#71717A]">
               <AlertTriangle className="w-3.5 h-3.5 text-[#DF5A2B] shrink-0 mt-0.5" />
-              <span>现场紧急处置和既有法定报告义务不因等待系统复核而推迟。</span>
+              <span>如涉及现场紧急险情，请先立即处置并按规定履行报告义务。</span>
             </div>
 
             <button
@@ -692,8 +690,8 @@ export const IntakeDraftPanel: React.FC<Props> = ({ compact = false }) => {
             >
               <FilePlus2 className="w-4 h-4" />
               {offlineMode
-                ? '模拟弱网：暂存至离线队列（保留原企业与全部分项）'
-                : `正式提交检查单（共 ${activeDraft.items.length} 个独立分项）`}
+                ? '离线暂存至本地队列'
+                : `提交检查单（共 ${activeDraft.items.length} 项）`}
             </button>
           </div>
         </div>
