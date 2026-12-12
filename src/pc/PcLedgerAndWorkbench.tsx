@@ -1,0 +1,430 @@
+import React, { useEffect } from 'react';
+import { ArrowRight, Download, FilePlus2, Search } from 'lucide-react';
+import { useApp } from '../store/AppContext';
+import { INDUSTRIES } from '../data/mockData';
+import {
+  computeBusinessMetrics,
+  DEMO_TODAY,
+  getCaseDisplayStatus,
+  isCaseClosed,
+  isItemOverdue,
+} from '../services/metricsEngine';
+import { exportCasesToCsv } from '../services/mockDomainService';
+import { CaseItemReviewPanel } from '../components/CaseItemReviewPanel';
+import { IndustryKey } from '../types';
+
+export const PcLedgerScreen: React.FC = () => {
+  const {
+    cases,
+    selectedCaseId,
+    setSelectedCaseId,
+    ledgerFilters,
+    setLedgerFilters,
+    setPcRoute,
+    startDirectDraft,
+    showToast,
+  } = useApp();
+
+  const filtered = cases.filter((c) => {
+    if (ledgerFilters.industry !== 'all' && c.industry !== ledgerFilters.industry) return false;
+    const closed = isCaseClosed(c);
+    const hasPending = c.items.some(
+      (i) => i.verificationStatus === 'pending_verification' || i.verificationStatus === 'needs_evidence',
+    );
+    const hasConfirmedActive = c.items.some(
+      (i) => i.verificationStatus === 'confirmed' && i.governanceStatus !== 'recheck_passed',
+    );
+    const hasOverdue = c.items.some((i) => isItemOverdue(i, DEMO_TODAY));
+
+    if (ledgerFilters.status === 'closed' && !closed) return false;
+    if (ledgerFilters.status === 'open' && closed) return false;
+    if (ledgerFilters.status === 'pending_verify' && !hasPending) return false;
+    if (ledgerFilters.status === 'confirmed_active' && !hasConfirmedActive) return false;
+    if (ledgerFilters.status === 'overdue' && !hasOverdue) return false;
+
+    if (ledgerFilters.query.trim()) {
+      const q = ledgerFilters.query.trim().toLowerCase();
+      return (
+        c.id.toLowerCase().includes(q) ||
+        c.enterpriseName.toLowerCase().includes(q) ||
+        c.areaOrUnit.toLowerCase().includes(q) ||
+        c.items.some((i) => i.title.toLowerCase().includes(q) || i.id.toLowerCase().includes(q))
+      );
+    }
+    return true;
+  });
+
+  // CRITICAL BUG FIX #1: Never keep selectedCaseId pointing to a case hidden by current filters!
+  useEffect(() => {
+    if (filtered.length === 0) {
+      if (selectedCaseId !== null) setSelectedCaseId(null);
+      return;
+    }
+    if (!filtered.some((c) => c.id === selectedCaseId)) {
+      setSelectedCaseId(filtered[0].id);
+    }
+  }, [filtered, selectedCaseId, setSelectedCaseId]);
+
+  const activeCase = filtered.find((c) => c.id === selectedCaseId) || null;
+  const scopeDesc = `${ledgerFilters.industry === 'all' ? '全部行业' : INDUSTRIES.find((i) => i.key === ledgerFilters.industry)?.label} · 截至 ${DEMO_TODAY}`;
+  const metrics = computeBusinessMetrics(filtered, scopeDesc, DEMO_TODAY);
+
+  return (
+    <div className="flex h-full overflow-hidden bg-white">
+      <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
+        <header className="px-6 py-4 border-b border-[#E5E5E3] flex items-center justify-between gap-4 shrink-0">
+          <div>
+            <h1 className="text-[19px] font-semibold text-[#18181B]">治理台账与口径可核统计</h1>
+            <p className="text-[12.5px] text-[#71717A] mt-0.5">
+              治理台账只统计「已确认成立」的隐患分项；查询历史、待查清单、未提交草稿与排除/重复项均不计入确认隐患。
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                exportCasesToCsv(filtered, 'pc_governance_ledger');
+                showToast(`已导出当前筛选的 ${filtered.length} 张检查单 CSV 文件`);
+              }}
+              className="h-9 px-3.5 rounded-lg border border-[#E5E5E3] bg-white hover:bg-[#EFEFED] text-[12.5px] font-medium text-[#18181B] inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5 text-[#71717A]" />
+              导出真实 CSV
+            </button>
+            <button
+              type="button"
+              onClick={() => startDirectDraft('confirmed')}
+              className="h-9 px-4 rounded-lg bg-[#DF5A2B] hover:bg-[#C94B20] text-white text-[12.5px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <FilePlus2 className="w-4 h-4" />
+              直接登记已查明隐患
+            </button>
+          </div>
+        </header>
+
+        <div className="flex-1 overflow-y-auto px-6 py-5 space-y-4">
+          {/* Exact Reconcilable Metrics (Strict Numerator / Denominator) */}
+          <section className="space-y-1.5">
+            <div className="text-[11.5px] text-[#71717A] tabular-nums">
+              统计口径：{metrics.scopeLabel}（以下所有指标均与下方列表逐项严格一致，无固定加数）
+            </div>
+            <div className="grid grid-cols-2 lg:grid-cols-4 border border-[#E5E5E3] rounded-xl divide-x divide-[#E5E5E3] bg-white tabular-nums">
+              <div className="p-3.5">
+                <div className="text-[11.5px] text-[#71717A]">检查单办结率（单数口径）</div>
+                <div className="flex items-baseline gap-2 mt-1">
+                  <span className="text-[22px] font-semibold text-[#18181B]">
+                    {metrics.caseClosureRatePct !== null ? `${metrics.caseClosureRatePct}%` : '—'}
+                  </span>
+                  <span className="text-[12px] text-[#71717A]">
+                    {metrics.closedCases} / {metrics.totalCases} 单
+                  </span>
+                </div>
+              </div>
+              <div className="p-3.5">
+                <div className="text-[11.5px] text-[#71717A]">确认隐患闭环率（分项口径）</div>
+                <div className="flex items-baseline gap-2 mt-1">
+                  <span className="text-[22px] font-semibold text-[#16A34A]">
+                    {metrics.hazardClosureRatePct !== null ? `${metrics.hazardClosureRatePct}%` : '—'}
+                  </span>
+                  <span className="text-[12px] text-[#71717A]">
+                    {metrics.closedConfirmedItems} / {metrics.confirmedHazardItems} 项
+                  </span>
+                </div>
+              </div>
+              <div className="p-3.5">
+                <div className="text-[11.5px] text-[#71717A]">分项构成（总分项 {metrics.totalItems}）</div>
+                <div className="text-[12.5px] text-[#18181B] mt-1.5 space-x-2">
+                  <span>
+                    待核 <strong className="text-[#DF5A2B]">{metrics.pendingVerificationItems}</strong>
+                  </span>
+                  <span>
+                    确认 <strong className="text-[#18181B]">{metrics.confirmedHazardItems}</strong>
+                  </span>
+                  <span>
+                    排除/重复 <strong className="text-[#71717A]">{metrics.excludedOrDuplicateItems}</strong>
+                  </span>
+                </div>
+              </div>
+              <div className="p-3.5">
+                <div className="text-[11.5px] text-[#71717A]">确认重大 & 动态逾期</div>
+                <div className="text-[12.5px] text-[#18181B] mt-1.5 space-x-3">
+                  <span>
+                    确认重大 <strong className="text-[#B91C1C]">{metrics.confirmedMajorItems}</strong> 项
+                  </span>
+                  <span>
+                    逾期未闭环 <strong className="text-[#B91C1C]">{metrics.overdueConfirmedItems}</strong> 项
+                  </span>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* Filter Toolbar */}
+          <section className="flex items-center justify-between gap-3 flex-wrap">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {[
+                { k: 'all', l: '全部检查单' },
+                { k: 'pending_verify', l: '含待核查/补证' },
+                { k: 'confirmed_active', l: '含未闭环确认隐患' },
+                { k: 'overdue', l: '含动态逾期项' },
+                { k: 'closed', l: '整单已办结' },
+              ].map((t) => (
+                <button
+                  key={t.k}
+                  type="button"
+                  onClick={() =>
+                    setLedgerFilters((prev) => ({ ...prev, status: t.k as typeof prev.status }))
+                  }
+                  className={`px-3 py-1.5 rounded-lg text-[12px] font-medium cursor-pointer ${
+                    ledgerFilters.status === t.k
+                      ? 'bg-[#18181B] text-white'
+                      : 'bg-white border border-[#E5E5E3] text-[#71717A] hover:text-[#18181B]'
+                  }`}
+                >
+                  {t.l}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-2">
+              <select
+                value={ledgerFilters.industry}
+                onChange={(e) =>
+                  setLedgerFilters((prev) => ({
+                    ...prev,
+                    industry: e.target.value as 'all' | IndustryKey,
+                  }))
+                }
+                className="h-9 px-2.5 rounded-lg border border-[#E5E5E3] bg-white text-[12.5px]"
+              >
+                <option value="all">全部行业</option>
+                {INDUSTRIES.map((i) => (
+                  <option key={i.key} value={i.key}>
+                    {i.label}
+                  </option>
+                ))}
+              </select>
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-[#A1A1AA] absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  value={ledgerFilters.query}
+                  onChange={(e) => setLedgerFilters((prev) => ({ ...prev, query: e.target.value }))}
+                  placeholder="搜单号、分项号、企业..."
+                  className="h-9 w-52 pl-8 pr-3 rounded-lg border border-[#E5E5E3] bg-[#FAFAFA] focus:bg-white text-[12.5px]"
+                />
+              </div>
+            </div>
+          </section>
+
+          {/* Table */}
+          <section className="border border-[#E5E5E3] rounded-xl overflow-hidden bg-white">
+            {filtered.length === 0 ? (
+              <div className="p-10 text-center text-[13px] text-[#71717A]">
+                当前筛选条件下无匹配检查单，已自动清空选中项（禁止向筛选外企业下发操作）。
+              </div>
+            ) : (
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-[#E5E5E3] bg-[#FAFAFA] text-[12px] font-medium text-[#71717A]">
+                    <th className="py-2.5 px-4">检查单号与主体</th>
+                    <th className="py-2.5 px-4">企业与区域</th>
+                    <th className="py-2.5 px-4">分项明细（逐项核对）</th>
+                    <th className="py-2.5 px-4">整单状态</th>
+                    <th className="py-2.5 px-4 text-right">操作</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#E5E5E3] text-[12.5px]">
+                  {filtered.map((c) => {
+                    const selected = activeCase?.id === c.id;
+                    const st = getCaseDisplayStatus(c, DEMO_TODAY);
+                    return (
+                      <tr
+                        key={c.id}
+                        onClick={() => setSelectedCaseId(c.id)}
+                        className={`cursor-pointer transition-colors ${
+                          selected ? 'bg-[#FFF4F0]/60' : 'hover:bg-[#FAFAFA]'
+                        }`}
+                      >
+                        <td className="py-3 px-4 align-top">
+                          <div className="font-mono font-medium text-[#18181B] tabular-nums">{c.id}</div>
+                          <div className="text-[11px] text-[#71717A] mt-0.5">
+                            {c.subjectMode === 'enterprise_internal' ? '企业内部巡查' : '监管检查演示'} · {c.industryLabel}
+                          </div>
+                        </td>
+                        <td className="py-3 px-4 align-top">
+                          <div className="font-medium text-[#18181B]">{c.enterpriseName}</div>
+                          <div className="text-[11.5px] text-[#71717A] mt-0.5">{c.areaOrUnit}</div>
+                        </td>
+                        <td className="py-3 px-4 align-top space-y-1">
+                          {c.items.map((it) => (
+                            <div key={it.id} className="flex items-center gap-1.5 text-[12px]">
+                              <span className="font-mono text-[10.5px] text-[#71717A]">{it.seq}.</span>
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0 ${
+                                  it.verificationStatus === 'confirmed'
+                                    ? it.severity === 'major'
+                                      ? 'bg-[#FEF2F2] text-[#B91C1C]'
+                                      : 'bg-[#FFF4F0] text-[#DF5A2B]'
+                                    : it.verificationStatus === 'excluded' || it.verificationStatus === 'duplicate'
+                                      ? 'bg-[#F3F3F1] text-[#71717A]'
+                                      : 'bg-[#FFF4F0] text-[#DF5A2B]'
+                                }`}
+                              >
+                                {it.verificationStatus === 'confirmed'
+                                  ? it.severity === 'major'
+                                    ? '确认·重大'
+                                    : '确认·一般'
+                                  : it.verificationStatus === 'excluded'
+                                    ? '已排除'
+                                    : it.verificationStatus === 'duplicate'
+                                      ? '重复'
+                                      : '待核查'}
+                              </span>
+                              <span className="text-[#18181B] truncate max-w-[230px]">{it.title}</span>
+                            </div>
+                          ))}
+                        </td>
+                        <td className="py-3 px-4 align-top">
+                          <span
+                            className={`inline-flex px-2 py-0.5 rounded text-[11px] font-medium ${
+                              st.tone === 'emerald'
+                                ? 'bg-[#ECFDF5] text-[#16A34A]'
+                                : st.tone === 'crimson'
+                                  ? 'bg-[#FEF2F2] text-[#B91C1C]'
+                                  : 'bg-[#FFF4F0] text-[#DF5A2B]'
+                            }`}
+                          >
+                            {st.label}
+                          </span>
+                          {st.hasOverdue && (
+                            <div className="text-[11px] text-[#B91C1C] mt-1 font-medium">含逾期分项</div>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 align-top text-right">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedCaseId(c.id);
+                              setPcRoute('workbench');
+                            }}
+                            className="inline-flex items-center gap-1 text-[12.5px] font-medium text-[#DF5A2B] hover:underline cursor-pointer"
+                          >
+                            进入核查工作台 <ArrowRight className="w-3.5 h-3.5" />
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            )}
+          </section>
+        </div>
+      </div>
+
+      {/* Right Selected Case Quick Summary (Guaranteed strictly inside `filtered`!) */}
+      <aside className="w-[340px] shrink-0 border-l border-[#E5E5E3] bg-[#FAFAFA] flex flex-col overflow-hidden">
+        {!activeCase ? (
+          <div className="p-6 text-center text-[12.5px] text-[#71717A] my-auto">
+            当前筛选结果为空，无选中检查单。
+          </div>
+        ) : (
+          <div className="flex-1 overflow-y-auto p-4 space-y-3.5 text-[12.5px]">
+            <div className="space-y-1 border-b border-[#E5E5E3] pb-3">
+              <div className="font-mono text-[12px] font-semibold text-[#18181B]">{activeCase.id}</div>
+              <div className="font-semibold text-[14px] text-[#18181B]">{activeCase.enterpriseName}</div>
+              <div className="text-[12px] text-[#71717A]">{activeCase.areaOrUnit}</div>
+              <div className="text-[11.5px] text-[#71717A]">流转目标：{activeCase.routingTarget}</div>
+            </div>
+
+            <div className="space-y-2">
+              <div className="font-semibold text-[#18181B]">本单独立分项（{activeCase.items.length}项）</div>
+              {activeCase.items.map((it) => (
+                <div key={it.id} className="rounded-xl border border-[#E5E5E3] bg-white p-3 space-y-1">
+                  <div className="font-mono text-[11px] text-[#71717A]">{it.id}</div>
+                  <div className="font-medium text-[#18181B]">{it.title}</div>
+                  <div className="text-[11.5px] text-[#71717A]">
+                    核查：{it.verificationStatus} ｜ 级别：{it.severity} ｜ 治理：{it.governanceStatus}
+                  </div>
+                  {it.missingConditions.length > 0 && (
+                    <div className="text-[11px] text-[#B91C1C]">缺口：{it.missingConditions[0]}</div>
+                  )}
+                </div>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setPcRoute('workbench')}
+              className="w-full h-10 rounded-xl bg-[#DF5A2B] hover:bg-[#C94B20] text-white text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              打开分项独立核查与复查工作台 <ArrowRight className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+      </aside>
+    </div>
+  );
+};
+
+export const PcWorkbenchScreen: React.FC = () => {
+  const { cases, selectedCaseId, setSelectedCaseId } = useApp();
+  const activeCase = cases.find((c) => c.id === selectedCaseId) || cases[0] || null;
+
+  return (
+    <div className="flex h-full overflow-hidden bg-white">
+      {/* Left Case Selector Column */}
+      <div className="w-[290px] shrink-0 border-r border-[#E5E5E3] bg-[#FAFAFA] flex flex-col">
+        <div className="p-4 border-b border-[#E5E5E3] bg-white">
+          <h2 className="text-[14.5px] font-semibold text-[#18181B]">核查工作台 · 检查事项列表</h2>
+          <p className="text-[11.5px] text-[#71717A] mt-0.5">
+            切换检查单时，证据、分项、复核意见与流转目标严格随单切换，互不串单。
+          </p>
+        </div>
+        <div className="flex-1 overflow-y-auto p-3 space-y-2">
+          {cases.map((c) => {
+            const active = activeCase?.id === c.id;
+            const st = getCaseDisplayStatus(c, DEMO_TODAY);
+            return (
+              <button
+                key={c.id}
+                type="button"
+                onClick={() => setSelectedCaseId(c.id)}
+                className={`w-full text-left p-3 rounded-xl border transition-colors cursor-pointer space-y-1 ${
+                  active
+                    ? 'border-[#DF5A2B] bg-[#FFF4F0]'
+                    : 'border-[#E5E5E3] bg-white hover:bg-[#F7F7F5]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-[11px] text-[#71717A]">{c.id}</span>
+                  <span className="text-[10.5px] font-medium text-[#DF5A2B]">{st.label}</span>
+                </div>
+                <div className="text-[13px] font-semibold text-[#18181B] truncate">{c.enterpriseName}</div>
+                <div className="text-[11.5px] text-[#71717A] truncate">
+                  {c.areaOrUnit} · {c.items.length}项
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Right Full Per-Item Review & Recheck Workspace */}
+      <div className="flex-1 overflow-y-auto bg-[#F7F7F5] p-6">
+        {!activeCase ? (
+          <div className="text-center text-[13px] text-[#71717A] py-20">暂无可核查的检查单</div>
+        ) : (
+          <div className="max-w-[960px] mx-auto">
+            <CaseItemReviewPanel
+              key={activeCase.id}
+              targetCase={activeCase}
+              actorName="张工（PC端专业复核员）"
+            />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

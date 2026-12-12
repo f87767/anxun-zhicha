@@ -1,164 +1,432 @@
+export type AppPlatform = 'mobile' | 'pc';
+
 export type IndustryKey = 'industrial' | 'coal' | 'chemical' | 'grid';
 
-export type HazardLevel = 'major' | 'general';
+/** Explicit business subject — enterprise internal inspection is default; regulatory is explicit demo scenario */
+export type BusinessSubjectMode = 'enterprise_internal' | 'regulatory_inspection';
 
-export type ReportStatus =
-  | 'draft'
-  | 'pending_review'
-  | 'investigating'
-  | 'rectifying'
-  | 'pending_recheck'
-  | 'overdue'
-  | 'closed';
+export type QueryCategory = 'law' | 'method' | 'photo' | 'enterprise_fact';
 
-export type ReportSource = 'mobile' | 'pc';
+export type KnowledgeEntryKind =
+  | 'legal_requirement'
+  | 'major_criterion'
+  | 'illustrative_case'
+  | 'enterprise_policy'
+  | 'enterprise_fact';
 
-export interface BoundingBox {
-  id: number;
+export type EvidenceType = 'photo' | 'ledger_record' | 'document' | 'manual_note';
+
+export interface EvidenceRef {
+  id: string;
+  type: EvidenceType;
   label: string;
-  x: number; // %
-  y: number; // %
-  w: number; // %
-  h: number; // %
+  url?: string;
+  capturedAt: string;
+  isDemoSample: boolean;
+  isCustomUpload?: boolean;
+  sourceNote: string;
 }
 
-export interface HazardItem {
-  id: string;
-  index: number;
+export interface ItemEvidenceLink {
+  evidenceId: string;
+  provesWhat: string;
+}
+
+/** Knowledge Engine Read-Only API Contract (POST /api/v1/search & /api/v1/search/detail) */
+export interface KnowledgeSearchRequest {
+  query: string;
+  limit?: number;
+}
+
+export interface KnowledgeSearchCandidate {
+  ref: string;
+  code: string;
   title: string;
-  level: HazardLevel;
-  selected: boolean;
-  description: string;
-  lawCitation: string;
-  lawCode: string;
-  lawFullText: string;
-  judgmentBasis?: string;
-  rectificationAdvice: string;
-  deadline: string;
-  knowledgeId: string;
+  kind: KnowledgeEntryKind;
+  industry: IndustryKey;
+  industryLabel: string;
+  authority: string;
+  effectiveFrom: string;
+  effectiveUntil?: string;
+  versionLabel: string;
+  excerpt: string;
+}
+
+export interface KnowledgeSearchResponse {
+  snapshot: string;
+  issuedAt: string;
+  isSimulated: boolean;
+  candidates: KnowledgeSearchCandidate[];
+}
+
+export interface KnowledgeDetailRequest {
+  snapshot: string;
+  ref: string;
+}
+
+export interface KnowledgeDetailResponse {
+  snapshot: string;
+  ref: string;
+  code: string;
+  title: string;
+  kind: KnowledgeEntryKind;
+  industry: IndustryKey;
+  industryLabel: string;
+  authority: string;
+  effectiveFrom: string;
+  effectiveUntil?: string;
+  versionLabel: string;
+  applicableScope: string;
+  originalLocation: string;
+  originalText: string;
+  majorCriterionSummary?: string;
+  inspectionMethods: string[];
   pitfalls: string[];
-  similarCases: string[];
+  illustrativeCases: {
+    title: string;
+    note: string;
+    disclaimer: string;
+  }[];
+  rectificationGuidance: string;
+  recheckGuidance: string;
+  sourceUrl?: string;
 }
 
-export interface TimelineEvent {
-  time: string;
-  text: string;
-  done: boolean;
-  active?: boolean;
-}
-
-export interface HazardReport {
+/** Fact vs Inference separation for Query results */
+export interface FactStatement {
   id: string;
-  source: ReportSource;
+  text: string;
+  kind: 'verified_fact' | 'visible_fact' | 'system_inference' | 'enterprise_policy';
+  sourceLabel: string;
+}
+
+export interface QueryCandidateFinding {
+  id: string;
+  title: string;
+  proposedLevel: 'undetermined' | 'general' | 'major';
+  visibleFacts: string[];
+  missingConditions: string[];
+  boundRef: {
+    snapshot: string;
+    ref: string;
+    code: string;
+    title: string;
+    kind: KnowledgeEntryKind;
+    versionLabel: string;
+  } | null;
+  evidenceId?: string;
+  provesWhat?: string;
+  rectificationHint: string;
+  recheckMode: 'photo_field' | 'record_audit';
+}
+
+export interface PreCheckListItem {
+  id: string;
+  category: '现场核查项' | '台账资料项';
+  text: string;
+  checked: boolean;
+  /** Explicitly never counted as confirmed hazard */
+  isPreCheckOnly: true;
+}
+
+export interface CoalWindowInput {
+  mineType: 'underground' | 'opencast';
+  queryDate: string; // YYYY-MM-DD, e.g., '2026-10-15' or '2025-04-10'
+  ratedAnnualCapacity: number; // 万吨, e.g., 300
+  augOutput: number | null;
+  sepOutput: number | null;
+  octOutput: number | null;
+  caliberVerified: boolean;
+  capacityUnchanged: boolean;
+}
+
+export interface CoalWindowEvaluation {
+  applicableRuleVersion: 'order_21_2026' | 'order_4_2020' | 'not_applicable_opencast';
+  ruleTitle: string;
+  effectiveDate: string;
+  windowLabel: string;
+  thresholdValue: number | null;
+  thresholdFormula: string;
+  totalValue: number | null;
+  status: 'missing_data' | 'within_threshold' | 'at_threshold' | 'exceeds_threshold' | 'rule_not_applicable';
+  conclusion: string;
+  scopeBoundaryNote: string;
+  calculationSteps: string[];
+  missingFacts: string[];
+  dataSources: string[];
+}
+
+export interface ConsultationRecord {
+  id: string; // QRY-20261212-001
+  createdAt: string;
+  category: QueryCategory;
+  industry: IndustryKey;
+  queryText: string;
+  queryDate: string;
+  useEnterpriseArchive: boolean;
+  enterpriseId: string | null;
+  enterpriseLookupStatus: 'disabled' | 'matched' | 'not_found' | 'conflict';
+  enterpriseLookupNote: string;
+  sampleId?: 'sample_exit_photo' | 'sample_coal_window' | 'sample_dust_method' | 'sample_exit_law' | 'custom';
+  evidenceRefs: EvidenceRef[];
+  conciseAnswer: string;
+  applicableScopeAndPeriod: string;
+  citations: {
+    snapshot: string;
+    ref: string;
+    code: string;
+    title: string;
+    kind: KnowledgeEntryKind;
+    originalLocation: string;
+    versionLabel: string;
+    isFallbackNoBasis?: boolean;
+  }[];
+  knownFacts: FactStatement[];
+  missingConditions: string[];
+  inspectionMethods: string[];
+  pitfalls: string[];
+  illustrativeCases: { title: string; note: string }[];
+  rectificationAndRecheckAdvice: string[];
+  preCheckList: PreCheckListItem[];
+  candidateFindings: QueryCandidateFinding[];
+  coalEvaluation?: CoalWindowEvaluation;
+  coalInput?: CoalWindowInput;
+}
+
+/** Intake Draft (B-stage pre-submission, NEVER counted in business statistics) */
+export type IntakeEntryMode = 'confirmed' | 'suspected' | 'assisted';
+
+export interface DraftItem {
+  tempId: string;
+  title: string;
+  description: string;
+  entryMode: IntakeEntryMode;
+  adopted: boolean;
+  excludedReason?: string;
+  linkedExistingItemId?: string;
+  /** For confirmed direct entry vs suspected/assisted */
+  initialVerificationStatus: 'pending_verification' | 'confirmed';
+  proposedSeverity: 'undetermined' | 'general' | 'major';
+  verifiedFacts: string[];
+  inferredHints: string[]; // Strictly separated from verified facts!
+  missingConditions: string[];
+  lawRef: {
+    snapshot: string;
+    ref: string;
+    code: string;
+    title: string;
+    versionLabel: string;
+  } | null;
+  manualBasisText: string;
+  confirmerName: string;
+  findingSource: string;
+  ownerName: string;
+  rectificationRequirement: string;
+  dueDate: string;
+  recheckMode: 'photo_field' | 'record_audit';
+  evidenceLinks: ItemEvidenceLink[];
+}
+
+export interface IntakeDraft {
+  id: string; // DFT-xxx
+  clientDraftId: string; // Used for idempotent offline sync deduplication
+  createdAt: string;
+  updatedAt: string;
+  entryMode: IntakeEntryMode;
+  subjectMode: BusinessSubjectMode;
+  industry: IndustryKey;
+  enterpriseId: string;
+  enterpriseName: string;
+  areaOrUnit: string;
+  locationNote: string;
+  inspectorName: string;
+  responsibleContact: string;
+  generateNotice: boolean;
+  sourceConsultationId?: string;
+  originalQueryText?: string;
+  evidencePool: EvidenceRef[];
+  items: DraftItem[];
+}
+
+/** Formal Inspection Case & Independent Item Lifecycle */
+export type ItemVerificationStatus =
+  | 'pending_verification'
+  | 'needs_evidence'
+  | 'confirmed'
+  | 'excluded'
+  | 'duplicate';
+
+export type ItemSeverity = 'undetermined' | 'general' | 'major';
+
+export type ItemGovernanceStatus =
+  | 'not_applicable'
+  | 'rectifying'
+  | 'submitted_for_recheck'
+  | 'recheck_passed'
+  | 'returned';
+
+export interface JudgmentChangeRecord {
+  id: string;
+  changedAt: string;
+  actor: string;
+  fromSeverity: ItemSeverity;
+  toSeverity: ItemSeverity;
+  fromVerification: ItemVerificationStatus;
+  toVerification: ItemVerificationStatus;
+  reason: string;
+  newBasis: string;
+}
+
+export interface ItemDispositionRecord {
+  id: string;
+  time: string;
+  actor: string;
+  action: string;
+  detail: string;
+}
+
+export interface InspectionItem {
+  id: string; // ITM-20261212-001-1
+  caseId: string;
+  seq: number;
+  title: string;
+  description: string;
+  findingSource: string;
+  confirmerName?: string;
+
+  /** Separate verification vs major hazard determination */
+  verificationStatus: ItemVerificationStatus;
+  severity: ItemSeverity;
+  exclusionOrDuplicateReason?: string;
+  duplicateOfItemId?: string;
+
+  /** Strict fact vs inference vs gap */
+  verifiedFacts: string[];
+  inferredHints: string[];
+  missingConditions: string[];
+
+  /** Bound citation */
+  lawRef: {
+    snapshot: string;
+    ref: string;
+    code: string;
+    title: string;
+    versionLabel: string;
+  } | null;
+  manualBasisText?: string;
+
+  /** Evidence references with per-item proof explanation */
+  evidenceLinks: ItemEvidenceLink[];
+
+  /** Governance / Rectification (active ONLY when verificationStatus === 'confirmed') */
+  governanceStatus: ItemGovernanceStatus;
+  ownerName: string;
+  rectificationRequirement: string;
+  dueDate: string; // YYYY-MM-DD
+  notifiedAt?: string;
+  signedAt?: string;
+  rectificationSubmittedAt?: string;
+  rectificationFeedback?: string;
+  recheckMode: 'photo_field' | 'record_audit';
+  recheckEvidence?: EvidenceRef;
+  recheckPassedAt?: string;
+  recheckNote?: string;
+
+  /** Audit trails */
+  judgmentHistory: JudgmentChangeRecord[];
+  dispositionLog: ItemDispositionRecord[];
+}
+
+export interface InspectionCase {
+  id: string; // CHK-20261212-001
+  sourceClientDraftId?: string;
+  sourceConsultationId?: string;
+  entryMode: IntakeEntryMode;
+  subjectMode: BusinessSubjectMode;
   industry: IndustryKey;
   industryLabel: string;
   enterpriseId: string;
   enterpriseName: string;
-  workshop: string;
-  gpsLocation: string;
-  department: string;
-  gridName: string;
+  areaOrUnit: string;
+  locationNote: string;
   inspectorName: string;
-  enterpriseContact: string;
+  responsibleContact: string;
   createdAt: string;
-  status: ReportStatus;
-  countdownText: string;
-  noticeSigned: boolean;
-  noticePdfGenerated: boolean;
-  pcExpertNote?: string;
-  beforePhoto: string;
-  detailPhoto?: string;
-  afterPhoto?: string;
-  afterChecked?: boolean;
-  hazards: HazardItem[];
-  timeline: TimelineEvent[];
+  generateNotice: boolean;
+  noticeGeneratedAt?: string;
+  routingTarget: string; // Enterprise internal safety office OR explicit regulatory demo target
+  evidencePool: EvidenceRef[];
+  items: InspectionItem[];
 }
 
-export interface OfflineDraft {
-  id: string;
-  enterpriseName: string;
-  workshop: string;
-  industry: IndustryKey;
-  hazardSummary: string;
-  photoCount: number;
-  savedAt: string;
-  gpsLocation: string;
+export interface OfflineQueuedDraft {
+  clientDraftId: string;
+  queuedAt: string;
+  syncedCaseId?: string;
+  draft: IntakeDraft;
 }
 
-export interface EnterpriseCell {
-  month: string;
-  actualOutput: number;
-  purchasedCoal: number;
-  ratedMonthly: number;
-  ratio: string;
-  coord: string;
-  status: 'normal' | 'overlimit' | 'warning';
+export interface EnterpriseMonthlyRecord {
+  month: string; // e.g. '2026-08'
+  outputWanTon: number | null;
+  purchasedCoalWanTon: number;
+  caliberVerified: boolean;
+  sourceDoc: string;
+  cellCoord: string;
+  note: string;
 }
 
 export interface EnterpriseArchive {
   id: string;
   name: string;
+  isFictionalDemo: true;
   industry: IndustryKey;
   industryLabel: string;
+  mineType?: 'underground' | 'opencast';
   address: string;
   contact: string;
-  gridName: string;
-  department: string;
-  historyCount90d: number;
-  mcpConnected: boolean;
+  internalUnit: string;
+  regulatoryDeptDemo: string;
   archiveCode: string;
-  ratedCapacity?: string;
-  riskLevel: '高风险' | '中风险' | '低风险';
-  cells?: EnterpriseCell[];
+  ratedAnnualCapacity?: number; // 万吨
+  capacityPeriodNote?: string;
+  enterprisePolicies: string[];
+  monthlyRecords2026?: EnterpriseMonthlyRecord[];
+  monthlyRecords2025?: EnterpriseMonthlyRecord[];
+  hasConflictDemo?: boolean;
+  conflictDescription?: string;
 }
 
-export interface KnowledgeArticle {
-  id: string;
-  code: string;
-  title: string;
-  industry: IndustryKey;
-  industryLabel: string;
-  isMajorRedline: boolean;
-  authority: string;
-  effectiveStatus: string;
-  summary: string;
-  lawOriginal: string;
-  judgmentLogic: string[];
-  typicalCases: { title: string; summary: string; penalty: string }[];
-  pitfalls: string[];
-  inspectionSteps: string[];
+export interface BusinessMetrics {
+  scopeLabel: string;
+  asOfDate: string;
+  totalCases: number;
+  closedCases: number;
+  caseClosureRatePct: number | null; // closedCases / totalCases
+  totalItems: number;
+  pendingVerificationItems: number;
+  excludedOrDuplicateItems: number;
+  confirmedHazardItems: number; // Governance ledger ONLY counts these!
+  confirmedMajorItems: number;
+  confirmedGeneralItems: number;
+  rectifyingOrReturnedItems: number;
+  closedConfirmedItems: number;
+  hazardClosureRatePct: number | null; // closedConfirmedItems / confirmedHazardItems
+  overdueConfirmedItems: number; // Computed dynamically from dueDate < asOfDate
 }
-
-export interface ChatMessage {
-  id: string;
-  role: 'user' | 'assistant';
-  time: string;
-  content: string;
-  tableData?: {
-    title: string;
-    subtitle: string;
-    columns: string[];
-    rows: { cells: string[]; highlight?: boolean }[];
-  };
-  checklist?: { id: string; text: string; checked: boolean }[];
-}
-
-export type AppPlatform = 'mobile' | 'pc';
 
 export type MobileRoute =
-  | 'home'
-  | 'analysis'
-  | 'submit'
-  | 'success'
+  | 'query'
+  | 'intake'
   | 'ledger'
-  | 'recheck'
+  | 'case_detail'
   | 'knowledge'
   | 'profile';
 
 export type PcRoute =
-  | 'new_check'
+  | 'query'
+  | 'intake'
   | 'workbench'
   | 'ledger'
   | 'enterprise'
-  | 'knowledge'
-  | 'knowledge_detail';
+  | 'knowledge';
