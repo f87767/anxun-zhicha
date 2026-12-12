@@ -1,0 +1,90 @@
+import React from 'react';
+import { Monitor, RotateCcw, Smartphone } from 'lucide-react';
+import { AppProvider, useApp } from './store/AppContext';
+import { MobileShell } from './mobile/MobileShell';
+import { PcShell } from './pc/PcShell';
+import { NoticeModal } from './components/NoticeModal';
+
+const WorkspaceApp: React.FC = () => {
+  const { platform, setPlatform, toast, resetDemoData, reports } = useApp();
+
+  return (
+    <div className="min-h-screen flex flex-col bg-[#F7F7F5] text-[#18181B]">
+      {/* Unified Dual-End Switcher Top Bar (48px) */}
+      <div className="h-12 bg-white border-b border-[#E5E5E3] px-4 flex items-center justify-between gap-3 shrink-0 z-40">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <span className="w-2 h-2 rounded-full bg-[#DF5A2B] shrink-0" />
+          <span className="text-[13.5px] font-semibold text-[#18181B] truncate">
+            安巡智查 × 矿安智查
+          </span>
+          <span className="hidden sm:inline text-[12px] text-[#71717A]">
+            PC 与移动一体化原型（双端数据实时联动 · 共 {reports.length} 条台账）
+          </span>
+        </div>
+
+        {/* Platform Toggle */}
+        <div className="inline-flex items-center rounded-lg border border-[#E5E5E3] bg-[#F7F7F5] p-0.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => setPlatform('mobile')}
+            className={`px-3 py-1 rounded-md text-[12px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+              platform === 'mobile'
+                ? 'bg-white text-[#DF5A2B] border border-[#E5E5E3]'
+                : 'text-[#71717A] hover:text-[#18181B]'
+            }`}
+          >
+            <Smartphone className="w-3.5 h-3.5 shrink-0" />
+            <span>移动端 · 安巡智查 (8页)</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setPlatform('pc')}
+            className={`px-3 py-1 rounded-md text-[12px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+              platform === 'pc'
+                ? 'bg-white text-[#DF5A2B] border border-[#E5E5E3]'
+                : 'text-[#71717A] hover:text-[#18181B]'
+            }`}
+          >
+            <Monitor className="w-3.5 h-3.5 shrink-0" />
+            <span>PC 端 · 矿安智查 (6页)</span>
+          </button>
+        </div>
+
+        <button
+          type="button"
+          onClick={resetDemoData}
+          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#E5E5E3] bg-white hover:bg-[#EFEFED] text-[12px] text-[#71717A] hover:text-[#18181B] cursor-pointer shrink-0"
+          title="重置演示数据"
+        >
+          <RotateCcw className="w-3.5 h-3.5" />
+          <span className="hidden md:inline">重置数据</span>
+        </button>
+      </div>
+
+      {/* Main Platform Surface */}
+      <div className="flex-1 min-h-0">
+        {platform === 'mobile' ? <MobileShell /> : <PcShell />}
+      </div>
+
+      {/* Global Notice PDF Modal */}
+      <NoticeModal />
+
+      {/* Quiet-Luxury Toast */}
+      {toast && (
+        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl bg-[#18181B] text-white text-[12.5px] font-medium border border-white/10">
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+};
+
+export function App() {
+  return (
+    <AppProvider>
+      <WorkspaceApp />
+    </AppProvider>
+  );
+}
+
+export default App;
