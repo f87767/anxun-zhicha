@@ -80,7 +80,7 @@ export const PcShell: React.FC = () => {
               <ShieldCheck className="w-5 h-5" />
             </div>
             <div>
-              <div className="text-[17px] font-semibold text-[#18181B] leading-none">矿安智查</div>
+              <div className="text-[17px] font-semibold text-[#18181B] leading-none">安巡智查</div>
               <div className="text-[13px] text-[#71717A] mt-1">查询与专业核查工作台</div>
             </div>
           </div>

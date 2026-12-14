@@ -18,7 +18,7 @@ const WorkspaceApp: React.FC = () => {
         <div className="flex items-center gap-2.5 min-w-0">
           <span className="w-2.5 h-2.5 rounded-full bg-[#DF5A2B] shrink-0" />
           <span className="text-[16px] font-semibold text-[#18181B] whitespace-nowrap">
-            安巡智查 × 矿安智查
+            安巡智查
           </span>
           <span className="hidden lg:inline text-[14px] text-[#71717A] truncate tabular-nums">
             本地演示 · 检查单 {metrics.closedCases}/{metrics.totalCases} 办结 · 确认隐患 {metrics.confirmedHazardItems} 项
@@ -36,7 +36,7 @@ const WorkspaceApp: React.FC = () => {
             }`}
           >
             <Monitor className="w-4 h-4 shrink-0" />
-            <span>PC 端 · 矿安智查</span>
+            <span>PC 端 · 安巡智查</span>
           </button>
           <button
             type="button"
