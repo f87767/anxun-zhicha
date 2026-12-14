@@ -180,31 +180,33 @@ export const IntakeDraftPanel: React.FC<Props> = ({ compact = false }) => {
   return (
     <div className={compact ? 'px-3.5 py-3.5 pb-24 space-y-3.5' : 'max-w-[1280px] mx-auto px-7 py-6 space-y-5'}>
       {/* Business Subject Mode Banner */}
-      <div className={`bg-white border border-[#E5E5E3] rounded-2xl ${compact ? 'p-4 space-y-3' : 'p-6 space-y-3.5'}`}>
-        <div className="flex items-start justify-between gap-3 flex-wrap">
+      <div className={`bg-white border border-[#E5E5E3] rounded-2xl ${compact ? 'p-3.5 space-y-2' : 'p-6 space-y-3.5'}`}>
+        <div className="flex items-center justify-between gap-2 flex-wrap">
           <div>
-            <div className={`inline-flex items-center gap-1.5 font-medium text-[#18181B] bg-[#F3F3F1] px-2.5 py-0.5 rounded ${compact ? 'text-[12px]' : 'text-[13px]'}`}>
-              隐患登记与核查
-            </div>
-            <h1 className={compact ? 'text-[17px] font-semibold text-[#18181B] mt-1.5' : 'text-[22px] font-semibold text-[#18181B] mt-1.5'}>
+            {!compact && (
+              <div className="inline-flex items-center gap-1.5 font-medium text-[#18181B] bg-[#F3F3F1] px-2.5 py-0.5 rounded text-[13px]">
+                隐患登记与核查
+              </div>
+            )}
+            <h1 className={compact ? 'text-[17px] font-semibold text-[#18181B]' : 'text-[22px] font-semibold text-[#18181B] mt-1.5'}>
               登记现场检查发现
             </h1>
           </div>
 
-          <div className={`inline-flex rounded-lg border border-[#E5E5E3] bg-[#F7F7F5] p-0.5 ${compact ? 'text-[12.5px]' : 'text-[13.5px]'}`}>
+          <div className={`inline-flex rounded-lg border border-[#E5E5E3] bg-[#F7F7F5] p-0.5 ${compact ? 'text-[12px]' : 'text-[13.5px]'}`}>
             <button
               type="button"
               onClick={() => {
                 setSubjectMode('enterprise_internal');
                 if (activeDraft) setActiveDraft({ ...activeDraft, subjectMode: 'enterprise_internal' });
               }}
-              className={`px-3 py-1.5 rounded-md font-medium cursor-pointer ${
+              className={`px-2.5 py-1 rounded-md font-medium cursor-pointer ${
                 subjectMode === 'enterprise_internal'
                   ? 'bg-white text-[#DF5A2B] border border-[#E5E5E3]'
                   : 'text-[#71717A]'
               }`}
             >
-              企业内部巡查
+              {compact ? '企业巡查' : '企业内部巡查'}
             </button>
             <button
               type="button"
@@ -212,45 +214,53 @@ export const IntakeDraftPanel: React.FC<Props> = ({ compact = false }) => {
                 setSubjectMode('regulatory_inspection');
                 if (activeDraft) setActiveDraft({ ...activeDraft, subjectMode: 'regulatory_inspection' });
               }}
-              className={`px-3 py-1.5 rounded-md font-medium cursor-pointer ${
+              className={`px-2.5 py-1 rounded-md font-medium cursor-pointer ${
                 subjectMode === 'regulatory_inspection'
                   ? 'bg-white text-[#DF5A2B] border border-[#E5E5E3]'
                   : 'text-[#71717A]'
               }`}
             >
-              监管检查（演示）
+              {compact ? '监管检查' : '监管检查（演示）'}
             </button>
           </div>
         </div>
 
-        <div className={`text-[#71717A] bg-[#FAFAFA] border border-[#E5E5E3] rounded-xl px-3.5 py-2.5 ${compact ? 'text-[13px]' : 'text-[14px]'}`}>
-          {subjectMode === 'enterprise_internal'
-            ? '当前模式：企业内部安全巡查与复核，提交后流转至企业安环部门处理。'
-            : '当前模式：监管检查场景（本地演示，不向外部系统发送通知）。'}
-        </div>
+        {!compact && (
+          <div className="text-[#71717A] bg-[#FAFAFA] border border-[#E5E5E3] rounded-xl px-3.5 py-2.5 text-[14px]">
+            {subjectMode === 'enterprise_internal'
+              ? '当前模式：企业内部安全巡查与复核，提交后流转至企业安环部门处理。'
+              : '当前模式：监管检查场景（本地演示，不向外部系统发送通知）。'}
+          </div>
+        )}
       </div>
 
       {/* Entry Point Chooser when no draft is active */}
       {!activeDraft ? (
-        <div className={compact ? 'grid grid-cols-1 gap-3' : 'grid grid-cols-1 sm:grid-cols-3 gap-4'}>
+        <div className={compact ? 'grid grid-cols-1 gap-2.5' : 'grid grid-cols-1 sm:grid-cols-3 gap-4'}>
           {(
             [
               {
                 mode: 'confirmed' as IntakeEntryMode,
                 title: '1. 已查明隐患（直接登记）',
-                desc: '按已有检查结论直接登记，填写依据、确认人与来源，无须重新走辅助识别。',
+                desc: compact
+                  ? '按已有结论直接登记依据与确认人，无须重复识别。'
+                  : '按已有检查结论直接登记，填写依据、确认人与来源，无须重新走辅助识别。',
                 icon: CheckCircle2,
               },
               {
                 mode: 'suspected' as IntakeEntryMode,
                 title: '2. 疑似问题（先记事实待核）',
-                desc: '记录现场事实与材料，暂时不能确定的进入“待核查”，绝不默认判为一般隐患。',
+                desc: compact
+                  ? '先记现场事实与照片，进入待核查，不默认判为一般隐患。'
+                  : '记录现场事实与材料，暂时不能确定的进入“待核查”，绝不默认判为一般隐患。',
                 icon: HelpCircle,
               },
               {
                 mode: 'assisted' as IntakeEntryMode,
                 title: '3. 辅助排查（逐项筛选）',
-                desc: '使用内置标注样例或上传图片手动拆项，支持逐项采纳、修改、排除、补充或关联已有事项。',
+                desc: compact
+                  ? '使用示例图或上传照片拆项，逐条采纳、修改或排除。'
+                  : '使用内置标注样例或上传图片手动拆项，支持逐项采纳、修改、排除、补充或关联已有事项。',
                 icon: Sparkles,
               },
             ]
@@ -262,15 +272,17 @@ export const IntakeDraftPanel: React.FC<Props> = ({ compact = false }) => {
                 type="button"
                 onClick={() => startDirectDraft(card.mode)}
                 className={`text-left bg-white border border-[#E5E5E3] hover:border-[#DF5A2B] rounded-2xl transition-colors cursor-pointer ${
-                  compact ? 'p-4 space-y-2' : 'p-5 space-y-2.5'
+                  compact ? 'p-3.5 flex items-start gap-3' : 'p-5 space-y-2.5'
                 }`}
               >
-                <div className="w-9 h-9 rounded-lg bg-[#FFF4F0] text-[#DF5A2B] flex items-center justify-center">
+                <div className="w-9 h-9 rounded-lg bg-[#FFF4F0] text-[#DF5A2B] flex items-center justify-center shrink-0">
                   <Icon className="w-4.5 h-4.5" />
                 </div>
-                <div className={compact ? 'text-[15px] font-semibold text-[#18181B]' : 'text-[16px] font-semibold text-[#18181B]'}>{card.title}</div>
-                <p className={`text-[#71717A] leading-relaxed ${compact ? 'text-[13px]' : 'text-[14px]'}`}>{card.desc}</p>
-                <div className={`font-medium text-[#DF5A2B] pt-1 ${compact ? 'text-[13px]' : 'text-[14px]'}`}>开始创建草稿 →</div>
+                <div className="min-w-0 space-y-1">
+                  <div className={compact ? 'text-[14.5px] font-semibold text-[#18181B]' : 'text-[16px] font-semibold text-[#18181B]'}>{card.title}</div>
+                  <p className={`text-[#71717A] leading-relaxed ${compact ? 'text-[12.5px]' : 'text-[14px]'}`}>{card.desc}</p>
+                  <div className={`font-medium text-[#DF5A2B] ${compact ? 'text-[12.5px] pt-0.5' : 'text-[14px] pt-1'}`}>开始创建草稿 →</div>
+                </div>
               </button>
             );
           })}
@@ -417,18 +429,30 @@ export const IntakeDraftPanel: React.FC<Props> = ({ compact = false }) => {
             </div>
 
             {activeDraft.evidencePool.length > 0 && (
-              <div className="flex items-center gap-3 overflow-x-auto no-scrollbar">
+              <div className={compact ? 'space-y-2' : 'flex items-center gap-3 overflow-x-auto no-scrollbar'}>
                 {activeDraft.evidencePool.map((ev) => (
                   <div
                     key={ev.id}
-                    className="shrink-0 w-56 rounded-xl border border-[#E5E5E3] bg-white overflow-hidden"
+                    className={
+                      compact
+                        ? 'rounded-xl border border-[#E5E5E3] bg-white overflow-hidden flex items-center gap-2.5 p-2'
+                        : 'shrink-0 w-56 rounded-xl border border-[#E5E5E3] bg-white overflow-hidden'
+                    }
                   >
                     {ev.url && (
-                      <img src={ev.url} alt={ev.label} className="w-full h-28 object-cover bg-[#18181B]" />
+                      <img
+                        src={ev.url}
+                        alt={ev.label}
+                        className={
+                          compact
+                            ? 'w-16 h-16 rounded-lg object-cover bg-[#18181B] shrink-0'
+                            : 'w-full h-28 object-cover bg-[#18181B]'
+                        }
+                      />
                     )}
-                    <div className={`p-2.5 ${compact ? 'text-[12px]' : 'text-[13px]'}`}>
+                    <div className={compact ? 'min-w-0 text-[12px] space-y-0.5' : 'p-2.5 text-[13px]'}>
                       <div className="font-medium text-[#18181B] truncate">{ev.label}</div>
-                      <div className="text-[#71717A] line-clamp-2 mt-0.5">{ev.sourceNote}</div>
+                      <div className="text-[#71717A] line-clamp-2">{ev.sourceNote}</div>
                     </div>
                   </div>
                 ))}
@@ -463,8 +487,8 @@ export const IntakeDraftPanel: React.FC<Props> = ({ compact = false }) => {
                   item.adopted ? 'border-[#E5E5E3] bg-white' : 'border-dashed border-[#D4D4D2] bg-[#FAFAFA] opacity-80'
                 }`}
               >
-                <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <div className="flex items-center gap-2 flex-wrap">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-2 flex-wrap flex-1 min-w-0">
                     <span className={`font-mono font-semibold text-[#18181B] ${compact ? 'text-[12.5px]' : 'text-[13.5px]'}`}>分项 #{idx + 1}</span>
                     <button
                       type="button"
@@ -488,7 +512,7 @@ export const IntakeDraftPanel: React.FC<Props> = ({ compact = false }) => {
                             proposedSeverity: nextVer === 'confirmed' ? 'general' : 'undetermined',
                           });
                         }}
-                        className={`px-2.5 rounded-lg border border-[#E5E5E3] bg-[#FAFAFA] ${compact ? 'h-8 text-[12.5px]' : 'h-9 text-[13.5px]'}`}
+                        className={`px-2.5 rounded-lg border border-[#E5E5E3] bg-[#FAFAFA] ${compact ? 'h-8 text-[12px]' : 'h-9 text-[13.5px]'}`}
                       >
                         <option value="pending_verification">待核查（暂不定级）</option>
                         <option value="confirmed">已查明成立</option>
@@ -503,7 +527,7 @@ export const IntakeDraftPanel: React.FC<Props> = ({ compact = false }) => {
                             proposedSeverity: e.target.value as DraftItem['proposedSeverity'],
                           })
                         }
-                        className={`px-2.5 rounded-lg border border-[#DF5A2B] bg-[#FFF4F0] text-[#DF5A2B] font-medium ${compact ? 'h-8 text-[12.5px]' : 'h-9 text-[13.5px]'}`}
+                        className={`px-2.5 rounded-lg border border-[#DF5A2B] bg-[#FFF4F0] text-[#DF5A2B] font-medium ${compact ? 'h-8 text-[12px]' : 'h-9 text-[13.5px]'}`}
                       >
                         <option value="general">一般隐患</option>
                         <option value="major">重大事故隐患</option>
@@ -520,7 +544,7 @@ export const IntakeDraftPanel: React.FC<Props> = ({ compact = false }) => {
                           items: activeDraft.items.filter((x) => x.tempId !== item.tempId),
                         })
                       }
-                      className="text-[#A1A1AA] hover:text-[#B91C1C] p-1.5 cursor-pointer"
+                      className="shrink-0 text-[#A1A1AA] hover:text-[#B91C1C] p-1 cursor-pointer"
                       aria-label="删除草稿分项"
                     >
                       <Trash2 className="w-4 h-4" />
@@ -576,95 +600,181 @@ export const IntakeDraftPanel: React.FC<Props> = ({ compact = false }) => {
                   </div>
                 )}
 
-                {/* Confirmed Direct-Entry Metadata + Basis + Governance Fields */}
-                {item.adopted && (
-                  <div className={`grid gap-3 ${compact ? 'grid-cols-1 text-[13px]' : 'grid-cols-1 sm:grid-cols-2 text-[14px]'}`}>
-                    <div className="space-y-1">
-                      <span className={`text-[#71717A] block ${compact ? 'text-[12px]' : 'text-[13px]'}`}>依据条款 / 人工记录依据</span>
-                      {item.lawRef ? (
-                        <div className={`px-3 rounded-lg border border-[#E5E5E3] bg-[#FAFAFA] flex items-center justify-between gap-2 ${compact ? 'h-9 text-[12.5px]' : 'h-10 text-[13.5px]'}`}>
-                          <span className="truncate text-[#18181B]">
+                {/* Confirmed Direct-Entry Metadata + Basis + Governance Fields (Collapsible secondary fields on Mobile!) */}
+                {item.adopted &&
+                  (compact ? (
+                    <div className="space-y-2.5 text-[13px]">
+                      <div className="space-y-1">
+                        <span className="text-[12px] text-[#71717A] block">依据条款 / 人工记录依据</span>
+                        {item.lawRef ? (
+                          <div className="px-3 py-2 rounded-lg border border-[#E5E5E3] bg-[#FAFAFA] text-[12.5px] text-[#18181B] leading-snug">
                             <BookOpen className="w-3.5 h-3.5 inline mr-1.5 text-[#DF5A2B]" />
-                            {item.lawRef.code} · {item.lawRef.title}
-                          </span>
+                            {item.lawRef.title}
+                          </div>
+                        ) : (
+                          <input
+                            value={item.manualBasisText}
+                            onChange={(e) => updateDraftItem(item.tempId, { manualBasisText: e.target.value })}
+                            placeholder="输入法规条款或制度依据（留空则待核）"
+                            className="w-full h-9 px-3 rounded-lg border border-[#E5E5E3] bg-white text-[13px]"
+                          />
+                        )}
+                      </div>
+
+                      <details className="rounded-lg border border-[#E5E5E3] bg-[#FAFAFA] px-3 py-2">
+                        <summary className="cursor-pointer text-[12.5px] font-medium text-[#71717A]">
+                          更多登记项（责任人：{item.ownerName || '未填'} · 期限：{item.dueDate}）
+                        </summary>
+                        <div className="mt-2.5 pt-2.5 border-t border-[#E5E5E3] space-y-2.5">
+                          <label className="space-y-1 block">
+                            <span className="text-[12px] text-[#71717A] block">复核方式</span>
+                            <select
+                              value={item.recheckMode}
+                              onChange={(e) =>
+                                updateDraftItem(item.tempId, {
+                                  recheckMode: e.target.value as 'photo_field' | 'record_audit',
+                                })
+                              }
+                              className="w-full h-9 px-2.5 rounded-lg border border-[#E5E5E3] bg-white text-[13px]"
+                            >
+                              <option value="photo_field">现场照片证据复核</option>
+                              <option value="record_audit">原始记录 / 凭证 / 治理材料复核</option>
+                            </select>
+                          </label>
+
+                          {item.initialVerificationStatus === 'confirmed' && (
+                            <>
+                              <label className="space-y-1 block">
+                                <span className="text-[12px] text-[#71717A] block">确认人</span>
+                                <input
+                                  value={item.confirmerName}
+                                  onChange={(e) => updateDraftItem(item.tempId, { confirmerName: e.target.value })}
+                                  placeholder="填写确认人姓名"
+                                  className="w-full h-9 px-3 rounded-lg border border-[#E5E5E3] bg-white text-[13px]"
+                                />
+                              </label>
+                              <label className="space-y-1 block">
+                                <span className="text-[12px] text-[#71717A] block">发现来源</span>
+                                <input
+                                  value={item.findingSource}
+                                  onChange={(e) => updateDraftItem(item.tempId, { findingSource: e.target.value })}
+                                  className="w-full h-9 px-3 rounded-lg border border-[#E5E5E3] bg-white text-[13px]"
+                                />
+                              </label>
+                            </>
+                          )}
+
+                          <label className="space-y-1 block">
+                            <span className="text-[12px] text-[#71717A] block">整改责任人</span>
+                            <input
+                              value={item.ownerName}
+                              onChange={(e) => updateDraftItem(item.tempId, { ownerName: e.target.value })}
+                              className="w-full h-9 px-3 rounded-lg border border-[#E5E5E3] bg-white text-[13px]"
+                            />
+                          </label>
+                          <label className="space-y-1 block">
+                            <span className="text-[12px] text-[#71717A] block">整改 / 核查期限</span>
+                            <input
+                              type="date"
+                              value={item.dueDate}
+                              onChange={(e) => updateDraftItem(item.tempId, { dueDate: e.target.value })}
+                              className="w-full h-9 px-2.5 rounded-lg border border-[#E5E5E3] bg-white tabular-nums text-[13px]"
+                            />
+                          </label>
                         </div>
-                      ) : (
-                        <input
-                          value={item.manualBasisText}
-                          onChange={(e) => updateDraftItem(item.tempId, { manualBasisText: e.target.value })}
-                          placeholder="输入法规条款或制度依据（无依据时留空待核）"
-                          className={`w-full px-3 rounded-lg border border-[#E5E5E3] bg-white ${compact ? 'h-9 text-[13px]' : 'h-10 text-[14px]'}`}
-                        />
-                      )}
+                      </details>
                     </div>
-
-                    <label className="space-y-1">
-                      <span className={`text-[#71717A] block ${compact ? 'text-[12px]' : 'text-[13px]'}`}>复核方式</span>
-                      <select
-                        value={item.recheckMode}
-                        onChange={(e) =>
-                          updateDraftItem(item.tempId, {
-                            recheckMode: e.target.value as 'photo_field' | 'record_audit',
-                          })
-                        }
-                        className={`w-full px-2.5 rounded-lg border border-[#E5E5E3] bg-white ${compact ? 'h-9 text-[13px]' : 'h-10 text-[14px]'}`}
-                      >
-                        <option value="photo_field">现场照片证据复核</option>
-                        <option value="record_audit">原始记录 / 凭证 / 治理材料复核</option>
-                      </select>
-                    </label>
-
-                    {item.initialVerificationStatus === 'confirmed' && (
-                      <>
-                        <label className="space-y-1">
-                          <span className={`text-[#71717A] block ${compact ? 'text-[12px]' : 'text-[13px]'}`}>确认人</span>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[14px]">
+                      <div className="space-y-1">
+                        <span className="text-[13px] text-[#71717A] block">依据条款 / 人工记录依据</span>
+                        {item.lawRef ? (
+                          <div className="h-10 px-3 rounded-lg border border-[#E5E5E3] bg-[#FAFAFA] flex items-center justify-between gap-2 text-[13.5px]">
+                            <span className="truncate text-[#18181B]">
+                              <BookOpen className="w-3.5 h-3.5 inline mr-1.5 text-[#DF5A2B]" />
+                              {item.lawRef.code} · {item.lawRef.title}
+                            </span>
+                          </div>
+                        ) : (
                           <input
-                            value={item.confirmerName}
-                            onChange={(e) => updateDraftItem(item.tempId, { confirmerName: e.target.value })}
-                            placeholder="填写确认人姓名"
-                            className={`w-full px-3 rounded-lg border border-[#E5E5E3] bg-white ${compact ? 'h-9 text-[13px]' : 'h-10 text-[14px]'}`}
+                            value={item.manualBasisText}
+                            onChange={(e) => updateDraftItem(item.tempId, { manualBasisText: e.target.value })}
+                            placeholder="输入法规条款或制度依据（无依据时留空待核）"
+                            className="w-full h-10 px-3 rounded-lg border border-[#E5E5E3] bg-white text-[14px]"
                           />
-                        </label>
-                        <label className="space-y-1">
-                          <span className={`text-[#71717A] block ${compact ? 'text-[12px]' : 'text-[13px]'}`}>发现来源</span>
-                          <input
-                            value={item.findingSource}
-                            onChange={(e) => updateDraftItem(item.tempId, { findingSource: e.target.value })}
-                            className={`w-full px-3 rounded-lg border border-[#E5E5E3] bg-white ${compact ? 'h-9 text-[13px]' : 'h-10 text-[14px]'}`}
-                          />
-                        </label>
-                      </>
-                    )}
+                        )}
+                      </div>
 
-                    <label className="space-y-1">
-                      <span className={`text-[#71717A] block ${compact ? 'text-[12px]' : 'text-[13px]'}`}>整改责任人</span>
-                      <input
-                        value={item.ownerName}
-                        onChange={(e) => updateDraftItem(item.tempId, { ownerName: e.target.value })}
-                        className={`w-full px-3 rounded-lg border border-[#E5E5E3] bg-white ${compact ? 'h-9 text-[13px]' : 'h-10 text-[14px]'}`}
-                      />
-                    </label>
-                    <label className="space-y-1">
-                      <span className={`text-[#71717A] block ${compact ? 'text-[12px]' : 'text-[13px]'}`}>整改 / 核查期限</span>
-                      <input
-                        type="date"
-                        value={item.dueDate}
-                        onChange={(e) => updateDraftItem(item.tempId, { dueDate: e.target.value })}
-                        className={`w-full px-2.5 rounded-lg border border-[#E5E5E3] bg-white tabular-nums ${compact ? 'h-9 text-[13px]' : 'h-10 text-[14px]'}`}
-                      />
-                    </label>
-                  </div>
-                )}
+                      <label className="space-y-1">
+                        <span className="text-[13px] text-[#71717A] block">复核方式</span>
+                        <select
+                          value={item.recheckMode}
+                          onChange={(e) =>
+                            updateDraftItem(item.tempId, {
+                              recheckMode: e.target.value as 'photo_field' | 'record_audit',
+                            })
+                          }
+                          className="w-full h-10 px-2.5 rounded-lg border border-[#E5E5E3] bg-white text-[14px]"
+                        >
+                          <option value="photo_field">现场照片证据复核</option>
+                          <option value="record_audit">原始记录 / 凭证 / 治理材料复核</option>
+                        </select>
+                      </label>
 
-                {/* Per-item evidence link explanation */}
+                      {item.initialVerificationStatus === 'confirmed' && (
+                        <>
+                          <label className="space-y-1">
+                            <span className="text-[13px] text-[#71717A] block">确认人</span>
+                            <input
+                              value={item.confirmerName}
+                              onChange={(e) => updateDraftItem(item.tempId, { confirmerName: e.target.value })}
+                              placeholder="填写确认人姓名"
+                              className="w-full h-10 px-3 rounded-lg border border-[#E5E5E3] bg-white text-[14px]"
+                            />
+                          </label>
+                          <label className="space-y-1">
+                            <span className="text-[13px] text-[#71717A] block">发现来源</span>
+                            <input
+                              value={item.findingSource}
+                              onChange={(e) => updateDraftItem(item.tempId, { findingSource: e.target.value })}
+                              className="w-full h-10 px-3 rounded-lg border border-[#E5E5E3] bg-white text-[14px]"
+                            />
+                          </label>
+                        </>
+                      )}
+
+                      <label className="space-y-1">
+                        <span className="text-[13px] text-[#71717A] block">整改责任人</span>
+                        <input
+                          value={item.ownerName}
+                          onChange={(e) => updateDraftItem(item.tempId, { ownerName: e.target.value })}
+                          className="w-full h-10 px-3 rounded-lg border border-[#E5E5E3] bg-white text-[14px]"
+                        />
+                      </label>
+                      <label className="space-y-1">
+                        <span className="text-[13px] text-[#71717A] block">整改 / 核查期限</span>
+                        <input
+                          type="date"
+                          value={item.dueDate}
+                          onChange={(e) => updateDraftItem(item.tempId, { dueDate: e.target.value })}
+                          className="w-full h-10 px-2.5 rounded-lg border border-[#E5E5E3] bg-white tabular-nums text-[14px]"
+                        />
+                      </label>
+                    </div>
+                  ))}
+
+                {/* Per-item evidence link explanation (Human-friendly label, NO raw internal ID!) */}
                 {item.evidenceLinks.length > 0 && (
                   <div className="space-y-1.5">
-                    {item.evidenceLinks.map((lnk, li) => (
-                      <div key={li} className={`rounded-lg bg-[#F7F7F5] px-3 py-2 text-[#71717A] ${compact ? 'text-[12.5px]' : 'text-[13.5px]'}`}>
-                        引用证据 <span className="font-mono text-[#18181B]">{lnk.evidenceId}</span> — 本项证明说明：
-                        <span className="text-[#18181B]">{lnk.provesWhat}</span>
-                      </div>
-                    ))}
+                    {item.evidenceLinks.map((lnk, li) => {
+                      const evObj = activeDraft.evidencePool.find((e) => e.id === lnk.evidenceId);
+                      return (
+                        <div key={li} className={`rounded-lg bg-[#F7F7F5] px-3 py-2 text-[#71717A] leading-relaxed ${compact ? 'text-[12px]' : 'text-[13.5px]'}`}>
+                          关联证据：<span className="font-medium text-[#18181B]">{evObj?.label || '现场照片证据'}</span>
+                          <div>证明说明：<span className="text-[#18181B]">{lnk.provesWhat}</span></div>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>

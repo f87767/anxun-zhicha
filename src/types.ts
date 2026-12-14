@@ -156,6 +156,28 @@ export interface CoalWindowEvaluation {
   dataSources: string[];
 }
 
+export type DynamicFollowUpFormType = 'coal_window' | 'dust_criterion' | 'generic_facts';
+
+export interface DustCriterionInput {
+  isExplosiveDustSite: 'unknown' | 'yes' | 'no';
+  dustCollectorType:
+    | 'unknown'
+    | 'dry_no_explosion_control'
+    | 'dry_with_control'
+    | 'wet'
+    | 'positive_pressure_no_spark';
+  sharedAcrossIncompatibleDusts: 'unknown' | 'yes' | 'no';
+  dustCleaningRecordOk: 'unknown' | 'yes' | 'no';
+}
+
+export interface DustCriterionEvaluation {
+  status: 'missing_data' | 'triggers_major_review' | 'not_major_triggered';
+  conclusion: string;
+  calculationSteps: string[];
+  missingFacts: string[];
+  scopeBoundaryNote: string;
+}
+
 export interface ConsultationRecord {
   id: string; // QRY-20261212-001
   createdAt: string;
@@ -167,7 +189,13 @@ export interface ConsultationRecord {
   enterpriseId: string | null;
   enterpriseLookupStatus: 'disabled' | 'matched' | 'not_found' | 'conflict';
   enterpriseLookupNote: string;
-  sampleId?: 'sample_exit_photo' | 'sample_coal_window' | 'sample_dust_method' | 'sample_exit_law' | 'custom';
+  sampleId?:
+    | 'sample_exit_photo'
+    | 'sample_coal_window'
+    | 'sample_dust_criterion'
+    | 'sample_dust_method'
+    | 'sample_exit_law'
+    | 'custom';
   evidenceRefs: EvidenceRef[];
   conciseAnswer: string;
   applicableScopeAndPeriod: string;
@@ -189,8 +217,14 @@ export interface ConsultationRecord {
   rectificationAndRecheckAdvice: string[];
   preCheckList: PreCheckListItem[];
   candidateFindings: QueryCandidateFinding[];
+  dynamicFormType?: DynamicFollowUpFormType;
+  dynamicFormTitle?: string;
+  dynamicFormSubtitle?: string;
   coalEvaluation?: CoalWindowEvaluation;
   coalInput?: CoalWindowInput;
+  dustEvaluation?: DustCriterionEvaluation;
+  dustInput?: DustCriterionInput;
+  genericSupplementNote?: string;
 }
 
 /** Intake Draft (B-stage pre-submission, NEVER counted in business statistics) */

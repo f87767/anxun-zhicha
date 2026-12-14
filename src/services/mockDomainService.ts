@@ -1,6 +1,8 @@
 import {
   CoalWindowInput,
   ConsultationRecord,
+  DustCriterionEvaluation,
+  DustCriterionInput,
   EvidenceRef,
   IndustryKey,
   InspectionCase,
@@ -17,9 +19,101 @@ export interface RunConsultationParams {
   queryDate: string;
   useEnterpriseArchive: boolean;
   enterpriseId: string | null;
-  sampleId?: 'sample_exit_photo' | 'sample_coal_window' | 'sample_dust_method' | 'sample_exit_law' | 'custom';
+  sampleId?:
+    | 'sample_exit_photo'
+    | 'sample_coal_window'
+    | 'sample_dust_criterion'
+    | 'sample_dust_method'
+    | 'sample_exit_law'
+    | 'custom';
   customPhotoUrl?: string;
   coalInput?: CoalWindowInput;
+  dustInput?: DustCriterionInput;
+  genericSupplementNote?: string;
+  existingConsultationId?: string;
+}
+
+function evaluateDustCriterion(input: DustCriterionInput): DustCriterionEvaluation {
+  const steps: string[] = [];
+  const missing: string[] = [];
+
+  if (input.isExplosiveDustSite === 'no') {
+    steps.push('1. 场所属性：非可燃性粉尘爆炸危险场所 → 不适用《工贸企业重大事故隐患判定标准》第十一条。');
+    return {
+      status: 'not_major_triggered',
+      conclusion: '当前场所不构成可燃性粉尘爆炸危险场所，不适用工贸第十一条粉尘重大隐患判定条件；常规职业卫生与设备管理按一般规定核查。',
+      calculationSteps: steps,
+      missingFacts: [],
+      scopeBoundaryNote: '仅针对《工贸企业重大事故隐患判定标准》第十一条涉爆粉尘条件给出参考，不覆盖其他专项重大隐患情形。',
+    };
+  }
+
+  if (input.isExplosiveDustSite === 'unknown') {
+    missing.push('需先确认现场作业粉尘是否属于可燃性爆炸粉尘（如铝镁粉、金属抛光粉尘等）');
+  } else {
+    steps.push('1. 场所属性：存在可燃性粉尘爆炸危险（满足第十一条适用前提）。');
+  }
+
+  if (input.dustCollectorType === 'unknown') {
+    missing.push('需明确干式除尘系统是否采取泄爆、惰化、抑爆、抗爆等控爆措施，或是否存在正压吹送未设火花探测消除装置');
+  } else if (input.dustCollectorType === 'dry_no_explosion_control') {
+    steps.push('2. 除尘系统型式：干式除尘系统未采取泄爆、惰化、抑爆、抗爆等任一控爆措施（命中第十一条第五项）。');
+  } else if (input.dustCollectorType === 'positive_pressure_no_spark') {
+    steps.push('2. 除尘系统型式：采用正压吹送粉尘且未采取防范点燃源措施（命中第十一条第四项）。');
+  } else if (input.dustCollectorType === 'dry_with_control') {
+    steps.push('2. 除尘系统型式：干式除尘系统已按规范采取控爆措施（需核验防爆设计及检验报告）。');
+  } else {
+    steps.push('2. 除尘系统型式：湿式除尘系统（需另行核查水量、水压监测与泥浆清理记录）。');
+  }
+
+  if (input.sharedAcrossIncompatibleDusts === 'unknown') {
+    missing.push('需核实不同类别的可燃性粉尘（或与其他可燃气体）是否共用一套除尘系统');
+  } else if (input.sharedAcrossIncompatibleDusts === 'yes') {
+    steps.push('3. 互联互通核查：不同类别可燃性粉尘共用一套除尘系统（命中第十一条第二项）。');
+  } else {
+    steps.push('3. 互联互通核查：未与不同类别粉尘共用除尘系统。');
+  }
+
+  if (input.dustCleaningRecordOk === 'no') {
+    steps.push('4. 现场清扫核查：未落实粉尘清理制度且作业现场积尘严重（命中第十一条第十项）。');
+  } else if (input.dustCleaningRecordOk === 'yes') {
+    steps.push('4. 现场清扫核查：已建立并落实粉尘清扫制度，现场无严重积尘。');
+  }
+
+  const triggered =
+    input.isExplosiveDustSite === 'yes' &&
+    (input.dustCollectorType === 'dry_no_explosion_control' ||
+      input.dustCollectorType === 'positive_pressure_no_spark' ||
+      input.sharedAcrossIncompatibleDusts === 'yes' ||
+      input.dustCleaningRecordOk === 'no');
+
+  if (triggered) {
+    return {
+      status: 'triggers_major_review',
+      conclusion: '按当前补充条件，已命中《工贸企业重大事故隐患判定标准》第十一条相关情形，建议转为检查事项并由专业人员现场复核防爆设计资料与实景证据。',
+      calculationSteps: steps,
+      missingFacts: missing,
+      scopeBoundaryNote: '此为基于当前录入要素的条件核对参考，最终定性须核验除尘系统设计文件、防爆验收及现场实测证据。',
+    };
+  }
+
+  if (missing.length > 0) {
+    return {
+      status: 'missing_data',
+      conclusion: '仅凭“使用干式除尘器”尚不能直接判定构成重大事故隐患，请在下方补充控爆措施、系统共用及清扫落实情况后再核对。',
+      calculationSteps: steps.length > 0 ? steps : ['已识别适用条款：《工贸企业重大事故隐患判定标准》第十一条，等待补充关键核查条件。'],
+      missingFacts: missing,
+      scopeBoundaryNote: '关键条件未补齐前，不得推定构成重大事故隐患或直接归为一般隐患。',
+    };
+  }
+
+  return {
+    status: 'not_major_triggered',
+    conclusion: '按当前已核实条件，未命中工贸第十一条所列干式除尘无控爆、共用系统或严重积尘情形；仍需按周期核查控爆装置维保与清扫台账。',
+    calculationSteps: steps,
+    missingFacts: [],
+    scopeBoundaryNote: '结论仅覆盖当前补充的涉爆粉尘第十一条核对项，不替代全面安全生产检查。',
+  };
 }
 
 /**
@@ -37,7 +131,9 @@ export async function runSimulatedConsultation(
 
   const now = new Date();
   const hhmm = now.toTimeString().slice(0, 5);
-  const id = `QRY-${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}-${String(Math.floor(Math.random() * 900) + 100)}`;
+  const id =
+    params.existingConsultationId ||
+    `QRY-${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}-${String(Math.floor(Math.random() * 900) + 100)}`;
 
   // Enterprise archive lookup (strictly respects ON/OFF toggle and reports missing/conflict honestly)
   const matchedEnt =
@@ -148,9 +244,7 @@ export async function runSimulatedConsultation(
   // ---- 2. Query Type 2: 查方法 ("去金属抛光企业检查，重点查什么，需查看哪些资料？") ----
   if (
     params.category === 'method' ||
-    params.sampleId === 'sample_dust_method' ||
-    params.queryText.includes('抛光') ||
-    params.queryText.includes('粉尘')
+    params.sampleId === 'sample_dust_method'
   ) {
     const searchRes = await searchKnowledge({ query: '金属抛光 粉尘 重大事故隐患', limit: 3 });
     const { detail } = await getKnowledgeDetail(
@@ -434,135 +528,332 @@ export async function runSimulatedConsultation(
     };
   }
 
-  // ---- 4. Query Type 4: 结合企业事实分析 (Case B — Fictional Underground Coal Mine) ----
+  // ---- 4. Query Type 4: 企业情况分析 (Dynamic form generated strictly from matched scenario/clause!) ----
   if (params.category === 'enterprise_fact') {
-    const coalInput: CoalWindowInput = params.coalInput || {
-      mineType: 'underground',
-      queryDate: params.queryDate || '2026-10-15',
-      ratedAnnualCapacity: 300,
-      augOutput: 28.0,
-      sepOutput: 31.2,
-      octOutput: null,
-      caliberVerified: true,
-      capacityUnchanged: true,
-    };
+    const qText = (params.queryText || '').trim();
+    const isCoalScenario =
+      params.sampleId === 'sample_coal_window' ||
+      Boolean(params.coalInput) ||
+      /煤矿|产量|万吨|超能力|产能|井工|露天/.test(qText);
+    const isDustScenario =
+      !isCoalScenario &&
+      (params.sampleId === 'sample_dust_criterion' ||
+        Boolean(params.dustInput) ||
+        /粉尘|抛光|除尘|铝镁|涉爆/.test(qText));
 
-    const evaluation = evaluateCoalProductionWindow(coalInput);
-    const searchRes = await searchKnowledge({
-      query: evaluation.applicableRuleVersion === 'order_4_2020' ? '煤矿 4号令 2020' : '煤矿 21号令 30% 季度',
-      limit: 3,
-    });
-    const targetRef =
-      evaluation.applicableRuleVersion === 'order_4_2020' ? 'ref/rule-coal-04-04' : 'ref/rule-coal-21-04';
-    const ruleDetail = (await getKnowledgeDetail({ snapshot: searchRes.snapshot, ref: targetRef })).detail;
+    if (isCoalScenario) {
+      const coalInput: CoalWindowInput = params.coalInput || {
+        mineType: qText.includes('露天') ? 'opencast' : 'underground',
+        queryDate: params.queryDate || '2026-10-15',
+        ratedAnnualCapacity: 300,
+        augOutput: 28.0,
+        sepOutput: 31.2,
+        octOutput: null,
+        caliberVerified: true,
+        capacityUnchanged: true,
+      };
 
-    const coalEv: EvidenceRef = {
-      id: `ev-coal-window-${Date.now()}`,
-      type: 'ledger_record',
-      label: `清河煤矿 ${evaluation.windowLabel} 产量核对记录`,
-      capturedAt: `今天 ${hhmm}`,
-      isDemoSample: true,
-      sourceNote: `8月=${coalInput.augOutput ?? '待补'}，9月=${coalInput.sepOutput ?? '待补'}，10月=${coalInput.octOutput ?? '待补'}（万吨）`,
-    };
+      const evaluation = evaluateCoalProductionWindow(coalInput);
+      const searchRes = await searchKnowledge({
+        query: evaluation.applicableRuleVersion === 'order_4_2020' ? '煤矿 4号令 2020' : '煤矿 21号令 30% 季度',
+        limit: 3,
+      });
+      const targetRef =
+        evaluation.applicableRuleVersion === 'order_4_2020' ? 'ref/rule-coal-04-04' : 'ref/rule-coal-21-04';
+      const ruleDetail = (await getKnowledgeDetail({ snapshot: searchRes.snapshot, ref: targetRef })).detail;
+
+      const coalEv: EvidenceRef = {
+        id: `ev-coal-window-${Date.now()}`,
+        type: 'ledger_record',
+        label: `清河煤矿 ${evaluation.windowLabel} 产量核对记录`,
+        capturedAt: `今天 ${hhmm}`,
+        isDemoSample: true,
+        sourceNote: `8月=${coalInput.augOutput ?? '待补'}，9月=${coalInput.sepOutput ?? '待补'}，10月=${coalInput.octOutput ?? '待补'}（万吨）`,
+      };
+
+      return {
+        id,
+        createdAt: `今天 ${hhmm}`,
+        category: 'enterprise_fact',
+        industry: 'coal',
+        queryText: qText || '某井工煤矿一个月产量 31.2 万吨，能确认构成重大事故隐患吗？',
+        queryDate: coalInput.queryDate,
+        useEnterpriseArchive: params.useEnterpriseArchive,
+        enterpriseId: params.enterpriseId,
+        enterpriseLookupStatus,
+        enterpriseLookupNote,
+        sampleId: 'sample_coal_window',
+        evidenceRefs: [coalEv],
+        conciseAnswer: evaluation.conclusion,
+        applicableScopeAndPeriod: `${evaluation.ruleTitle} · ${evaluation.effectiveDate} · 核查窗口：${evaluation.windowLabel}`,
+        citations: ruleDetail
+          ? [
+              {
+                snapshot: ruleDetail.snapshot,
+                ref: ruleDetail.ref,
+                code: ruleDetail.code,
+                title: ruleDetail.title,
+                kind: ruleDetail.kind,
+                originalLocation: ruleDetail.originalLocation,
+                versionLabel: ruleDetail.versionLabel,
+              },
+            ]
+          : [],
+        knownFacts: [
+          {
+            id: 'kf-b-1',
+            text: `对象类型：${coalInput.mineType === 'underground' ? '井工煤矿' : '露天煤矿'}（清河煤矿）；核定年产能 ${coalInput.ratedAnnualCapacity} 万吨${coalInput.capacityUnchanged ? '（期间未变）' : '（期间变更待核）'}`,
+            kind: 'verified_fact',
+            sourceLabel: '核查参数',
+          },
+          {
+            id: 'kf-b-2',
+            text: `窗口各月产量：8月 ${coalInput.augOutput ?? '待补'} 万吨、9月 ${coalInput.sepOutput ?? '待补'} 万吨、10月 ${coalInput.octOutput ?? '待补'} 万吨（${coalInput.caliberVerified ? '取值口径已核实' : '口径待核实'}）`,
+            kind: 'verified_fact',
+            sourceLabel: params.useEnterpriseArchive ? '企业台账与参数输入' : '手动输入',
+          },
+          ...(matchedEnt && matchedEnt.enterprisePolicies.length > 0
+            ? [
+                {
+                  id: 'kf-b-pol',
+                  text: matchedEnt.enterprisePolicies[0],
+                  kind: 'enterprise_policy' as const,
+                  sourceLabel: `企业制度 · ${matchedEnt.name}`,
+                },
+              ]
+            : []),
+        ],
+        missingConditions: evaluation.missingFacts,
+        inspectionMethods: ruleDetail?.inspectionMethods || [],
+        pitfalls: ruleDetail?.pitfalls || [],
+        illustrativeCases: (ruleDetail?.illustrativeCases || []).map((c) => ({
+          title: c.title,
+          note: `${c.note}（${c.disclaimer}）`,
+        })),
+        rectificationAndRecheckAdvice: [
+          evaluation.scopeBoundaryNote,
+          ruleDetail?.recheckGuidance || '产量类问题须以原始计量凭证与产能治理材料复核。',
+        ],
+        preCheckList: [],
+        candidateFindings:
+          evaluation.status === 'exceeds_threshold' || evaluation.status === 'missing_data'
+            ? [
+                {
+                  id: 'cand-coal-1',
+                  title:
+                    evaluation.status === 'exceeds_threshold'
+                      ? `清河井工煤矿 ${evaluation.windowLabel} 合计产量 ${evaluation.totalValue} 万吨（超过 30% 阈值，建议专业复核）`
+                      : `清河井工煤矿 ${evaluation.windowLabel} 产量口径待补证（10月未知）`,
+                  proposedLevel: evaluation.status === 'exceeds_threshold' ? 'major' : 'undetermined',
+                  visibleFacts: evaluation.dataSources,
+                  missingConditions:
+                    evaluation.missingFacts.length > 0
+                      ? evaluation.missingFacts
+                      : ['须由专业复核人员最终复核原始地磅/调度凭证并确认无跨期统计误差'],
+                  boundRef: ruleDetail
+                    ? {
+                        snapshot: ruleDetail.snapshot,
+                        ref: ruleDetail.ref,
+                        code: ruleDetail.code,
+                        title: ruleDetail.title,
+                        kind: ruleDetail.kind,
+                        versionLabel: ruleDetail.versionLabel,
+                      }
+                    : null,
+                  evidenceId: coalEv.id,
+                  provesWhat: `记录 ${evaluation.windowLabel} 三个月产量基数与计算过程（${evaluation.thresholdFormula}）。`,
+                  rectificationHint: '按原始计量凭证、产能调整计划与治理验收材料开展专业复核与处置，不可用现场照片替代复核。',
+                  recheckMode: 'record_audit',
+                },
+              ]
+            : [],
+        dynamicFormType: 'coal_window',
+        dynamicFormTitle: '补充关键条件：煤矿产能与连续三个自然月产量',
+        dynamicFormSubtitle: '根据当前问题命中的“煤矿超能力生产”判定条款动态生成，补齐后可重新核对。',
+        coalEvaluation: evaluation,
+        coalInput,
+      };
+    }
+
+    if (isDustScenario) {
+      const dustInput: DustCriterionInput = params.dustInput || {
+        isExplosiveDustSite: /铝镁|金属抛光|涉爆|可燃性粉尘/.test(qText) ? 'yes' : 'unknown',
+        dustCollectorType: 'unknown',
+        sharedAcrossIncompatibleDusts: 'unknown',
+        dustCleaningRecordOk: 'unknown',
+      };
+
+      const dustEval = evaluateDustCriterion(dustInput);
+      const searchRes = await searchKnowledge({ query: '粉尘 涉爆 工贸 第十一条', limit: 3 });
+      const ruleDetail = (await getKnowledgeDetail({ snapshot: searchRes.snapshot, ref: 'ref/rule-ind-10-11' })).detail;
+
+      return {
+        id,
+        createdAt: `今天 ${hhmm}`,
+        category: 'enterprise_fact',
+        industry: 'industrial',
+        queryText: qText || '金属抛光车间使用干式除尘器，构成重大事故隐患吗？',
+        queryDate: params.queryDate || '2026-10-15',
+        useEnterpriseArchive: params.useEnterpriseArchive,
+        enterpriseId: params.enterpriseId,
+        enterpriseLookupStatus,
+        enterpriseLookupNote,
+        sampleId: 'sample_dust_criterion',
+        evidenceRefs: [],
+        conciseAnswer: dustEval.conclusion,
+        applicableScopeAndPeriod: ruleDetail
+          ? `${ruleDetail.applicableScope} · ${ruleDetail.versionLabel}`
+          : '存在粉尘爆炸危险的工贸企业 · 现行有效',
+        citations: ruleDetail
+          ? [
+              {
+                snapshot: ruleDetail.snapshot,
+                ref: ruleDetail.ref,
+                code: ruleDetail.code,
+                title: ruleDetail.title,
+                kind: ruleDetail.kind,
+                originalLocation: ruleDetail.originalLocation,
+                versionLabel: ruleDetail.versionLabel,
+              },
+            ]
+          : [],
+        knownFacts: [
+          {
+            id: 'kf-dust-1',
+            text: `用户描述：${qText || '金属抛光车间使用干式除尘器'}`,
+            kind: 'verified_fact',
+            sourceLabel: '用户提问输入',
+          },
+          ...(matchedEnt && matchedEnt.enterprisePolicies.length > 0
+            ? [
+                {
+                  id: 'kf-dust-pol',
+                  text: matchedEnt.enterprisePolicies[0],
+                  kind: 'enterprise_policy' as const,
+                  sourceLabel: `企业制度 · ${matchedEnt.name}`,
+                },
+              ]
+            : []),
+        ],
+        missingConditions: dustEval.missingFacts,
+        inspectionMethods: ruleDetail?.inspectionMethods || [],
+        pitfalls: ruleDetail?.pitfalls || [],
+        illustrativeCases: (ruleDetail?.illustrativeCases || []).map((c) => ({
+          title: c.title,
+          note: `${c.note}（${c.disclaimer}）`,
+        })),
+        rectificationAndRecheckAdvice: [
+          dustEval.scopeBoundaryNote,
+          ruleDetail?.recheckGuidance || '需核验除尘器控爆设计、防爆检验报告及现场清扫记录。',
+        ],
+        preCheckList: [],
+        candidateFindings:
+          dustEval.status === 'triggers_major_review'
+            ? [
+                {
+                  id: 'cand-dust-1',
+                  title: '涉爆粉尘除尘系统命中工贸第十一条判定条件（建议现场复核）',
+                  proposedLevel: 'major',
+                  visibleFacts: dustEval.calculationSteps,
+                  missingConditions: ['须现场核对除尘系统设计图纸、防爆检验报告与实景照片'],
+                  boundRef: ruleDetail
+                    ? {
+                        snapshot: ruleDetail.snapshot,
+                        ref: ruleDetail.ref,
+                        code: ruleDetail.code,
+                        title: ruleDetail.title,
+                        kind: ruleDetail.kind,
+                        versionLabel: ruleDetail.versionLabel,
+                      }
+                    : null,
+                  rectificationHint: '立即停用不符合控爆要求的除尘系统，按规范加装泄爆/抑爆等控爆装置或改为湿式除尘。',
+                  recheckMode: 'record_audit',
+                },
+              ]
+            : [],
+        dynamicFormType: 'dust_criterion',
+        dynamicFormTitle: '补充关键条件：涉爆粉尘除尘系统判定要素',
+        dynamicFormSubtitle: '根据当前问题命中的《工贸企业重大事故隐患判定标准》第十一条动态生成。',
+        dustInput,
+        dustEvaluation: dustEval,
+      };
+    }
+
+    // Generic enterprise situation analysis (NO hardcoded coal form!)
+    const genSearch = await searchKnowledge({ query: qText || '重大事故隐患', limit: 3 });
+    const firstCand = genSearch.candidates[0];
+    const firstDetail = firstCand
+      ? (await getKnowledgeDetail({ snapshot: genSearch.snapshot, ref: firstCand.ref })).detail
+      : null;
+    const supp = (params.genericSupplementNote || '').trim();
 
     return {
       id,
       createdAt: `今天 ${hhmm}`,
       category: 'enterprise_fact',
-      industry: 'coal',
-      queryText: params.queryText || '某井工煤矿一个月产量 31.2 万吨，能确认构成重大事故隐患吗？',
-      queryDate: coalInput.queryDate,
+      industry: params.industry,
+      queryText: qText,
+      queryDate: params.queryDate,
       useEnterpriseArchive: params.useEnterpriseArchive,
       enterpriseId: params.enterpriseId,
       enterpriseLookupStatus,
       enterpriseLookupNote,
-      sampleId: 'sample_coal_window',
-      evidenceRefs: [coalEv],
-      conciseAnswer: evaluation.conclusion,
-      applicableScopeAndPeriod: `${evaluation.ruleTitle} · ${evaluation.effectiveDate} · 核查窗口：${evaluation.windowLabel}`,
-      citations: ruleDetail
+      sampleId: 'custom',
+      evidenceRefs: [],
+      conciseAnswer: supp
+        ? `已结合你补充的现场情况重新核对。${firstDetail ? `参考条文《${firstDetail.title}》，` : ''}当前仍建议由安全专业人员核实原件记录与现场实测条件后再下定性结论。`
+        : firstDetail
+          ? `已检索到相关条文《${firstDetail.title}》。仅凭当前一句话描述尚不足以直接判定，请先在下方补充企业工艺、现场实测数据或台账事实。`
+          : '暂未匹配到现行直接对应的判定条款，请在下方补充更具体的行业工艺、设备参数与时间范围后重新核对。',
+      applicableScopeAndPeriod: firstDetail
+        ? `${firstDetail.applicableScope} · ${firstDetail.versionLabel}`
+        : '待核（请补充具体行业与情景）',
+      citations: firstDetail
         ? [
             {
-              snapshot: ruleDetail.snapshot,
-              ref: ruleDetail.ref,
-              code: ruleDetail.code,
-              title: ruleDetail.title,
-              kind: ruleDetail.kind,
-              originalLocation: ruleDetail.originalLocation,
-              versionLabel: ruleDetail.versionLabel,
+              snapshot: firstDetail.snapshot,
+              ref: firstDetail.ref,
+              code: firstDetail.code,
+              title: firstDetail.title,
+              kind: firstDetail.kind,
+              originalLocation: firstDetail.originalLocation,
+              versionLabel: firstDetail.versionLabel,
             },
           ]
         : [],
       knownFacts: [
         {
-          id: 'kf-b-1',
-          text: `对象类型：${coalInput.mineType === 'underground' ? '井工煤矿' : '露天煤矿'}（清河煤矿）；核定年产能 ${coalInput.ratedAnnualCapacity} 万吨${coalInput.capacityUnchanged ? '（期间未变）' : '（期间变更待核）'}`,
+          id: 'kf-ef-gen-1',
+          text: `提问描述：${qText}`,
           kind: 'verified_fact',
-          sourceLabel: '核查参数',
+          sourceLabel: '用户提问输入',
         },
-        {
-          id: 'kf-b-2',
-          text: `窗口各月产量：8月 ${coalInput.augOutput ?? '待补'} 万吨、9月 ${coalInput.sepOutput ?? '待补'} 万吨、10月 ${coalInput.octOutput ?? '待补'} 万吨（${coalInput.caliberVerified ? '取值口径已核实' : '口径待核实'}）`,
-          kind: 'verified_fact',
-          sourceLabel: params.useEnterpriseArchive ? '企业台账与参数输入' : '手动输入',
-        },
-        ...(matchedEnt && matchedEnt.enterprisePolicies.length > 0
+        ...(supp
           ? [
               {
-                id: 'kf-b-pol',
-                text: matchedEnt.enterprisePolicies[0],
-                kind: 'enterprise_policy' as const,
-                sourceLabel: `企业制度 · ${matchedEnt.name}`,
+                id: 'kf-ef-gen-2',
+                text: `补充核对事实：${supp}`,
+                kind: 'verified_fact' as const,
+                sourceLabel: '补充条件表单',
               },
             ]
           : []),
       ],
-      missingConditions: evaluation.missingFacts,
-      inspectionMethods: ruleDetail?.inspectionMethods || [],
-      pitfalls: ruleDetail?.pitfalls || [],
-      illustrativeCases: (ruleDetail?.illustrativeCases || []).map((c) => ({
-        title: c.title,
-        note: `${c.note}（${c.disclaimer}）`,
-      })),
-      rectificationAndRecheckAdvice: [
-        evaluation.scopeBoundaryNote,
-        ruleDetail?.recheckGuidance || '产量类问题须以原始计量凭证与产能治理材料复核。',
-      ],
+      missingConditions: supp
+        ? ['建议继续核实对应的原始检验报告、运行记录或现场实测数据']
+        : ['需补充所属具体行业/工艺类型、关键设备参数或时间窗口数据'],
+      inspectionMethods: firstDetail?.inspectionMethods || [],
+      pitfalls: firstDetail?.pitfalls || [],
+      illustrativeCases: [],
+      rectificationAndRecheckAdvice: firstDetail
+        ? [firstDetail.rectificationGuidance, firstDetail.recheckGuidance]
+        : ['请结合现行正式法规原文进行核查。'],
       preCheckList: [],
-      candidateFindings:
-        evaluation.status === 'exceeds_threshold' || evaluation.status === 'missing_data'
-          ? [
-              {
-                id: 'cand-coal-1',
-                title:
-                  evaluation.status === 'exceeds_threshold'
-                    ? `清河井工煤矿 ${evaluation.windowLabel} 合计产量 ${evaluation.totalValue} 万吨（超过 30% 阈值，建议专业复核）`
-                    : `清河井工煤矿 ${evaluation.windowLabel} 产量口径待补证（10月未知）`,
-                proposedLevel: evaluation.status === 'exceeds_threshold' ? 'major' : 'undetermined',
-                visibleFacts: evaluation.dataSources,
-                missingConditions:
-                  evaluation.missingFacts.length > 0
-                    ? evaluation.missingFacts
-                    : ['须由专业复核人员最终复核原始地磅/调度凭证并确认无跨期统计误差'],
-                boundRef: ruleDetail
-                  ? {
-                      snapshot: ruleDetail.snapshot,
-                      ref: ruleDetail.ref,
-                      code: ruleDetail.code,
-                      title: ruleDetail.title,
-                      kind: ruleDetail.kind,
-                      versionLabel: ruleDetail.versionLabel,
-                    }
-                  : null,
-                evidenceId: coalEv.id,
-                provesWhat: `记录 ${evaluation.windowLabel} 三个月产量基数与计算过程（${evaluation.thresholdFormula}）。`,
-                rectificationHint: '按原始计量凭证、产能调整计划与治理验收材料开展专业复核与处置，不可用现场照片替代复核。',
-                recheckMode: 'record_audit',
-              },
-            ]
-          : [],
-      coalEvaluation: evaluation,
-      coalInput,
+      candidateFindings: [],
+      dynamicFormType: 'generic_facts',
+      dynamicFormTitle: '补充核对信息',
+      dynamicFormSubtitle: '围绕当前问题补充企业实际工艺、数值或核查时间范围后可再次核对。',
+      genericSupplementNote: supp,
     };
   }
 

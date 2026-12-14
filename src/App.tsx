@@ -71,7 +71,7 @@ const WorkspaceApp: React.FC = () => {
       <KnowledgeDetailModal />
 
       {toast && (
-        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-50 px-5 py-2.5 rounded-xl bg-[#18181B] text-white text-[14px] font-medium border border-white/10 max-w-[90vw] text-center pointer-events-none">
+        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 sm:left-auto sm:translate-x-0 sm:right-6 z-50 px-5 py-2.5 rounded-xl bg-[#18181B] text-white text-[14px] font-medium border border-white/10 max-w-[90vw] sm:max-w-[420px] text-center sm:text-left pointer-events-none">
           {toast}
         </div>
       )}

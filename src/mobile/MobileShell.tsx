@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { BookOpen, ClipboardList, FilePlus2, Search, User } from 'lucide-react';
 import { useApp } from '../store/AppContext';
 import { MobileRoute } from '../types';
@@ -13,6 +13,11 @@ import {
 
 export const MobileShell: React.FC = () => {
   const { mobileRoute, setMobileRoute, activeDraft, offlineQueue } = useApp();
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    scrollRef.current?.scrollTo({ top: 0 });
+  }, [mobileRoute]);
 
   const renderScreen = () => {
     switch (mobileRoute) {
@@ -35,7 +40,7 @@ export const MobileShell: React.FC = () => {
     <div className="flex flex-col items-center justify-center py-4 px-3 min-h-[calc(100vh-56px)] bg-[#EFEFED]">
       {/* 390px Logical Mobile Viewport */}
       <div className="w-full max-w-[390px] h-[820px] max-h-[calc(100vh-92px)] bg-[#F7F7F5] rounded-[28px] border border-[#D4D4D2] overflow-hidden flex flex-col relative">
-        <div className="flex-1 overflow-y-auto no-scrollbar relative">{renderScreen()}</div>
+        <div ref={scrollRef} className="flex-1 overflow-y-auto no-scrollbar relative">{renderScreen()}</div>
 
         {mobileRoute !== 'case_detail' && (
           <nav className="shrink-0 bg-white border-t border-[#E5E5E3] px-1.5 py-1.5 grid grid-cols-5 gap-0.5 z-30">

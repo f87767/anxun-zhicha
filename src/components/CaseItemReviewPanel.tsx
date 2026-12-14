@@ -205,38 +205,38 @@ export const CaseItemReviewPanel: React.FC<Props> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap">
+          <div className={compact ? 'w-full flex items-center gap-2' : 'flex items-center gap-2 flex-wrap'}>
             {targetCase.generateNotice ? (
               <button
                 type="button"
                 onClick={() => setPreviewNoticeCaseId(targetCase.id)}
-                className={`px-3.5 rounded-lg border border-[#E5E5E3] bg-white hover:bg-[#EFEFED] font-medium text-[#18181B] inline-flex items-center gap-1.5 cursor-pointer ${
-                  compact ? 'h-9 text-[13px]' : 'h-9.5 text-[14px]'
+                className={`px-3.5 rounded-lg border border-[#E5E5E3] bg-white hover:bg-[#EFEFED] font-medium text-[#18181B] inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                  compact ? 'w-full h-9 text-[13px]' : 'h-9.5 text-[14px]'
                 }`}
               >
                 <FileText className="w-4 h-4 text-[#DF5A2B]" />
                 查看通知单
               </button>
             ) : (
-              <span className={`px-3 rounded-lg border border-[#E5E5E3] bg-[#FAFAFA] text-[#71717A] inline-flex items-center ${
-                compact ? 'h-9 text-[12.5px]' : 'h-9.5 text-[13.5px]'
+              <span className={`px-3 rounded-lg border border-[#E5E5E3] bg-[#FAFAFA] text-[#71717A] inline-flex items-center justify-center ${
+                compact ? 'w-full h-9 text-[12.5px]' : 'h-9.5 text-[13.5px]'
               }`}>
                 未生成通知单
               </span>
             )}
-            <button
-              type="button"
-              onClick={() => {
-                exportSingleCaseJson(targetCase);
-                showToast(`已导出 ${targetCase.id} 结构化 JSON`);
-              }}
-              className={`px-3.5 rounded-lg border border-[#E5E5E3] bg-white hover:bg-[#EFEFED] font-medium text-[#18181B] inline-flex items-center gap-1.5 cursor-pointer ${
-                compact ? 'h-9 text-[13px]' : 'h-9.5 text-[14px]'
-              }`}
-            >
-              <Download className="w-4 h-4 text-[#71717A]" />
-              导出 JSON
-            </button>
+            {!compact && (
+              <button
+                type="button"
+                onClick={() => {
+                  exportSingleCaseJson(targetCase);
+                  showToast(`已导出 ${targetCase.id} 结构化 JSON`);
+                }}
+                className="h-9.5 px-3.5 rounded-lg border border-[#E5E5E3] bg-white hover:bg-[#EFEFED] font-medium text-[#18181B] inline-flex items-center gap-1.5 cursor-pointer text-[14px]"
+              >
+                <Download className="w-4 h-4 text-[#71717A]" />
+                导出 JSON
+              </button>
+            )}
           </div>
         </div>
 
@@ -354,8 +354,8 @@ export const CaseItemReviewPanel: React.FC<Props> = ({
                       {h}
                     </div>
                   ))}
-                  <div className="pt-2 border-t border-[#E5E5E3] flex items-center justify-between gap-2">
-                    <span className="text-[#71717A]">
+                  <div className={`pt-2 border-t border-[#E5E5E3] ${compact ? 'space-y-1.5' : 'flex items-center justify-between gap-2'}`}>
+                    <span className="text-[#71717A] block leading-snug">
                       依据：{item.lawRef ? `${item.lawRef.code} ${item.lawRef.title}` : item.manualBasisText || '待核'}
                     </span>
                     {item.lawRef && (
@@ -366,7 +366,7 @@ export const CaseItemReviewPanel: React.FC<Props> = ({
                         }
                         className="shrink-0 text-[#DF5A2B] hover:underline inline-flex items-center gap-1 font-medium cursor-pointer"
                       >
-                        <BookOpen className="w-3.5 h-3.5" /> 原文
+                        <BookOpen className="w-3.5 h-3.5" /> 回看原文
                       </button>
                     )}
                   </div>
@@ -411,124 +411,211 @@ export const CaseItemReviewPanel: React.FC<Props> = ({
                 </div>
               </div>
 
-              {/* Independent Verification & Severity Override Box */}
-              <div className="rounded-xl border border-[#E5E5E3] bg-[#FAFAFA] p-4 space-y-3">
-                <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <span className="font-semibold text-[#18181B] inline-flex items-center gap-1.5">
-                    <ShieldAlert className="w-4 h-4 text-[#DF5A2B]" />
-                    专业核查 / 补证 / 改判
-                  </span>
-                  {isPending && (
-                    <div className="flex items-center gap-2 flex-wrap">
-                      {item.recheckMode === 'photo_field' ? (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => handleSupplementDemoPhoto(item, 'ok_green')}
-                            className={`px-2.5 py-1.5 rounded-lg border border-[#16A34A] bg-[#ECFDF5] text-[#16A34A] font-medium cursor-pointer ${compact ? 'text-[12px]' : 'text-[13px]'}`}
-                          >
-                            补充示例照：压力正常（绿区）
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleSupplementDemoPhoto(item, 'low_red')}
-                            className={`px-2.5 py-1.5 rounded-lg border border-[#DF5A2B] bg-[#FFF4F0] text-[#DF5A2B] font-medium cursor-pointer ${compact ? 'text-[12px]' : 'text-[13px]'}`}
-                          >
-                            补充示例照：压力不足（红区）
-                          </button>
-                        </>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => handleSupplementDemoPhoto(item, 'coal_oct')}
-                          className={`px-2.5 py-1.5 rounded-lg border border-[#DF5A2B] bg-[#FFF4F0] text-[#DF5A2B] font-medium cursor-pointer ${compact ? 'text-[12px]' : 'text-[13px]'}`}
-                        >
-                          补充 10 月产量凭证（31.0 万吨）
-                        </button>
-                      )}
+              {/* Independent Verification & Severity Override Box
+                  On Mobile: always expanded for pending items; collapsed into disclosure for already-confirmed items to avoid PC clutter! */}
+              {compact && !isPending ? (
+                <details className="rounded-xl border border-[#E5E5E3] bg-[#FAFAFA] px-3.5 py-2.5">
+                  <summary className="cursor-pointer font-medium text-[#18181B] text-[13px]">
+                    展开专业核查 / 改判与修改依据
+                  </summary>
+                  <div className="mt-3 pt-3 border-t border-[#E5E5E3] space-y-2.5">
+                    <div className="grid grid-cols-1 gap-2">
+                      <select
+                        value={dec.verificationStatus}
+                        onChange={(e) =>
+                          setItemDecisionState(item, {
+                            verificationStatus: e.target.value as ItemVerificationStatus,
+                          })
+                        }
+                        className="w-full h-9 px-2.5 rounded-lg border border-[#E5E5E3] bg-white text-[13px]"
+                      >
+                        <option value="confirmed">决定：确认成立</option>
+                        <option value="needs_evidence">决定：要求补证</option>
+                        <option value="excluded">决定：排除线索</option>
+                        <option value="duplicate">决定：归并重复</option>
+                      </select>
+
+                      <select
+                        disabled={dec.verificationStatus !== 'confirmed'}
+                        value={dec.verificationStatus === 'confirmed' ? dec.severity : 'undetermined'}
+                        onChange={(e) => setItemDecisionState(item, { severity: e.target.value as ItemSeverity })}
+                        className="w-full h-9 px-2.5 rounded-lg border border-[#E5E5E3] bg-white disabled:opacity-50 text-[13px]"
+                      >
+                        <option value="general">定级：一般隐患</option>
+                        <option value="major">定级：重大事故隐患</option>
+                        {dec.verificationStatus !== 'confirmed' && <option value="undetermined">级别待判定</option>}
+                      </select>
+
+                      <input
+                        value={dec.newBasis}
+                        onChange={(e) => setItemDecisionState(item, { newBasis: e.target.value })}
+                        placeholder="新依据/补充条款（改判时必填）"
+                        className="w-full h-9 px-3 rounded-lg border border-[#E5E5E3] bg-white text-[13px]"
+                      />
                     </div>
+
+                    {dec.verificationStatus === 'duplicate' && (
+                      <select
+                        value={dec.duplicateOfItemId}
+                        onChange={(e) => setItemDecisionState(item, { duplicateOfItemId: e.target.value })}
+                        className="w-full h-9 px-2.5 rounded-lg border border-[#E5E5E3] bg-white text-[13px]"
+                      >
+                        {allOtherItems.map((other) => (
+                          <option key={other.id} value={other.id}>
+                            归并至已有分项：{other.id} · {other.title}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+
+                    <input
+                      value={dec.reason}
+                      onChange={(e) => setItemDecisionState(item, { reason: e.target.value })}
+                      placeholder="填写独立复核/排除/改判理由..."
+                      className="w-full h-9 px-3 rounded-lg border border-[#E5E5E3] bg-white text-[13px]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const reason = dec.reason.trim() || '经专业复核确认当前处理结论';
+                        verifyItemDecision({
+                          caseId: targetCase.id,
+                          itemId: item.id,
+                          actor: actorName,
+                          verificationStatus: dec.verificationStatus,
+                          severity: dec.severity,
+                          reason,
+                          newBasis: dec.newBasis.trim() || undefined,
+                          duplicateOfItemId: dec.duplicateOfItemId || undefined,
+                        });
+                      }}
+                      className="w-full h-9.5 px-4 rounded-lg bg-[#18181B] hover:bg-[#27272A] text-white font-medium text-[13px] cursor-pointer"
+                    >
+                      保存本项核查决定
+                    </button>
+                  </div>
+                </details>
+              ) : (
+                <div className="rounded-xl border border-[#E5E5E3] bg-[#FAFAFA] p-3.5 space-y-3">
+                  <div className="space-y-2">
+                    <span className="font-semibold text-[#18181B] inline-flex items-center gap-1.5">
+                      <ShieldAlert className="w-4 h-4 text-[#DF5A2B]" />
+                      专业核查 / 补证 / 改判
+                    </span>
+                    {isPending && (
+                      <div className={compact ? 'grid grid-cols-1 gap-2' : 'flex items-center gap-2 flex-wrap'}>
+                        {item.recheckMode === 'photo_field' ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => handleSupplementDemoPhoto(item, 'ok_green')}
+                              className={`px-3 py-2 rounded-lg border border-[#16A34A] bg-[#ECFDF5] text-[#16A34A] font-medium cursor-pointer text-center ${compact ? 'w-full text-[12.5px]' : 'text-[13px]'}`}
+                            >
+                              补充示例照：压力正常（绿区）
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleSupplementDemoPhoto(item, 'low_red')}
+                              className={`px-3 py-2 rounded-lg border border-[#DF5A2B] bg-[#FFF4F0] text-[#DF5A2B] font-medium cursor-pointer text-center ${compact ? 'w-full text-[12.5px]' : 'text-[13px]'}`}
+                            >
+                              补充示例照：压力不足（红区）
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => handleSupplementDemoPhoto(item, 'coal_oct')}
+                            className={`px-3 py-2 rounded-lg border border-[#DF5A2B] bg-[#FFF4F0] text-[#DF5A2B] font-medium cursor-pointer text-center ${compact ? 'w-full text-[12.5px]' : 'text-[13px]'}`}
+                          >
+                            补充 10 月产量凭证（31.0 万吨）
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className={`grid gap-2.5 ${compact ? 'grid-cols-1' : 'grid-cols-3'}`}>
+                    <select
+                      value={dec.verificationStatus}
+                      onChange={(e) =>
+                        setItemDecisionState(item, {
+                          verificationStatus: e.target.value as ItemVerificationStatus,
+                        })
+                      }
+                      className={`w-full px-2.5 rounded-lg border border-[#E5E5E3] bg-white ${compact ? 'h-9 text-[13px]' : 'h-10 text-[14px]'}`}
+                    >
+                      <option value="confirmed">决定：确认成立</option>
+                      <option value="needs_evidence">决定：要求补证</option>
+                      <option value="excluded">决定：排除线索</option>
+                      <option value="duplicate">决定：归并重复</option>
+                    </select>
+
+                    <select
+                      disabled={dec.verificationStatus !== 'confirmed'}
+                      value={dec.verificationStatus === 'confirmed' ? dec.severity : 'undetermined'}
+                      onChange={(e) => setItemDecisionState(item, { severity: e.target.value as ItemSeverity })}
+                      className={`w-full px-2.5 rounded-lg border border-[#E5E5E3] bg-white disabled:opacity-50 ${compact ? 'h-9 text-[13px]' : 'h-10 text-[14px]'}`}
+                    >
+                      <option value="general">定级：一般隐患</option>
+                      <option value="major">定级：重大事故隐患</option>
+                      {dec.verificationStatus !== 'confirmed' && <option value="undetermined">级别待判定</option>}
+                    </select>
+
+                    <input
+                      value={dec.newBasis}
+                      onChange={(e) => setItemDecisionState(item, { newBasis: e.target.value })}
+                      placeholder="新依据/补充条款（改判时必填）"
+                      className={`w-full px-3 rounded-lg border border-[#E5E5E3] bg-white ${compact ? 'h-9 text-[13px]' : 'h-10 text-[14px]'}`}
+                    />
+                  </div>
+
+                  {dec.verificationStatus === 'duplicate' && (
+                    <select
+                      value={dec.duplicateOfItemId}
+                      onChange={(e) => setItemDecisionState(item, { duplicateOfItemId: e.target.value })}
+                      className={`w-full px-2.5 rounded-lg border border-[#E5E5E3] bg-white ${compact ? 'h-9 text-[13px]' : 'h-10 text-[14px]'}`}
+                    >
+                      {allOtherItems.map((other) => (
+                        <option key={other.id} value={other.id}>
+                          归并至已有分项：{other.id} · {other.title}
+                        </option>
+                      ))}
+                    </select>
                   )}
+
+                  <div className={compact ? 'space-y-2' : 'flex items-center gap-2.5'}>
+                    <input
+                      value={dec.reason}
+                      onChange={(e) => setItemDecisionState(item, { reason: e.target.value })}
+                      placeholder="填写独立复核/排除/改判理由..."
+                      className={`px-3 rounded-lg border border-[#E5E5E3] bg-white ${
+                        compact ? 'w-full h-9 text-[13px]' : 'flex-1 h-10 text-[14px]'
+                      }`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const reason = dec.reason.trim() || '经专业复核确认当前处理结论';
+                        verifyItemDecision({
+                          caseId: targetCase.id,
+                          itemId: item.id,
+                          actor: actorName,
+                          verificationStatus: dec.verificationStatus,
+                          severity: dec.severity,
+                          reason,
+                          newBasis: dec.newBasis.trim() || undefined,
+                          duplicateOfItemId: dec.duplicateOfItemId || undefined,
+                        });
+                      }}
+                      className={`px-4 rounded-lg bg-[#18181B] hover:bg-[#27272A] text-white font-medium shrink-0 cursor-pointer ${
+                        compact ? 'w-full h-9.5 text-[13.5px]' : 'h-10 text-[14px]'
+                      }`}
+                    >
+                      保存本项核查决定
+                    </button>
+                  </div>
                 </div>
-
-                <div className={`grid gap-2.5 ${compact ? 'grid-cols-1' : 'grid-cols-3'}`}>
-                  <select
-                    value={dec.verificationStatus}
-                    onChange={(e) =>
-                      setItemDecisionState(item, {
-                        verificationStatus: e.target.value as ItemVerificationStatus,
-                      })
-                    }
-                    className={`px-2.5 rounded-lg border border-[#E5E5E3] bg-white ${compact ? 'h-9 text-[13px]' : 'h-10 text-[14px]'}`}
-                  >
-                    <option value="confirmed">决定：确认成立</option>
-                    <option value="needs_evidence">决定：要求补证</option>
-                    <option value="excluded">决定：排除线索</option>
-                    <option value="duplicate">决定：归并重复</option>
-                  </select>
-
-                  <select
-                    disabled={dec.verificationStatus !== 'confirmed'}
-                    value={dec.verificationStatus === 'confirmed' ? dec.severity : 'undetermined'}
-                    onChange={(e) => setItemDecisionState(item, { severity: e.target.value as ItemSeverity })}
-                    className={`px-2.5 rounded-lg border border-[#E5E5E3] bg-white disabled:opacity-50 ${compact ? 'h-9 text-[13px]' : 'h-10 text-[14px]'}`}
-                  >
-                    <option value="general">定级：一般隐患</option>
-                    <option value="major">定级：重大事故隐患</option>
-                    {dec.verificationStatus !== 'confirmed' && <option value="undetermined">级别待判定</option>}
-                  </select>
-
-                  <input
-                    value={dec.newBasis}
-                    onChange={(e) => setItemDecisionState(item, { newBasis: e.target.value })}
-                    placeholder="新依据/补充条款（改判时必填）"
-                    className={`px-3 rounded-lg border border-[#E5E5E3] bg-white ${compact ? 'h-9 text-[13px]' : 'h-10 text-[14px]'}`}
-                  />
-                </div>
-
-                {dec.verificationStatus === 'duplicate' && (
-                  <select
-                    value={dec.duplicateOfItemId}
-                    onChange={(e) => setItemDecisionState(item, { duplicateOfItemId: e.target.value })}
-                    className={`w-full px-2.5 rounded-lg border border-[#E5E5E3] bg-white ${compact ? 'h-9 text-[13px]' : 'h-10 text-[14px]'}`}
-                  >
-                    {allOtherItems.map((other) => (
-                      <option key={other.id} value={other.id}>
-                        归并至已有分项：{other.id} · {other.title}
-                      </option>
-                    ))}
-                  </select>
-                )}
-
-                <div className={`flex items-center gap-2.5 ${compact ? 'flex-col items-stretch' : ''}`}>
-                  <input
-                    value={dec.reason}
-                    onChange={(e) => setItemDecisionState(item, { reason: e.target.value })}
-                    placeholder="填写独立复核/排除/改判理由..."
-                    className={`flex-1 px-3 rounded-lg border border-[#E5E5E3] bg-white ${compact ? 'h-9 text-[13px]' : 'h-10 text-[14px]'}`}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const reason = dec.reason.trim() || '经专业复核确认当前处理结论';
-                      verifyItemDecision({
-                        caseId: targetCase.id,
-                        itemId: item.id,
-                        actor: actorName,
-                        verificationStatus: dec.verificationStatus,
-                        severity: dec.severity,
-                        reason,
-                        newBasis: dec.newBasis.trim() || undefined,
-                        duplicateOfItemId: dec.duplicateOfItemId || undefined,
-                      });
-                    }}
-                    className={`px-4 rounded-lg bg-[#18181B] hover:bg-[#27272A] text-white font-medium shrink-0 cursor-pointer ${
-                      compact ? 'h-9 text-[13px]' : 'h-10 text-[14px]'
-                    }`}
-                  >
-                    保存本项核查决定
-                  </button>
-                </div>
-              </div>
+              )}
 
               {/* Governance & Recheck Section (STRICTLY guarded: only for confirmed items!) */}
               {isPending ? (
@@ -538,15 +625,16 @@ export const CaseItemReviewPanel: React.FC<Props> = ({
                 </div>
               ) : isConfirmed ? (
                 <div className="rounded-xl border border-[#E5E5E3] p-4 space-y-3.5">
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <div className="font-semibold text-[#18181B]">
-                      治理跟进与复查闭环（责任人：{item.ownerName} · 期限：{item.dueDate}）
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div className="font-semibold text-[#18181B]">治理跟进与复查闭环</div>
+                      <span className={`px-2 py-0.5 rounded bg-[#F3F3F1] text-[#71717A] ${compact ? 'text-[12px]' : 'text-[13px]'}`}>
+                        {item.recheckMode === 'record_audit' ? '凭证/记录复核' : '现场照片复核'}
+                      </span>
                     </div>
-                    <span className={`px-2.5 py-0.5 rounded bg-[#F3F3F1] text-[#71717A] ${compact ? 'text-[12px]' : 'text-[13px]'}`}>
-                      {item.recheckMode === 'record_audit'
-                        ? '复核方式：原始记录/凭证/治理材料复核'
-                        : '复核方式：现场照片证据复核'}
-                    </span>
+                    <div className={`text-[#71717A] tabular-nums ${compact ? 'text-[12.5px]' : 'text-[13.5px]'}`}>
+                      责任人：{item.ownerName} ｜ 期限：{item.dueDate}
+                    </div>
                   </div>
 
                   {/* 4 Separate Milestones (Sign-off NEVER completes rectification!) */}
@@ -614,7 +702,7 @@ export const CaseItemReviewPanel: React.FC<Props> = ({
                       </div>
 
                       {(item.governanceStatus === 'rectifying' || item.governanceStatus === 'returned') && (
-                        <div className={`flex items-center gap-2.5 ${compact ? 'flex-col items-stretch' : ''}`}>
+                        <div className={compact ? 'space-y-2' : 'flex items-center gap-2.5'}>
                           <input
                             value={feedbackMap[item.id] || ''}
                             onChange={(e) =>
@@ -625,7 +713,9 @@ export const CaseItemReviewPanel: React.FC<Props> = ({
                                 ? '填写治理凭证编号与整改完成说明...'
                                 : '填写现场整改完成反馈（可附清理后样例图）...'
                             }
-                            className={`flex-1 px-3 rounded-lg border border-[#E5E5E3] bg-white ${compact ? 'h-9 text-[13px]' : 'h-10 text-[14px]'}`}
+                            className={`px-3 rounded-lg border border-[#E5E5E3] bg-white ${
+                              compact ? 'w-full h-9 text-[13px]' : 'flex-1 h-10 text-[14px]'
+                            }`}
                           />
                           <button
                             type="button"
@@ -658,7 +748,7 @@ export const CaseItemReviewPanel: React.FC<Props> = ({
                               setFeedbackMap((prev) => ({ ...prev, [item.id]: '' }));
                             }}
                             className={`px-4 rounded-lg bg-[#18181B] text-white font-medium shrink-0 inline-flex items-center justify-center gap-1.5 cursor-pointer ${
-                              compact ? 'h-9 text-[13px]' : 'h-10 text-[14px]'
+                              compact ? 'w-full h-9.5 text-[13.5px]' : 'h-10 text-[14px]'
                             }`}
                           >
                             <Camera className="w-4 h-4" />
@@ -681,7 +771,7 @@ export const CaseItemReviewPanel: React.FC<Props> = ({
                             placeholder="填写复查结论或退回重改原因..."
                             className={`w-full px-3 rounded-lg border border-[#E5E5E3] bg-white ${compact ? 'h-9 text-[13px]' : 'h-10 text-[14px]'}`}
                           />
-                          <div className="flex items-center gap-2.5 flex-wrap">
+                          <div className={compact ? 'grid grid-cols-2 gap-2' : 'flex items-center gap-2.5 flex-wrap'}>
                             <button
                               type="button"
                               onClick={() =>
@@ -693,12 +783,12 @@ export const CaseItemReviewPanel: React.FC<Props> = ({
                                   actorName,
                                 )
                               }
-                              className={`px-3.5 rounded-lg border border-[#B91C1C] bg-[#FEF2F2] text-[#B91C1C] font-medium inline-flex items-center gap-1.5 cursor-pointer ${
-                                compact ? 'h-9 text-[13px]' : 'h-10 text-[14px]'
+                              className={`px-3 rounded-lg border border-[#B91C1C] bg-[#FEF2F2] text-[#B91C1C] font-medium inline-flex items-center justify-center gap-1 cursor-pointer ${
+                                compact ? 'h-9.5 text-[13px]' : 'h-10 text-[14px]'
                               }`}
                             >
-                              <RotateCcw className="w-4 h-4" />
-                              逐项退回重改
+                              <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                              <span>{compact ? '退回重改' : '逐项退回重改'}</span>
                             </button>
                             <button
                               type="button"
@@ -711,12 +801,12 @@ export const CaseItemReviewPanel: React.FC<Props> = ({
                                   actorName,
                                 )
                               }
-                              className={`px-4 rounded-lg bg-[#DF5A2B] hover:bg-[#C94B20] text-white font-medium inline-flex items-center gap-1.5 cursor-pointer ${
-                                compact ? 'h-9 text-[13px]' : 'h-10 text-[14px]'
+                              className={`px-3 rounded-lg bg-[#DF5A2B] hover:bg-[#C94B20] text-white font-medium inline-flex items-center justify-center gap-1 cursor-pointer ${
+                                compact ? 'h-9.5 text-[13px]' : 'h-10 text-[14px]'
                               }`}
                             >
-                              <CheckCircle2 className="w-4 h-4" />
-                              本项复查通过
+                              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                              <span>{compact ? '复查通过' : '本项复查通过'}</span>
                             </button>
                           </div>
                         </div>

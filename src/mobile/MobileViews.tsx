@@ -3,7 +3,6 @@ import {
   ArrowLeft,
   BookOpen,
   CloudUpload,
-  Download,
   Search,
   WifiOff,
   CheckCircle2,
@@ -17,7 +16,6 @@ import {
   isCaseClosed,
   isItemOverdue,
 } from '../services/metricsEngine';
-import { exportCasesToCsv } from '../services/mockDomainService';
 import { searchKnowledge } from '../services/knowledgeApi';
 import { KnowledgeSearchCandidate } from '../types';
 import { CaseItemReviewPanel } from '../components/CaseItemReviewPanel';
@@ -29,7 +27,6 @@ export const MobileLedgerView: React.FC = () => {
     setLedgerFilters,
     setSelectedCaseId,
     setMobileRoute,
-    showToast,
   } = useApp();
 
   const filtered = cases.filter((c) => {
@@ -65,23 +62,11 @@ export const MobileLedgerView: React.FC = () => {
 
   return (
     <div className="px-3.5 py-3.5 pb-24 space-y-3">
-      {/* Header + Export */}
+      {/* Header & Search (Clean mobile-native layout, wrapped filter chips with ZERO right clipping) */}
       <div className="bg-white border border-[#E5E5E3] rounded-2xl p-4 space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <div>
-            <h1 className="text-[17px] font-semibold text-[#18181B]">治理台账</h1>
-            <p className="text-[12.5px] text-[#71717A] mt-0.5">仅统计已确认成立的隐患项</p>
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              exportCasesToCsv(filtered, 'mobile_ledger');
-              showToast(`已下载 ${filtered.length} 张检查单 CSV`);
-            }}
-            className="h-9 px-3 rounded-lg border border-[#E5E5E3] bg-white text-[13px] font-medium text-[#18181B] inline-flex items-center gap-1 shrink-0 cursor-pointer"
-          >
-            <Download className="w-3.5 h-3.5 text-[#71717A]" /> CSV
-          </button>
+        <div>
+          <h1 className="text-[17px] font-semibold text-[#18181B]">治理台账</h1>
+          <p className="text-[12.5px] text-[#71717A] mt-0.5">仅统计已确认成立的隐患项</p>
         </div>
 
         <div className="relative">
@@ -89,18 +74,18 @@ export const MobileLedgerView: React.FC = () => {
           <input
             value={ledgerFilters.query}
             onChange={(e) => setLedgerFilters((prev) => ({ ...prev, query: e.target.value }))}
-            placeholder="搜单号、分项号、企业或隐患描述..."
+            placeholder="搜单号、企业或隐患描述..."
             className="w-full h-10 pl-9 pr-3 rounded-xl bg-[#F7F7F5] border border-[#E5E5E3] text-[13.5px]"
           />
         </div>
 
-        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+        <div className="flex items-center gap-1.5 flex-wrap">
           {[
             { k: 'all', l: '全部' },
             { k: 'pending_verify', l: '含待核查' },
-            { k: 'confirmed_active', l: '确认隐患治理中' },
+            { k: 'confirmed_active', l: '治理中' },
             { k: 'overdue', l: '含逾期' },
-            { k: 'closed', l: '整单已办结' },
+            { k: 'closed', l: '已办结' },
           ].map((f) => (
             <button
               key={f.k}
@@ -108,7 +93,7 @@ export const MobileLedgerView: React.FC = () => {
               onClick={() =>
                 setLedgerFilters((prev) => ({ ...prev, status: f.k as typeof prev.status }))
               }
-              className={`shrink-0 px-3 py-1 rounded-full text-[12.5px] font-medium cursor-pointer ${
+              className={`px-3 py-1 rounded-full text-[12.5px] font-medium cursor-pointer ${
                 ledgerFilters.status === f.k
                   ? 'bg-[#18181B] text-white'
                   : 'bg-white border border-[#E5E5E3] text-[#71717A]'
@@ -120,36 +105,29 @@ export const MobileLedgerView: React.FC = () => {
         </div>
       </div>
 
-      {/* Exact Reconcilable Metrics (Zero Magic Offsets!) */}
-      <div className="bg-white border border-[#E5E5E3] rounded-2xl p-3.5 grid grid-cols-2 gap-2.5 text-[12.5px] tabular-nums">
-        <div className="rounded-xl bg-[#FAFAFA] border border-[#E5E5E3] p-2.5">
-          <div className="text-[#71717A]">检查单办结率</div>
+      {/* Crisp 3-Column Mobile Metrics Bar (Zero mid-word wrapping!) */}
+      <div className="bg-white border border-[#E5E5E3] rounded-2xl p-3 grid grid-cols-3 divide-x divide-[#E5E5E3] text-center tabular-nums">
+        <div className="px-1">
+          <div className="text-[12px] text-[#71717A]">检查单办结</div>
           <div className="text-[16px] font-semibold text-[#18181B] mt-0.5">
-            {metrics.caseClosureRatePct !== null ? `${metrics.caseClosureRatePct}%` : '—'}
-            <span className="text-[12px] font-normal text-[#71717A] ml-1">
-              ({metrics.closedCases}/{metrics.totalCases}单)
-            </span>
+            {metrics.closedCases}/{metrics.totalCases}
           </div>
         </div>
-        <div className="rounded-xl bg-[#FAFAFA] border border-[#E5E5E3] p-2.5">
-          <div className="text-[#71717A]">确认隐患闭环率</div>
-          <div className="text-[16px] font-semibold text-[#16A34A] mt-0.5">
-            {metrics.hazardClosureRatePct !== null ? `${metrics.hazardClosureRatePct}%` : '—'}
-            <span className="text-[12px] font-normal text-[#71717A] ml-1">
-              ({metrics.closedConfirmedItems}/{metrics.confirmedHazardItems}项)
-            </span>
+        <div className="px-1">
+          <div className="text-[12px] text-[#71717A]">确认隐患项</div>
+          <div className="text-[16px] font-semibold text-[#DF5A2B] mt-0.5">
+            {metrics.confirmedHazardItems}
           </div>
         </div>
-        <div className="rounded-xl bg-[#FAFAFA] border border-[#E5E5E3] p-2.5">
-          <span className="text-[#71717A]">总项 {metrics.totalItems}：</span>
-          <span className="text-[#DF5A2B] font-medium">待核 {metrics.pendingVerificationItems}</span> ·{' '}
-          <span className="text-[#18181B]">排除/重复 {metrics.excludedOrDuplicateItems}</span>
-        </div>
-        <div className="rounded-xl bg-[#FAFAFA] border border-[#E5E5E3] p-2.5">
-          <span className="text-[#71717A]">确认重大：</span>
-          <strong className="text-[#B91C1C]">{metrics.confirmedMajorItems}</strong> ·{' '}
-          <span className="text-[#71717A]">逾期：</span>
-          <strong className="text-[#B91C1C]">{metrics.overdueConfirmedItems}</strong>
+        <div className="px-1">
+          <div className="text-[12px] text-[#71717A]">待核 / 逾期</div>
+          <div className="text-[16px] font-semibold mt-0.5">
+            <span className="text-[#18181B]">{metrics.pendingVerificationItems}</span>
+            <span className="text-[#D4D4D2] mx-1">/</span>
+            <span className={metrics.overdueConfirmedItems > 0 ? 'text-[#B91C1C]' : 'text-[#16A34A]'}>
+              {metrics.overdueConfirmedItems}
+            </span>
+          </div>
         </div>
       </div>
 
@@ -279,9 +257,16 @@ export const MobileKnowledgeView: React.FC = () => {
             onClick={() => void openKnowledgeCitation(snapshot, cand.ref, q)}
             className="bg-white border border-[#E5E5E3] rounded-2xl p-4 space-y-2 hover:bg-[#FAFAFA] cursor-pointer"
           >
-            <div className="flex items-center justify-between gap-2 text-[12px]">
-              <span className="font-mono text-[#DF5A2B]">{cand.code}</span>
-              <span className="text-[#16A34A]">{cand.versionLabel}</span>
+            <div className="space-y-1">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="font-mono text-[12px] font-medium text-[#DF5A2B] whitespace-nowrap">
+                  {cand.code}
+                </span>
+                <span className="px-2 py-0.5 rounded bg-[#F3F3F1] text-[12px] text-[#71717A]">
+                  {cand.industryLabel}
+                </span>
+              </div>
+              <div className="text-[12px] text-[#16A34A] leading-snug">{cand.versionLabel}</div>
             </div>
             <div className="text-[14.5px] font-semibold text-[#18181B] leading-snug">{cand.title}</div>
             <div className="text-[13px] text-[#71717A] line-clamp-2 leading-relaxed">{cand.excerpt}</div>

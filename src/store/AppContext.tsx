@@ -5,6 +5,7 @@ import {
   CoalWindowInput,
   ConsultationRecord,
   DraftItem,
+  DustCriterionInput,
   EvidenceRef,
   IndustryKey,
   InspectionCase,
@@ -68,6 +69,9 @@ interface AppContextValue {
     sampleId?: ConsultationRecord['sampleId'];
     customPhotoUrl?: string;
     coalInput?: CoalWindowInput;
+    dustInput?: DustCriterionInput;
+    genericSupplementNote?: string;
+    existingConsultationId?: string;
     overrideIndustry?: IndustryKey;
     overrideEnterpriseId?: string | null;
     overrideDate?: string;
@@ -299,12 +303,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         sampleId: params.sampleId,
         customPhotoUrl: params.customPhotoUrl,
         coalInput: params.coalInput,
+        dustInput: params.dustInput,
+        genericSupplementNote: params.genericSupplementNote,
+        existingConsultationId: params.existingConsultationId,
       });
 
       // Discard stale response if user switched enterprise / industry / date / started newer query
       if (seq !== queryReqSeqRef.current) return;
 
-      setConsultations((prev) => [result, ...prev.slice(0, 19)]);
+      setConsultations((prev) => {
+        if (params.existingConsultationId) {
+          const exists = prev.some((c) => c.id === params.existingConsultationId);
+          if (exists) {
+            return prev.map((c) => (c.id === params.existingConsultationId ? result : c));
+          }
+        }
+        return [result, ...prev.slice(0, 19)];
+      });
       setActiveConsultationId(result.id);
       setQueryLoading(false);
     } catch {
