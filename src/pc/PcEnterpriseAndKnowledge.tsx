@@ -5,12 +5,15 @@ import {
   BookOpen,
   Building2,
   Database,
+  Map,
   Search,
+  Wrench,
 } from 'lucide-react';
 import { useApp } from '../store/AppContext';
 import { FICTIONAL_ENTERPRISES } from '../data/mockData';
 import { searchKnowledge } from '../services/knowledgeApi';
 import { KnowledgeSearchCandidate } from '../types';
+import { ProMethodOverviewPanel } from '../components/IndustryCatalogExplorer';
 
 export const PcEnterpriseScreen: React.FC = () => {
   const {
@@ -23,16 +26,25 @@ export const PcEnterpriseScreen: React.FC = () => {
     setUseEnterpriseArchive,
     setPcRoute,
     setSelectedCaseId,
+    setWorkbenchViewMode,
+    setQueryViewMode,
+    openEnterpriseMap,
     cancelStaleQueryAndClearConclusion,
   } = useApp();
 
   const activeEnt =
     FICTIONAL_ENTERPRISES.find((e) => e.id === selectedEnterpriseId) || FICTIONAL_ENTERPRISES[1];
   const relatedCases = cases.filter((c) => c.enterpriseId === activeEnt.id);
+  const enterpriseMapId =
+    activeEnt.industry === 'coal'
+      ? 'map-qinghe'
+      : activeEnt.industry === 'chemical'
+        ? 'map-hengan'
+        : 'map-huasheng';
 
   return (
     <div className="flex h-full overflow-hidden bg-white">
-      <div className="w-[330px] shrink-0 border-r border-[#E5E5E3] bg-[#FAFAFA] flex flex-col">
+      <div className="w-[300px] shrink-0 border-r border-[#E5E5E3] bg-[#FAFAFA] flex flex-col">
         <div className="p-5 border-b border-[#E5E5E3] bg-white">
           <h2 className="text-[17px] font-semibold text-[#18181B]">企业档案</h2>
           <p className="text-[13.5px] text-[#71717A] mt-1">
@@ -83,20 +95,31 @@ export const PcEnterpriseScreen: React.FC = () => {
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              cancelStaleQueryAndClearConclusion();
-              setUseEnterpriseArchive(true);
-              setQueryEnterpriseId(activeEnt.id);
-              setQueryIndustry(activeEnt.industry);
-              setQueryCategory(activeEnt.industry === 'coal' ? 'enterprise_fact' : 'law');
-              setPcRoute('query');
-            }}
-            className="h-10 px-4 rounded-xl bg-[#DF5A2B] hover:bg-[#C94B20] text-white text-[14px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
-          >
-            带入查询分析 <ArrowRight className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <button
+              type="button"
+              onClick={() => openEnterpriseMap(enterpriseMapId, 'spatial')}
+              className="h-10 px-4 rounded-xl border border-[#E5E5E3] bg-white hover:bg-[#EFEFED] text-[#18181B] text-[14px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Map className="w-4 h-4 text-[#DF5A2B]" />
+              查看企业隐患地图
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                cancelStaleQueryAndClearConclusion();
+                setUseEnterpriseArchive(true);
+                setQueryEnterpriseId(activeEnt.id);
+                setQueryIndustry(activeEnt.industry);
+                setQueryCategory(activeEnt.industry === 'coal' ? 'enterprise_fact' : 'law');
+                setQueryViewMode('ask');
+                setPcRoute('query');
+              }}
+              className="h-10 px-4 rounded-xl bg-[#DF5A2B] hover:bg-[#C94B20] text-white text-[14px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              带入查询分析 <ArrowRight className="w-4 h-4" />
+            </button>
+          </div>
         </header>
 
         {activeEnt.hasConflictDemo && (
@@ -194,6 +217,7 @@ export const PcEnterpriseScreen: React.FC = () => {
                     type="button"
                     onClick={() => {
                       setSelectedCaseId(c.id);
+                      setWorkbenchViewMode('cases');
                       setPcRoute('workbench');
                     }}
                     className="text-[14px] font-medium text-[#DF5A2B] hover:underline cursor-pointer"
@@ -212,6 +236,7 @@ export const PcEnterpriseScreen: React.FC = () => {
 
 export const PcKnowledgeScreen: React.FC = () => {
   const { openKnowledgeCitation } = useApp();
+  const [activeTab, setActiveTab] = useState<'laws' | 'methods'>('laws');
   const [query, setQuery] = useState('');
   const [snapshot, setSnapshot] = useState('');
   const [candidates, setCandidates] = useState<KnowledgeSearchCandidate[]>([]);
@@ -229,62 +254,96 @@ export const PcKnowledgeScreen: React.FC = () => {
   }, [query]);
 
   return (
-    <div className="h-full overflow-y-auto bg-white px-8 py-7">
-      <div className="max-w-[1160px] mx-auto space-y-6">
-        <div className="space-y-1.5">
-          <h1 className="text-[23px] font-semibold text-[#18181B]">专业知识库</h1>
-          <p className="text-[14.5px] text-[#71717A]">
-            检索现行安全生产法规、重大事故隐患判定标准、排查方法与参考案例
-          </p>
-        </div>
-
-        <div className="relative">
-          <Search className="w-4.5 h-4.5 text-[#A1A1AA] absolute left-4 top-1/2 -translate-y-1/2" />
-          <input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="输入法规关键词（如 安全出口、21号令、4号令、粉尘、消防法）..."
-            className="w-full h-12 pl-11 pr-4 rounded-xl border border-[#E5E5E3] bg-[#FAFAFA] focus:bg-white text-[15px]"
-          />
-        </div>
-
-        <div className="space-y-4">
-          {candidates.map((cand) => (
-            <article
-              key={cand.ref}
-              className="rounded-2xl border border-[#E5E5E3] bg-white p-5 space-y-2.5 hover:border-[#D4D4D2]"
+    <div className="h-full overflow-y-auto bg-[#F7F7F5] px-7 py-6">
+      <div className="max-w-[1220px] mx-auto space-y-5">
+        <div className="flex items-end justify-between gap-4 flex-wrap">
+          <div className="space-y-1">
+            <h1 className="text-[22px] font-semibold text-[#18181B]">专业知识库</h1>
+            <p className="text-[14px] text-[#71717A]">
+              检索现行安全生产法规、重大事故隐患判定标准，以及 20 项产品化安全专业分析能力
+            </p>
+          </div>
+          <div className="inline-flex items-center rounded-xl border border-[#E5E5E3] bg-white p-1">
+            <button
+              type="button"
+              onClick={() => setActiveTab('laws')}
+              className={`px-3.5 py-1.5 rounded-lg text-[13.5px] font-medium inline-flex items-center gap-1.5 cursor-pointer ${
+                activeTab === 'laws'
+                  ? 'bg-[#18181B] text-white'
+                  : 'text-[#71717A] hover:text-[#18181B]'
+              }`}
             >
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <div className="flex items-center gap-2.5 flex-wrap">
-                  <span className="font-mono text-[13.5px] text-[#DF5A2B]">{cand.code}</span>
-                  <span
-                    className={`px-2.5 py-0.5 rounded text-[13px] font-medium ${
-                      cand.kind === 'major_criterion'
-                        ? 'bg-[#FEF2F2] text-[#B91C1C]'
-                        : 'bg-[#F3F3F1] text-[#18181B]'
-                    }`}
-                  >
-                    {cand.kind === 'major_criterion' ? '重大事故隐患判定条件' : '法规要求'}
-                  </span>
-                  <span className="text-[13px] text-[#16A34A]">{cand.versionLabel}</span>
-                </div>
-                <span className="text-[13px] text-[#71717A]">{cand.industryLabel}</span>
-              </div>
-              <h2 className="text-[17px] font-semibold text-[#18181B] leading-snug">{cand.title}</h2>
-              <p className="text-[14.5px] text-[#52525B] leading-relaxed">{cand.excerpt}</p>
-              <div className="pt-3 border-t border-[#E5E5E3] flex items-center justify-between text-[13.5px]">
-                <span className="text-[#71717A]">{cand.authority}</span>
-                <button
-                  type="button"
-                  onClick={() => void openKnowledgeCitation(snapshot, cand.ref, query)}
-                  className="text-[#DF5A2B] font-medium hover:underline inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <BookOpen className="w-4 h-4" /> 查看原文详情 →
-                </button>
-              </div>
-            </article>
-          ))}
+              <BookOpen className="w-4 h-4" />
+              法规与判定标准
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('methods')}
+              className={`px-3.5 py-1.5 rounded-lg text-[13.5px] font-medium inline-flex items-center gap-1.5 cursor-pointer ${
+                activeTab === 'methods'
+                  ? 'bg-[#18181B] text-white'
+                  : 'text-[#71717A] hover:text-[#18181B]'
+              }`}
+            >
+              <Wrench className="w-4 h-4" />
+              专业能力总览（20项）
+            </button>
+          </div>
         </div>
+
+        {activeTab === 'methods' ? (
+          <ProMethodOverviewPanel />
+        ) : (
+          <div className="space-y-5">
+            <div className="relative">
+              <Search className="w-4.5 h-4.5 text-[#A1A1AA] absolute left-4 top-1/2 -translate-y-1/2" />
+              <input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="输入法规关键词（如 安全出口、21号令、4号令、粉尘、消防法）..."
+                className="w-full h-12 pl-11 pr-4 rounded-xl border border-[#E5E5E3] bg-white text-[15px]"
+              />
+            </div>
+
+            <div className="space-y-4">
+              {candidates.map((cand) => (
+                <article
+                  key={cand.ref}
+                  className="rounded-2xl border border-[#E5E5E3] bg-white p-5 space-y-2.5 hover:border-[#D4D4D2]"
+                >
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-2.5 flex-wrap">
+                      <span className="font-mono text-[13.5px] text-[#DF5A2B]">{cand.code}</span>
+                      <span
+                        className={`px-2.5 py-0.5 rounded text-[13px] font-medium ${
+                          cand.kind === 'major_criterion'
+                            ? 'bg-[#FEF2F2] text-[#B91C1C]'
+                            : 'bg-[#F3F3F1] text-[#18181B]'
+                        }`}
+                      >
+                        {cand.kind === 'major_criterion' ? '重大事故隐患判定条件' : '法规要求'}
+                      </span>
+                      <span className="text-[13px] text-[#16A34A]">{cand.versionLabel}</span>
+                    </div>
+                    <span className="text-[13px] text-[#71717A]">{cand.industryLabel}</span>
+                  </div>
+                  <h2 className="text-[17px] font-semibold text-[#18181B] leading-snug">{cand.title}</h2>
+                  <p className="text-[14.5px] text-[#52525B] leading-relaxed">{cand.excerpt}</p>
+                  <div className="pt-3 border-t border-[#E5E5E3] flex items-center justify-between text-[13.5px]">
+                    <span className="text-[#71717A]">{cand.authority}</span>
+                    <button
+                      type="button"
+                      onClick={() => void openKnowledgeCitation(snapshot, cand.ref, query)}
+                      className="text-[#DF5A2B] font-medium hover:underline inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <BookOpen className="w-4 h-4" /> 查看原文详情 →
+                    </button>
+                  </div>
+                </article>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

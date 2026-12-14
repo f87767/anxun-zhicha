@@ -1,5 +1,15 @@
 import React, { useEffect } from 'react';
-import { ArrowRight, Download, FilePlus2, Search } from 'lucide-react';
+import {
+  ArrowRight,
+  ClipboardList,
+  Download,
+  FilePlus2,
+  Layers,
+  ListChecks,
+  Map,
+  Search,
+  Wrench,
+} from 'lucide-react';
 import { useApp } from '../store/AppContext';
 import { INDUSTRIES } from '../data/mockData';
 import {
@@ -11,6 +21,9 @@ import {
 } from '../services/metricsEngine';
 import { exportCasesToCsv } from '../services/mockDomainService';
 import { CaseItemReviewPanel } from '../components/CaseItemReviewPanel';
+import { EnterpriseHazardMap } from '../components/EnterpriseHazardMap';
+import { EnterpriseProgramPanel } from '../components/EnterpriseProgramPanel';
+import { ProSceneWorkbenchPanel } from '../components/ProAnalysisTools';
 import { IndustryKey } from '../types';
 
 export const PcLedgerScreen: React.FC = () => {
@@ -23,6 +36,10 @@ export const PcLedgerScreen: React.FC = () => {
     setPcRoute,
     startDirectDraft,
     showToast,
+    ledgerViewMode,
+    setLedgerViewMode,
+    setWorkbenchViewMode,
+    enterprisePrograms,
   } = useApp();
 
   const filtered = cases.filter((c) => {
@@ -70,8 +87,69 @@ export const PcLedgerScreen: React.FC = () => {
   const metrics = computeBusinessMetrics(filtered, scopeDesc, DEMO_TODAY);
 
   return (
-    <div className="flex h-full overflow-hidden bg-white">
-      <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
+    <div className="flex flex-col h-full overflow-hidden bg-white">
+      {/* Sub-Navigation Bar: 台账列表 | 企业隐患地图 | 企业专项治理 */}
+      <div className="bg-white border-b border-[#E5E5E3] px-6 py-2.5 flex items-center justify-between gap-3 shrink-0 flex-wrap">
+        <div className="inline-flex items-center rounded-xl border border-[#E5E5E3] bg-[#F7F7F5] p-1">
+          <button
+            type="button"
+            onClick={() => setLedgerViewMode('list')}
+            className={`px-3.5 py-1.5 rounded-lg text-[13.5px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+              ledgerViewMode === 'list'
+                ? 'bg-white text-[#18181B] border border-[#E5E5E3]'
+                : 'text-[#71717A] hover:text-[#18181B]'
+            }`}
+          >
+            <ClipboardList className="w-4 h-4 text-[#DF5A2B]" />
+            台账列表
+          </button>
+          <button
+            type="button"
+            onClick={() => setLedgerViewMode('map')}
+            className={`px-3.5 py-1.5 rounded-lg text-[13.5px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+              ledgerViewMode === 'map'
+                ? 'bg-white text-[#18181B] border border-[#E5E5E3]'
+                : 'text-[#71717A] hover:text-[#18181B]'
+            }`}
+          >
+            <Map className="w-4 h-4 text-[#DF5A2B]" />
+            企业隐患地图
+          </button>
+          <button
+            type="button"
+            onClick={() => setLedgerViewMode('programs')}
+            className={`px-3.5 py-1.5 rounded-lg text-[13.5px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+              ledgerViewMode === 'programs'
+                ? 'bg-white text-[#18181B] border border-[#E5E5E3]'
+                : 'text-[#71717A] hover:text-[#18181B]'
+            }`}
+          >
+            <Layers className="w-4 h-4 text-[#DF5A2B]" />
+            企业专项治理
+            <span className="px-1.5 py-0.2 rounded bg-[#FFF4F0] text-[#DF5A2B] text-[11.5px] font-semibold tabular-nums">
+              {enterprisePrograms.length}
+            </span>
+          </button>
+        </div>
+
+        <span className="text-[13px] text-[#71717A]">
+          同一检查项在台账、企业隐患地图与专项治理中全局去重计数
+        </span>
+      </div>
+
+      {ledgerViewMode === 'map' ? (
+        <div className="flex-1 min-h-0 overflow-hidden">
+          <EnterpriseHazardMap />
+        </div>
+      ) : ledgerViewMode === 'programs' ? (
+        <div className="flex-1 min-h-0 overflow-y-auto bg-[#F7F7F5] px-6 py-5">
+          <div className="max-w-[1160px] mx-auto">
+            <EnterpriseProgramPanel />
+          </div>
+        </div>
+      ) : (
+        <div className="flex flex-1 min-h-0 overflow-hidden bg-white">
+          <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
         <header className="px-7 py-5 border-b border-[#E5E5E3] flex items-center justify-between gap-4 shrink-0">
           <div>
             <h1 className="text-[22px] font-semibold text-[#18181B]">治理台账</h1>
@@ -305,6 +383,7 @@ export const PcLedgerScreen: React.FC = () => {
                             onClick={(e) => {
                               e.stopPropagation();
                               setSelectedCaseId(c.id);
+                              setWorkbenchViewMode('cases');
                               setPcRoute('workbench');
                             }}
                             className="inline-flex items-center gap-1 text-[14px] font-medium text-[#DF5A2B] hover:underline cursor-pointer whitespace-nowrap"
@@ -323,7 +402,7 @@ export const PcLedgerScreen: React.FC = () => {
       </div>
 
       {/* Right Selected Case Quick Summary */}
-      <aside className="w-[396px] shrink-0 border-l border-[#E5E5E3] bg-[#FAFAFA] flex flex-col overflow-hidden">
+      <aside className="w-[356px] shrink-0 border-l border-[#E5E5E3] bg-[#FAFAFA] flex flex-col overflow-hidden">
         {!activeCase ? (
           <div className="p-6 text-center text-[14px] text-[#71717A] my-auto">
             当前筛选结果为空，无选中检查单。
@@ -383,7 +462,10 @@ export const PcLedgerScreen: React.FC = () => {
 
             <button
               type="button"
-              onClick={() => setPcRoute('workbench')}
+              onClick={() => {
+                setWorkbenchViewMode('cases');
+                setPcRoute('workbench');
+              }}
               className="w-full h-11 rounded-xl bg-[#DF5A2B] hover:bg-[#C94B20] text-white text-[15px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
             >
               进入核查工作台 <ArrowRight className="w-4 h-4" />
@@ -391,18 +473,67 @@ export const PcLedgerScreen: React.FC = () => {
           </div>
         )}
       </aside>
+        </div>
+      )}
     </div>
   );
 };
 
 export const PcWorkbenchScreen: React.FC = () => {
-  const { cases, selectedCaseId, setSelectedCaseId } = useApp();
+  const {
+    cases,
+    selectedCaseId,
+    setSelectedCaseId,
+    workbenchViewMode,
+    setWorkbenchViewMode,
+  } = useApp();
   const activeCase = cases.find((c) => c.id === selectedCaseId) || cases[0] || null;
 
   return (
-    <div className="flex h-full overflow-hidden bg-white">
-      {/* Left Case Selector Column */}
-      <div className="w-[330px] shrink-0 border-r border-[#E5E5E3] bg-[#FAFAFA] flex flex-col">
+    <div className="flex flex-col h-full overflow-hidden bg-white">
+      {/* Sub-Navigation Bar: 检查单逐项核查 | 专业场景与分析工具 */}
+      <div className="bg-white border-b border-[#E5E5E3] px-6 py-2.5 flex items-center justify-between gap-3 shrink-0 flex-wrap">
+        <div className="inline-flex items-center rounded-xl border border-[#E5E5E3] bg-[#F7F7F5] p-1">
+          <button
+            type="button"
+            onClick={() => setWorkbenchViewMode('pro_scene')}
+            className={`px-3.5 py-1.5 rounded-lg text-[13.5px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+              workbenchViewMode === 'pro_scene'
+                ? 'bg-white text-[#18181B] border border-[#E5E5E3]'
+                : 'text-[#71717A] hover:text-[#18181B]'
+            }`}
+          >
+            <Wrench className="w-4 h-4 text-[#DF5A2B]" />
+            专业场景与分析工具（5行业）
+          </button>
+          <button
+            type="button"
+            onClick={() => setWorkbenchViewMode('cases')}
+            className={`px-3.5 py-1.5 rounded-lg text-[13.5px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+              workbenchViewMode === 'cases'
+                ? 'bg-white text-[#18181B] border border-[#E5E5E3]'
+                : 'text-[#71717A] hover:text-[#18181B]'
+            }`}
+          >
+            <ListChecks className="w-4 h-4 text-[#DF5A2B]" />
+            检查单逐项核查（{cases.length}）
+          </button>
+        </div>
+        <span className="text-[13px] text-[#71717A]">
+          区分观察现象、AI假设、已核事实与专业结论，支持从企业地图双向钻取
+        </span>
+      </div>
+
+      {workbenchViewMode === 'pro_scene' ? (
+        <div className="flex-1 min-h-0 overflow-y-auto bg-[#F7F7F5] px-6 py-5">
+          <div className="max-w-[1280px] mx-auto">
+            <ProSceneWorkbenchPanel />
+          </div>
+        </div>
+      ) : (
+        <div className="flex flex-1 min-h-0 overflow-hidden bg-white">
+          {/* Left Case Selector Column */}
+          <div className="w-[300px] shrink-0 border-r border-[#E5E5E3] bg-[#FAFAFA] flex flex-col">
         <div className="p-5 border-b border-[#E5E5E3] bg-white">
           <h2 className="text-[16.5px] font-semibold text-[#18181B]">检查事项</h2>
           <p className="text-[13.5px] text-[#71717A] mt-1">
@@ -439,7 +570,7 @@ export const PcWorkbenchScreen: React.FC = () => {
       </div>
 
       {/* Right Full Per-Item Review & Recheck Workspace */}
-      <div className="flex-1 overflow-y-auto bg-[#F7F7F5] p-7">
+      <div className="flex-1 overflow-y-auto bg-[#F7F7F5] p-6">
         {!activeCase ? (
           <div className="text-center text-[15px] text-[#71717A] py-20">暂无可核查的检查单</div>
         ) : (
@@ -452,6 +583,8 @@ export const PcWorkbenchScreen: React.FC = () => {
           </div>
         )}
       </div>
+        </div>
+      )}
     </div>
   );
 };

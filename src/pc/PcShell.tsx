@@ -2,6 +2,7 @@ import React from 'react';
 import {
   BookOpen,
   ClipboardList,
+  Compass,
   Database,
   FilePlus2,
   Search,
@@ -11,21 +12,70 @@ import {
 import { useApp } from '../store/AppContext';
 import { PcRoute } from '../types';
 import { QueryWorkspace } from '../components/QueryWorkspace';
+import { IndustryCatalogExplorer } from '../components/IndustryCatalogExplorer';
 import { IntakeDraftPanel } from '../components/IntakeDraftPanel';
 import { PcLedgerScreen, PcWorkbenchScreen } from './PcLedgerAndWorkbench';
 import { PcEnterpriseScreen, PcKnowledgeScreen } from './PcEnterpriseAndKnowledge';
 import { computeBusinessMetrics, DEMO_TODAY } from '../services/metricsEngine';
 
 export const PcShell: React.FC = () => {
-  const { pcRoute, setPcRoute, cases, activeDraft, subjectMode } = useApp();
+  const {
+    pcRoute,
+    setPcRoute,
+    cases,
+    activeDraft,
+    subjectMode,
+    queryViewMode,
+    setQueryViewMode,
+  } = useApp();
   const metrics = computeBusinessMetrics(cases, '全部', DEMO_TODAY);
 
   const renderContent = () => {
     switch (pcRoute) {
       case 'query':
         return (
-          <div className="h-full overflow-y-auto bg-[#F7F7F5]">
-            <QueryWorkspace />
+          <div className="flex flex-col h-full overflow-hidden bg-[#F7F7F5]">
+            <div className="bg-white border-b border-[#E5E5E3] px-6 py-2.5 flex items-center justify-between gap-3 shrink-0 flex-wrap">
+              <div className="inline-flex items-center rounded-xl border border-[#E5E5E3] bg-[#F7F7F5] p-1">
+                <button
+                  type="button"
+                  onClick={() => setQueryViewMode('ask')}
+                  className={`px-3.5 py-1.5 rounded-lg text-[13.5px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                    queryViewMode === 'ask'
+                      ? 'bg-white text-[#18181B] border border-[#E5E5E3]'
+                      : 'text-[#71717A] hover:text-[#18181B]'
+                  }`}
+                >
+                  <Search className="w-4 h-4 text-[#DF5A2B]" />
+                  直接提问与动态补参
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setQueryViewMode('catalog')}
+                  className={`px-3.5 py-1.5 rounded-lg text-[13.5px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                    queryViewMode === 'catalog'
+                      ? 'bg-white text-[#18181B] border border-[#E5E5E3]'
+                      : 'text-[#71717A] hover:text-[#18181B]'
+                  }`}
+                >
+                  <Compass className="w-4 h-4 text-[#DF5A2B]" />
+                  按行业、专业与场景浏览（7大行业）
+                </button>
+              </div>
+              <span className="text-[13px] text-[#71717A]">
+                查询阶段不自动生成隐患或整改单，可按需带入核查工作台
+              </span>
+            </div>
+
+            <div className="flex-1 overflow-y-auto bg-[#F7F7F5]">
+              {queryViewMode === 'ask' ? (
+                <QueryWorkspace />
+              ) : (
+                <div className="max-w-[1260px] mx-auto px-6 py-6">
+                  <IndustryCatalogExplorer />
+                </div>
+              )}
+            </div>
           </div>
         );
       case 'intake':
@@ -73,7 +123,7 @@ export const PcShell: React.FC = () => {
 
   return (
     <div className="flex h-[calc(100vh-56px)] w-full overflow-hidden bg-white">
-      <aside className="w-[264px] shrink-0 bg-[#F7F7F5] border-r border-[#E5E5E3] flex flex-col">
+      <aside className="w-[240px] shrink-0 bg-[#F7F7F5] border-r border-[#E5E5E3] flex flex-col">
         <div className="p-5 border-b border-[#E5E5E3] space-y-2">
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-lg bg-[#DF5A2B] text-white flex items-center justify-center shrink-0">

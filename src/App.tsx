@@ -1,26 +1,28 @@
 import React from 'react';
-import { Monitor, RotateCcw, Smartphone } from 'lucide-react';
+import { Monitor, RotateCcw, Smartphone, UserCheck } from 'lucide-react';
 import { AppProvider, useApp } from './store/AppContext';
 import { MobileShell } from './mobile/MobileShell';
 import { PcShell } from './pc/PcShell';
 import { NoticeModal } from './components/NoticeModal';
 import { KnowledgeDetailModal } from './components/KnowledgeDetailModal';
 import { computeBusinessMetrics, DEMO_TODAY } from './services/metricsEngine';
+import { DEMO_ROLE_PROFILES } from './data/industryCatalogData';
+import type { DemoRoleKey } from './types/proDomain';
 
 const WorkspaceApp: React.FC = () => {
-  const { platform, setPlatform, toast, resetDemoData, cases } = useApp();
+  const { platform, setPlatform, toast, resetDemoData, cases, demoRole, setDemoRole } = useApp();
   const metrics = computeBusinessMetrics(cases, '全部', DEMO_TODAY);
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F7F7F5] text-[#18181B]">
       {/* Top 56px Switcher Bar */}
-      <div className="h-14 bg-white border-b border-[#E5E5E3] px-5 flex items-center justify-between gap-4 shrink-0 z-40">
+      <div className="h-14 bg-white border-b border-[#E5E5E3] px-5 flex items-center justify-between gap-3 shrink-0 z-40">
         <div className="flex items-center gap-2.5 min-w-0">
           <span className="w-2.5 h-2.5 rounded-full bg-[#DF5A2B] shrink-0" />
           <span className="text-[16px] font-semibold text-[#18181B] whitespace-nowrap">
             安巡智查
           </span>
-          <span className="hidden lg:inline text-[14px] text-[#71717A] truncate tabular-nums">
+          <span className="hidden xl:inline text-[13.5px] text-[#71717A] truncate tabular-nums">
             本地演示 · 检查单 {metrics.closedCases}/{metrics.totalCases} 办结 · 确认隐患 {metrics.confirmedHazardItems} 项
           </span>
         </div>
@@ -52,15 +54,39 @@ const WorkspaceApp: React.FC = () => {
           </button>
         </div>
 
-        <button
-          type="button"
-          onClick={resetDemoData}
-          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-[#E5E5E3] bg-white hover:bg-[#EFEFED] text-[14px] text-[#71717A] hover:text-[#18181B] cursor-pointer whitespace-nowrap shrink-0"
-          title="重置演示数据"
-        >
-          <RotateCcw className="w-4 h-4" />
-          <span className="hidden md:inline">重置数据</span>
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          {platform === 'pc' && (
+            <label
+              className="hidden md:inline-flex items-center gap-1.5 h-9 px-2.5 rounded-lg border border-[#E5E5E3] bg-[#FAFAFA] text-[13px] text-[#52525B]"
+              title="切换当前演示角色视角（非权限控制，用于展示不同岗位关注重点）"
+            >
+              <UserCheck className="w-3.5 h-3.5 text-[#DF5A2B] shrink-0" />
+              <span className="whitespace-nowrap">视角：</span>
+              <select
+                aria-label="切换演示视角"
+                value={demoRole}
+                onChange={(e) => setDemoRole(e.target.value as DemoRoleKey)}
+                className="bg-transparent text-[#18181B] font-medium focus:outline-none cursor-pointer"
+              >
+                {DEMO_ROLE_PROFILES.map((role) => (
+                  <option key={role.key} value={role.key}>
+                    {role.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+
+          <button
+            type="button"
+            onClick={resetDemoData}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#E5E5E3] bg-white hover:bg-[#EFEFED] text-[13.5px] text-[#71717A] hover:text-[#18181B] cursor-pointer whitespace-nowrap shrink-0"
+            title="重置演示数据"
+          >
+            <RotateCcw className="w-4 h-4" />
+            <span className="hidden lg:inline">重置数据</span>
+          </button>
+        </div>
       </div>
 
       <div className="flex-1 min-h-0">

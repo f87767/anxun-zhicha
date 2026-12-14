@@ -3,6 +3,8 @@ import {
   ArrowLeft,
   BookOpen,
   CloudUpload,
+  Map,
+  Monitor,
   Search,
   WifiOff,
   CheckCircle2,
@@ -27,6 +29,8 @@ export const MobileLedgerView: React.FC = () => {
     setLedgerFilters,
     setSelectedCaseId,
     setMobileRoute,
+    setPlatform,
+    openEnterpriseMap,
   } = useApp();
 
   const filtered = cases.filter((c) => {
@@ -184,6 +188,30 @@ export const MobileLedgerView: React.FC = () => {
             );
           })
         )}
+      </div>
+
+      {/* Light PC Handoff Hint (keeps 390px focused on field inspection) */}
+      <div className="bg-white border border-[#E5E5E3] rounded-2xl p-3.5 flex items-center justify-between gap-2.5">
+        <div className="min-w-0">
+          <div className="text-[13px] font-semibold text-[#18181B] inline-flex items-center gap-1.5">
+            <Map className="w-4 h-4 text-[#DF5A2B] shrink-0" />
+            企业隐患地图与专业分析
+          </div>
+          <div className="text-[12px] text-[#71717A] mt-0.5 leading-snug">
+            空间图、系统关联、矩阵与 Bowtie/HAZOP 请在 PC 端使用
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            setPlatform('pc');
+            openEnterpriseMap('map-huasheng', 'spatial');
+          }}
+          className="px-3 py-1.5 rounded-xl border border-[#E5E5E3] bg-[#FAFAFA] hover:bg-[#EFEFED] text-[12.5px] font-medium text-[#18181B] inline-flex items-center gap-1 shrink-0 cursor-pointer"
+        >
+          <Monitor className="w-3.5 h-3.5 text-[#DF5A2B]" />
+          去 PC 看图
+        </button>
       </div>
     </div>
   );

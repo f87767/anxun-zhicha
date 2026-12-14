@@ -21,6 +21,14 @@ import {
   QueryCategory,
 } from '../types';
 import { FICTIONAL_ENTERPRISES, INDUSTRIES, INITIAL_INSPECTION_CASES } from '../data/mockData';
+import { INITIAL_ENTERPRISE_PROGRAMS } from '../data/enterpriseMapDemoData';
+import type {
+  DemoRoleKey,
+  EnterpriseGovernanceProgram,
+  MapLayerKey,
+  MapSubView,
+  ProToolKey,
+} from '../types/proDomain';
 import { getKnowledgeDetail } from '../services/knowledgeApi';
 import { runSimulatedConsultation } from '../services/mockDomainService';
 import { isCaseClosed } from '../services/metricsEngine';
@@ -148,6 +156,39 @@ interface AppContextValue {
   previewNoticeCaseId: string | null;
   setPreviewNoticeCaseId: (id: string | null) => void;
 
+  /** Professional Industry Modules, Role Perspectives, Enterprise Map & Programs */
+  demoRole: DemoRoleKey;
+  setDemoRole: (r: DemoRoleKey) => void;
+  queryViewMode: 'ask' | 'catalog';
+  setQueryViewMode: (m: 'ask' | 'catalog') => void;
+  workbenchViewMode: 'cases' | 'pro_scene';
+  setWorkbenchViewMode: (m: 'cases' | 'pro_scene') => void;
+  activeSceneId: string;
+  setActiveSceneId: (id: string) => void;
+  activeToolKey: ProToolKey;
+  setActiveToolKey: (k: ProToolKey) => void;
+  ledgerViewMode: 'list' | 'map' | 'programs';
+  setLedgerViewMode: (m: 'list' | 'map' | 'programs') => void;
+  activeEnterpriseMapId: string;
+  setActiveEnterpriseMapId: (id: string) => void;
+  mapSubView: MapSubView;
+  setMapSubView: (v: MapSubView) => void;
+  mapLayer: MapLayerKey;
+  setMapLayer: (l: MapLayerKey) => void;
+  d02CauseState: 'ai_pending' | 'confirmed' | 'rejected';
+  d02DecisionNote: string;
+  setD02CauseDecision: (state: 'ai_pending' | 'confirmed' | 'rejected', note: string) => void;
+  conditionChangedScenes: Record<string, boolean>;
+  toggleSceneConditionChange: (sceneId: string) => void;
+  enterprisePrograms: EnterpriseGovernanceProgram[];
+  toggleProgramTaskStatus: (programId: string, taskId: string) => void;
+  updateProgramMgmtDecision: (programId: string, decisionText: string) => void;
+  returnToMapAfterDrilldown: boolean;
+  setReturnToMapAfterDrilldown: (v: boolean) => void;
+  openSceneWorkbench: (sceneId: string, toolKey?: ProToolKey, fromMap?: boolean) => void;
+  openEnterpriseMap: (mapId: string, subView?: MapSubView) => void;
+  openGovernanceProgram: (programId?: string) => void;
+
   /** Toast & Complete Clean Reset */
   toast: string | null;
   showToast: (msg: string) => void;
@@ -255,6 +296,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   } | null>(null);
   const [previewNoticeCaseId, setPreviewNoticeCaseId] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+
+  // Professional Industry Catalog, Scene Analysis, Enterprise Map & Programs State
+  const [demoRole, setDemoRole] = useState<DemoRoleKey>('safety_officer');
+  const [queryViewMode, setQueryViewMode] = useState<'ask' | 'catalog'>('ask');
+  const [workbenchViewMode, setWorkbenchViewMode] = useState<'cases' | 'pro_scene'>('pro_scene');
+  const [activeSceneId, setActiveSceneId] = useState<string>('scene-huasheng-dust');
+  const [activeToolKey, setActiveToolKey] = useState<ProToolKey>('bowtie');
+  const [ledgerViewMode, setLedgerViewMode] = useState<'list' | 'map' | 'programs'>('list');
+  const [activeEnterpriseMapId, setActiveEnterpriseMapId] = useState<string>('map-huasheng');
+  const [mapSubView, setMapSubView] = useState<MapSubView>('spatial');
+  const [mapLayer, setMapLayer] = useState<MapLayerKey>('confirmed_hazards');
+  const [d02CauseState, setD02CauseState] = useState<'ai_pending' | 'confirmed' | 'rejected'>('ai_pending');
+  const [d02DecisionNote, setD02DecisionNote] = useState<string>(
+    'AI 建议待核：根据档案风管连接关系与压差偏高日志提出共因假设，待设备与安全工程师核实支管风速后定论。',
+  );
+  const [conditionChangedScenes, setConditionChangedScenes] = useState<Record<string, boolean>>({});
+  const [enterprisePrograms, setEnterprisePrograms] =
+    useState<EnterpriseGovernanceProgram[]>(INITIAL_ENTERPRISE_PROGRAMS);
+  const [returnToMapAfterDrilldown, setReturnToMapAfterDrilldown] = useState<boolean>(false);
 
   // Persist versioned v2 state cleanly (isolated from v1)
   useEffect(() => {
@@ -1017,6 +1077,106 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const closeKnowledgeModal = () => setKnowledgeModal(null);
 
+  const setD02CauseDecision = (
+    state: 'ai_pending' | 'confirmed' | 'rejected',
+    note: string,
+  ) => {
+    setD02CauseState(state);
+    setD02DecisionNote(note);
+    setEnterprisePrograms((prev) =>
+      prev.map((p) =>
+        p.id === 'PRG-20261212-D02'
+          ? {
+              ...p,
+              status: state === 'rejected' ? 'cancelled_by_rejection' : 'active',
+            }
+          : p,
+      ),
+    );
+    if (state === 'confirmed') {
+      showToast('已由专业人员确认 D-02 共因关联，企业专项治理已关联原 3 工位分项');
+    } else if (state === 'rejected') {
+      showToast('已凭证据否定 D-02 共因关联并保留记录，各工位分项继续独立处理');
+    } else {
+      showToast('已恢复 D-02 共因关联为“AI 建议 · 待核”状态');
+    }
+  };
+
+  const toggleSceneConditionChange = (sceneId: string) => {
+    setConditionChangedScenes((prev) => {
+      const nextVal = !prev[sceneId];
+      showToast(
+        nextVal
+          ? '已触发工况/设备变更：相关分析条件与企业地图受影响范围已同步提示重核'
+          : '已恢复基准运行工况',
+      );
+      return { ...prev, [sceneId]: nextVal };
+    });
+  };
+
+  const toggleProgramTaskStatus = (programId: string, taskId: string) => {
+    setEnterprisePrograms((prev) =>
+      prev.map((p) => {
+        if (p.id !== programId) return p;
+        const nextTasks = p.tasks.map((t) => {
+          if (t.id !== taskId) return t;
+          const nextSt: typeof t.status =
+            t.status === 'pending' ? 'in_progress' : t.status === 'in_progress' ? 'verified' : 'pending';
+          return { ...t, status: nextSt };
+        });
+        const allVerified = nextTasks.every((t) => t.status === 'verified');
+        return {
+          ...p,
+          tasks: nextTasks,
+          status: p.status === 'cancelled_by_rejection' ? p.status : allVerified ? 'verifying' : 'active',
+        };
+      }),
+    );
+    showToast('已更新跨部门专项任务进度');
+  };
+
+  const updateProgramMgmtDecision = (programId: string, decisionText: string) => {
+    const trimmed = decisionText.trim();
+    if (!trimmed) return;
+    setEnterprisePrograms((prev) =>
+      prev.map((p) =>
+        p.id === programId
+          ? {
+              ...p,
+              mgmtDecisionRecord: {
+                ...p.mgmtDecisionRecord,
+                decisionText: trimmed,
+                decidedAt: nowTimestamp(),
+              },
+            }
+          : p,
+      ),
+    );
+    showToast('已记录管理层协调决定（技术事实保持原样不改写）');
+  };
+
+  const openSceneWorkbench = (sceneId: string, toolKey?: ProToolKey, fromMap = false) => {
+    setActiveSceneId(sceneId);
+    if (toolKey) setActiveToolKey(toolKey);
+    setWorkbenchViewMode('pro_scene');
+    setReturnToMapAfterDrilldown(fromMap);
+    setPcRoute('workbench');
+  };
+
+  const openEnterpriseMap = (mapId: string, subView?: MapSubView) => {
+    setActiveEnterpriseMapId(mapId);
+    if (subView) setMapSubView(subView);
+    setLedgerViewMode('map');
+    setReturnToMapAfterDrilldown(false);
+    setPcRoute('ledger');
+  };
+
+  const openGovernanceProgram = () => {
+    setLedgerViewMode('programs');
+    setReturnToMapAfterDrilldown(false);
+    setPcRoute('ledger');
+  };
+
   /** Complete clean reset — clears drafts, consultations, filters, review state, v1 & v2 cache */
   const resetDemoData = () => {
     queryReqSeqRef.current += 1;
@@ -1045,6 +1205,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setSelectedEnterpriseId(FICTIONAL_ENTERPRISES[1].id);
     setKnowledgeModal(null);
     setPreviewNoticeCaseId(null);
+    setDemoRole('safety_officer');
+    setQueryViewMode('ask');
+    setWorkbenchViewMode('pro_scene');
+    setActiveSceneId('scene-huasheng-dust');
+    setActiveToolKey('bowtie');
+    setLedgerViewMode('list');
+    setActiveEnterpriseMapId('map-huasheng');
+    setMapSubView('spatial');
+    setMapLayer('confirmed_hazards');
+    setD02CauseState('ai_pending');
+    setD02DecisionNote(
+      'AI 建议待核：根据档案风管连接关系与压差偏高日志提出共因假设，待设备与安全工程师核实支管风速后定论。',
+    );
+    setConditionChangedScenes({});
+    setEnterprisePrograms(INITIAL_ENTERPRISE_PROGRAMS);
+    setReturnToMapAfterDrilldown(false);
     showToast('演示数据已重置');
   };
 
@@ -1106,6 +1282,37 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         closeKnowledgeModal,
         previewNoticeCaseId,
         setPreviewNoticeCaseId,
+        demoRole,
+        setDemoRole,
+        queryViewMode,
+        setQueryViewMode,
+        workbenchViewMode,
+        setWorkbenchViewMode,
+        activeSceneId,
+        setActiveSceneId,
+        activeToolKey,
+        setActiveToolKey,
+        ledgerViewMode,
+        setLedgerViewMode,
+        activeEnterpriseMapId,
+        setActiveEnterpriseMapId,
+        mapSubView,
+        setMapSubView,
+        mapLayer,
+        setMapLayer,
+        d02CauseState,
+        d02DecisionNote,
+        setD02CauseDecision,
+        conditionChangedScenes,
+        toggleSceneConditionChange,
+        enterprisePrograms,
+        toggleProgramTaskStatus,
+        updateProgramMgmtDecision,
+        returnToMapAfterDrilldown,
+        setReturnToMapAfterDrilldown,
+        openSceneWorkbench,
+        openEnterpriseMap,
+        openGovernanceProgram,
         toast,
         showToast,
         resetDemoData,
