@@ -49,11 +49,11 @@ export const KnowledgeDetailModal: React.FC = () => {
           )}
 
           {!detail ? (
-            <div className="rounded-xl border border-[#E5E5E3] bg-[#FAFAFA] p-5 text-center space-y-2">
-              <AlertTriangle className="w-5 h-5 text-[#DF5A2B] mx-auto" />
-              <div className="text-sm font-semibold text-[#18181B]">未在知识库中找到该引用原文</div>
-              <p className="text-xs text-[#71717A]">
-                暂未检索到对应条文原文，请核对官方正式文本。
+            <div className="rounded-xl border border-[#FECACA] bg-[#FEF2F2] p-5 text-center space-y-2">
+              <AlertTriangle className="w-5 h-5 text-[#B91C1C] mx-auto" />
+              <div className="text-[15px] font-semibold text-[#B91C1C]">来源暂不可用或未匹配到精确条文</div>
+              <p className="text-[13.5px] text-[#71717A] leading-relaxed">
+                {refreshedNote || '暂未在当前知识库中检索到该精确引用标识，系统不会自动替换为其他条款，请核对官方正式文本。'}
               </p>
             </div>
           ) : (

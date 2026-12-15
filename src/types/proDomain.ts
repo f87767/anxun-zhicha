@@ -6,14 +6,9 @@
  * 4. Enterprise Hazard Map (Spatial / System Topology / Specialty Coverage Matrix) & Enterprise Governance Programs
  */
 
-export type ProIndustryDomainId =
-  | 'coal'
-  | 'industrial'
-  | 'chemical'
-  | 'power'
-  | 'construction'
-  | 'non_coal_mine'
-  | 'venue_special';
+import type { IndustryKey } from '../types';
+
+export type ProIndustryDomainId = IndustryKey;
 
 export type DemoRoleKey =
   | 'inspector'
@@ -213,6 +208,7 @@ export interface ControlOptionRow {
 
 export interface DeepSceneWorkbench {
   id: string;
+  enterpriseId: string;
   enterpriseMapId: string;
   enterpriseName: string;
   domainId: ProIndustryDomainId;
@@ -223,6 +219,7 @@ export interface DeepSceneWorkbench {
   alternateConditionLabel?: string;
   alternateConditionNote?: string;
   linkedCaseId?: string;
+  isDemoShowcase?: boolean;
   summaryFinding: string;
   recommendedTools: ProToolKey[];
   allApplicableTools: ProToolKey[];
@@ -284,6 +281,8 @@ export interface SpatialZoneNode {
   pendingClueCount: number;
   activeWorkLabel?: string;
   keyControlIssueCount: number;
+  /** Explicit flag indicating whether controls in this zone have verified baseline records (never treat 0 issues as "verified healthy" if false!) */
+  hasControlVerificationRecord?: boolean;
   overdueCount: number;
   isUncovered?: boolean;
   uncoveredReason?: string;
@@ -364,6 +363,8 @@ export interface EnterpriseInsightItem {
 
 export interface EnterpriseMapProfile {
   id: string;
+  /** Exact binding to EnterpriseArchive.id */
+  enterpriseId: string;
   enterpriseName: string;
   domainId: ProIndustryDomainId;
   industryLabel: string;
@@ -390,16 +391,28 @@ export interface EnterpriseProgramTask {
   verificationEvidence: string;
 }
 
+export interface MgmtDecisionEntry {
+  id: string;
+  decider: string;
+  decisionText: string;
+  decidedAt: string;
+  note: string;
+}
+
 export interface EnterpriseGovernanceProgram {
   id: string;
+  enterpriseId: string;
   enterpriseMapId: string;
   enterpriseName: string;
+  linkedSceneId?: string;
+  sourceRelationKey?: string;
   title: string;
   triggerType: '共用系统缺陷' | '反复发生问题' | '跨部门专项治理';
   triggerBasis: string;
   status: 'active' | 'verifying' | 'closed' | 'cancelled_by_rejection';
   linkedOriginalItemIds: string[]; // Direct links to existing items — NEVER duplicate or delete!
-  linkedItemSummaries: { itemId: string; area: string; title: string; recheckStatus: string }[];
+  /** Derived dynamically from live cases via selectors; kept optional only for legacy compatibility */
+  linkedItemSummaries?: { itemId: string; area: string; title: string; recheckStatus: string }[];
   majorHazardIndependentNote: string;
   tasks: EnterpriseProgramTask[];
   mgmtDecisionRecord: {
@@ -408,4 +421,126 @@ export interface EnterpriseGovernanceProgram {
     decidedAt: string;
     note: string;
   };
+  mgmtDecisionHistory?: MgmtDecisionEntry[];
+}
+
+/* ---------- Persisted Professional Analysis, Condition Versions, Common-Cause & Artifacts ---------- */
+
+export interface ConditionVersionRecord {
+  sceneId: string;
+  enterpriseId: string;
+  version: number;
+  versionLabel: string; // e.g. 'v1' | 'v2'
+  activeConditionLabel: string;
+  isChangedFromBaseline: boolean;
+  changedAt?: string;
+  changedBy?: string;
+  changeReason?: string;
+  history: {
+    versionLabel: string;
+    changedAt: string;
+    changedBy: string;
+    summary: string;
+  }[];
+}
+
+export interface CommonCauseDecisionRecord {
+  relationKey: string; // e.g. 'rel-huasheng-d02'
+  enterpriseId: string;
+  state: 'ai_pending' | 'confirmed' | 'rejected';
+  actorName: string;
+  actorRole: string;
+  evidenceSummary: string;
+  conclusionNote: string;
+  decidedAt: string;
+  history: {
+    id: string;
+    state: 'ai_pending' | 'confirmed' | 'rejected';
+    actorName: string;
+    evidenceSummary: string;
+    conclusionNote: string;
+    decidedAt: string;
+  }[];
+}
+
+export interface SavedAnalysisRecord {
+  id: string;
+  sceneId: string;
+  enterpriseId: string;
+  caseId?: string;
+  itemId?: string;
+  toolKey: ProToolKey;
+  title: string;
+  conditionVersion: string;
+  staleByConditionChange: boolean;
+  savedAt: string;
+  savedBy: string;
+  summaryNote: string;
+  /** Tool-specific persisted payload */
+  bowtieControlOverrides?: Record<
+    string,
+    {
+      status: BowtieControlNode['status'];
+      verifier: string;
+      verifiedAt: string;
+      evidenceNote: string;
+    }
+  >;
+  jsaSteps?: JsaStepRow[];
+  hazopRows?: HazopRow[];
+  fmeaRows?: FmeaRow[];
+  lotoChecks?: Record<
+    string,
+    {
+      status: LotoPointRow['status'];
+      verifier: string;
+      verifiedAt: string;
+      fieldNote: string;
+    }
+  >;
+  adoptedControlOption?: {
+    optionId: string;
+    optionTitle: string;
+    stage: 'recommended' | 'adopted' | 'linked_to_rectification' | 'verified';
+    ownerName: string;
+    dueDate: string;
+    note: string;
+    linkedCaseId?: string;
+  };
+}
+
+export interface GeneratedArtifactRecord {
+  id: string;
+  fileName: string;
+  format: 'csv' | 'md' | 'json' | 'txt' | 'xlsx' | 'docx';
+  mimeType: string;
+  content: string; // Real generated text payload for client-side download/preview OR server download URL
+  downloadUrl?: string;
+  taskId?: string;
+  sceneId?: string;
+  enterpriseId?: string;
+  caseId?: string;
+  createdAt: string;
+  createdBy: string;
+  version: number;
+  availabilityStatus: 'ready_local' | 'ready_remote' | 'failed';
+  errorNote?: string;
+  verificationState: {
+    systemReadable: boolean;
+    modelChecked: boolean;
+    humanConfirmed: boolean;
+    humanConfirmedBy?: string;
+    humanConfirmedAt?: string;
+  };
+  sourceSummary: string;
+}
+
+export interface MapNavigationContext {
+  activeEnterpriseMapId: string;
+  mapSubView: MapSubView;
+  mapLayer: MapLayerKey;
+  selectedStage: string;
+  selectedZoneId: string;
+  selectedTopoNodeId: string;
+  selectedMatrixCellKey: string | null;
 }

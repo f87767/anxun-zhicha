@@ -1,10 +1,16 @@
-import {
+import type {
   KnowledgeDetailRequest,
   KnowledgeDetailResponse,
   KnowledgeSearchCandidate,
   KnowledgeSearchRequest,
   KnowledgeSearchResponse,
+  RuntimeServiceMode,
 } from '../types';
+
+export interface KnowledgeServiceConfig {
+  mode: RuntimeServiceMode;
+  apiBase?: string;
+}
 
 const CURRENT_MOCK_SNAPSHOT = 'snap-2026-12-12-v2';
 
@@ -91,8 +97,8 @@ const KNOWLEDGE_DB: KnowledgeDetailResponse[] = [
     code: 'LAW-FIRE-016-1',
     title: '《中华人民共和国消防法》第十六条第一款第二项（消防设施器材完好有效）',
     kind: 'legal_requirement',
-    industry: 'grid',
-    industryLabel: '消防 / 通用场所',
+    industry: 'venue_special',
+    industryLabel: '九小与人员密集场所 / 通用消防',
     authority: '全国人民代表大会常务委员会 · 《中华人民共和国消防法》（2021年修正）',
     effectiveFrom: '2021-04-29',
     versionLabel: '2021年修正 · 现行有效',
@@ -188,45 +194,225 @@ const KNOWLEDGE_DB: KnowledgeDetailResponse[] = [
     recheckGuidance: '按原始历史生产台账与整改归档凭证复核。',
     sourceUrl: 'https://www.mem.gov.cn/gk/zfxxgkpt/fdzdgknr/202012/t20201207_374384.shtml',
   },
+  {
+    snapshot: CURRENT_MOCK_SNAPSHOT,
+    ref: 'ref/rule-coal-21-vent',
+    code: 'RULE-COAL-21-VENT',
+    title: '《煤矿重大事故隐患判定标准》（应急管理部令第21号）通风与机电供电安全要求（条文要点）',
+    kind: 'major_criterion',
+    industry: 'coal',
+    industryLabel: '煤矿安全 · 井工通风与机电',
+    authority: '应急管理部令第21号（2026-07-01起施行）· 结合《煤矿安全规程》核对',
+    effectiveFrom: '2026-07-01',
+    versionLabel: '应急管理部令第21号 · 2026-07-01起施行',
+    applicableScope: '井工煤矿采掘工作面局部通风、双风机双电源自动切换及风电/瓦斯电闭锁核查',
+    originalLocation: '通风系统与瓦斯防治重大事故隐患相关条款（需核对正式文本具体条款号）',
+    originalText:
+      '井工煤矿高瓦斯、煤与瓦斯突出矿井及掘进工作面局部通风机须按规程实现双风机、双电源并能自动切换，风电闭锁和瓦斯电闭锁功能须完好可靠；停送电检修期间不得因倒闸操作造成局部通风中断或瓦斯超限作业。',
+    majorCriterionSummary:
+      '本条用于采区检修与局部通风保障核对；判定是否构成重大事故隐患须结合矿井瓦斯等级、实际供电回路图及现场倒台试验记录，不可仅凭单张检修票直接定性。',
+    inspectionMethods: [
+      '核对采区供电系统图，确认检修开关停电范围未波及主/备局部通风机供电回路。',
+      '查看双风机双电源自动切换试验台账与最新实测记录。',
+      '核对风电闭锁与瓦斯电闭锁联动记录，落实停电—验电—放电—挂接地线—挂牌程序。',
+    ],
+    pitfalls: [
+      '切勿将井工煤矿局部通风和瓦斯闭锁要求误套用于露天煤矿。',
+      '纸面倒闸票审核不能替代现场验电与闭锁功能实测。',
+    ],
+    illustrativeCases: [],
+    rectificationGuidance: '停送电检修前必须由通风与机电专业共同会签供电影响范围，确保备用风机切换可靠后方可实施。',
+    recheckGuidance: '以现场停送电操作票执行记录、双风机切换试验记录及监控分站在线曲线复核。',
+  },
+  {
+    snapshot: CURRENT_MOCK_SNAPSHOT,
+    ref: 'ref/rule-chem-major-01',
+    code: 'RULE-CHEM-MAJOR-01',
+    title: '《化工和危险化学品生产经营单位重大生产安全事故隐患判定标准（试行）》涉重点监管工艺自动控制与安全仪表系统要求',
+    kind: 'major_criterion',
+    industry: 'chemical',
+    industryLabel: '化工与危化品 · 工艺安全',
+    authority: '原国家安全监管总局安监总管三〔2017〕121号 · 结合《化工过程安全管理导则》（AQ/T 3034）核对',
+    effectiveFrom: '2017-11-13',
+    versionLabel: '安监总管三〔2017〕121号 · 现行参照（请核对最新修订）',
+    applicableScope: '涉及重点监管危险化工工艺的反应装置、公用工程冷却水系统、自动化控制与 SIS 联锁保护及工艺变更管理',
+    originalLocation: '第八项、第九项及第十六项（涉及重点监管危险化工工艺未实现自动化控制、安全仪表系统未正常投用、未按规程开展变更管理）',
+    originalText:
+      '涉及重点监管危险化工工艺的装置未实现自动化控制，系统未实现紧急停车功能，装备的自动化控制系统、紧急停车系统未投入使用；或未制定并严格落实工艺变更（MOC）安全风险分析与审批程序，可能导致反应失控、超温超压的，应按规定核查并治理。',
+    majorCriterionSummary:
+      '是否构成重大事故隐患须逐项核实：1）该反应工艺是否列入重点监管危险化工工艺目录；2）温度/压力/液位自动控制与 SIS 联锁是否独立且处于正常投用（未被旁路）；3）公用工程冷却水变更是否完成 MOC 风险评估与泄放能力复核。',
+    inspectionMethods: [
+      '调取 PID 图与联锁逻辑图，核对 DCS 控制回路与 SIS 紧急切断回路测量元件是否独立。',
+      '核查 SIS 联锁旁路台账与当前中控室画面，确认是否存在未审批或超期旁路。',
+      '核查共用循环冷却水（如 CW-01）在多釜满负荷工况下的压力/流量余量及 MOC 变更审批记录。',
+    ],
+    pitfalls: [
+      '严禁在缺少反应热数据、冷却水裕量及泄放计算书时直接编造工程参数或定性为“系统安全”。',
+      '严禁借用一般场所安全出口条款替代化工过程安全依据。',
+    ],
+    illustrativeCases: [],
+    rectificationGuidance: '补齐失控放热工况泄放能力复核与 MOC 变更评估，严禁无审批旁路 SIS 联锁，完善共用冷却水低压联动降负荷控制。',
+    recheckGuidance: '须结合 SIS 联锁测试记录、MOC 审批文件、PID 图修订版及第三方工程复核报告验收。',
+  },
+  {
+    snapshot: CURRENT_MOCK_SNAPSHOT,
+    ref: 'ref/rule-power-gb26860',
+    code: 'RULE-POWER-GB26860',
+    title: '《电力安全工作规程（发电厂和变电站电气部分）》（GB 26860）电气检修停电隔离与二次安全措施要求',
+    kind: 'legal_requirement',
+    industry: 'power',
+    industryLabel: '电力行业 · 变电与继电保护',
+    authority: '国家标准 GB 26860 · 电力行业电气安全与二次回路工作规程',
+    effectiveFrom: '2012-06-01',
+    versionLabel: 'GB 26860 · 现行标准（按企业最新版安规同步核对）',
+    applicableScope: '发电厂、变电站一次设备检修停电隔离（LOTO）及继电保护二次回路拆接线、电流互感器（CT）防开路作业',
+    originalLocation: '第 6 章 保证安全的技术措施（停电、验电、接地、悬挂标示牌和装设遮栏）及第 13 章 二次系统上的工作',
+    originalText:
+      '在电气设备上工作，保证安全的技术措施包括停电、验电、接地、悬挂标示牌和装设遮栏（围栏）。在继电保护、安全自动装置及自动化监控系统等二次回路上工作时，严禁将运行中的电流互感器二次回路开路、严禁将电压互感器二次回路短路或接地，并须严格执行二次工作安全措施票及防误碰相邻运行保护屏隔离措施。',
+    majorCriterionSummary:
+      '页面勾选核对不能替代现场电气第一种/第二种工作票、二次安全措施票及实际验电接地执行；涉及母差保护等运行关联回路时，必须双人核对图纸与压板状态。',
+    inspectionMethods: [
+      '逐项核对一次设备断路器、隔离开关断开位置及接地刀闸/接地线编号与装设位置。',
+      '核对二次安全措施票中每块退出压板、短接端子排与断开连片的现场标示。',
+      '检查相邻运行保护屏是否设置物理红布帘隔离及明显防误碰标识。',
+    ],
+    pitfalls: [
+      '严禁将软件中的 LOTO 核对勾选等同于现场已完成停电验电与上锁挂牌。',
+      '二次回路作业极易误碰相邻带电运行端子，须坚持监护复诵与逐项销号。',
+    ],
+    illustrativeCases: [],
+    rectificationGuidance: '规范执行电气工作票与二次安全措施票，补全 CT 短接与防误碰隔离，落实双人监护和收工前压板恢复核对。',
+    recheckGuidance: '以已签发执行的“两票”、现场接地与隔离照片、压板恢复双人签名记录复核。',
+  },
+  {
+    snapshot: CURRENT_MOCK_SNAPSHOT,
+    ref: 'ref/rule-build-major-2024',
+    code: 'RULE-BUILD-MAJOR-2024',
+    title: '《房屋市政工程生产安全重大事故隐患判定标准（2024版）》起重机械与群塔防碰撞及高处作业要求',
+    kind: 'major_criterion',
+    industry: 'construction',
+    industryLabel: '建筑与市政施工 · 起重吊装与高处作业',
+    authority: '住房城乡建设部建质规〔2024〕5号（2024年12月印发施行）',
+    effectiveFrom: '2024-12-20',
+    versionLabel: '建质规〔2024〕5号 · 现行有效',
+    applicableScope: '房屋建筑和市政基础设施工程主体结构及装修阶段塔式起重机、群塔交叉作业、临边洞口防护及危大工程专项方案管理',
+    originalLocation: '第六条（建筑起重机械重大事故隐患）及第四条（危大工程专项施工方案）',
+    originalText:
+      '建筑起重机械存在以下情形之一的应判定为重大事故隐患：塔式起重机独立起升高度、附着间距和最高附着以上的最大悬高及垂直度不符合规范要求；力矩限制器、起重量限制器、防坠安全器等安全保护装置失效或未按规定设置；多台塔式起重机交叉作业未制定并落实防碰撞专项措施，高位塔与低位塔安全距离不符合规范要求。',
+    majorCriterionSummary:
+      '建筑施工场景具有强阶段性：主体结构阶段重点核查群塔防碰撞、附着与限位器；进入装饰装修阶段后需同步切换至高处临边洞口、动火与临时用电管控。',
+    inspectionMethods: [
+      '核查群塔防碰撞专项方案、低位塔与高位塔实测垂直及水平安全距离（遵循低塔让高塔、后塔让先塔原则）。',
+      '现场实测力矩限制器、回转限位器、起重量限制器灵敏度，核对特检报告与司机/信号工特种作业证。',
+      '核查交叉作业区下方安全通道防护棚搭设与作业错峰调度记录。',
+    ],
+    pitfalls: [
+      '不可在未区分当前施工阶段的情况下套用全周期静态清单。',
+      '大风预警（≥6级）及塔吊顶升加节工况变更后，必须重新核对作业许可与防碰撞参数。',
+    ],
+    illustrativeCases: [],
+    rectificationGuidance: '立即修复失效回转/力矩限位器，完善群塔防碰撞专项方案并实行专人信号指挥与错峰吊装。',
+    recheckGuidance: '以限位器实测检验记录、特种设备检验报告、群塔距离测量记录与现场照片共同复核。',
+  },
 ];
 
-const API_BASE = (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_KNOWLEDGE_API_BASE || '';
+const ENV_API_BASE =
+  (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_KNOWLEDGE_API_BASE || '';
 
 /**
  * Read-only Knowledge Search API: POST /api/v1/search { query, limit }
- * Falls back to compliant local mock dataset when no live Knowledge Engine base URL is configured.
+ * Strictly respects runtime service mode:
+ * - In 'live' mode: calls configured real endpoint; returns explicit error on failure (NEVER silently falls back to mock success!)
+ * - In 'demo' mode: queries local demonstration dataset and marks isSimulated = true.
  */
-export async function searchKnowledge(req: KnowledgeSearchRequest): Promise<KnowledgeSearchResponse> {
+export async function searchKnowledge(
+  req: KnowledgeSearchRequest,
+  config?: KnowledgeServiceConfig,
+): Promise<KnowledgeSearchResponse & { errorMessage?: string }> {
   const limit = req.limit ?? 10;
+  const mode: RuntimeServiceMode = config?.mode || (ENV_API_BASE ? 'live' : 'demo');
+  const apiBase = (config?.apiBase || ENV_API_BASE || '').trim();
 
-  if (API_BASE) {
+  if (mode === 'live') {
+    if (!apiBase) {
+      return {
+        snapshot: '',
+        issuedAt: new Date().toISOString(),
+        isSimulated: false,
+        candidates: [],
+        errorMessage: '当前处于真实服务模式，但尚未配置知识引擎地址（请前往顶部「运行设置」填写或切回本地演示模式）。',
+      };
+    }
     try {
-      const res = await fetch(`${API_BASE.replace(/\/$/, '')}/api/v1/search`, {
+      const res = await fetch(`${apiBase.replace(/\/$/, '')}/api/v1/search`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ query: req.query, limit }),
       });
-      if (res.ok) {
-        const data = await res.json();
+      if (!res.ok) {
         return {
-          snapshot: data.snapshot || CURRENT_MOCK_SNAPSHOT,
-          issuedAt: data.issuedAt || new Date().toISOString(),
+          snapshot: '',
+          issuedAt: new Date().toISOString(),
           isSimulated: false,
-          candidates: Array.isArray(data.candidates) ? data.candidates.slice(0, limit) : [],
+          candidates: [],
+          errorMessage: `知识库服务返回异常（HTTP ${res.status}），未自动切换为本地演示数据。`,
         };
       }
-    } catch {
-      // Fallback gracefully to mock knowledge dataset
+      const data = await res.json();
+      return {
+        snapshot: data.snapshot || '',
+        issuedAt: data.issuedAt || new Date().toISOString(),
+        isSimulated: false,
+        candidates: Array.isArray(data.candidates) ? data.candidates.slice(0, limit) : [],
+      };
+    } catch (err) {
+      return {
+        snapshot: '',
+        issuedAt: new Date().toISOString(),
+        isSimulated: false,
+        candidates: [],
+        errorMessage: `无法连接真实知识服务（${apiBase}）：${err instanceof Error ? err.message : '网络中断'}。已保留真实失败状态，未静默回落至演示库。`,
+      };
     }
   }
 
   const q = req.query.trim().toLowerCase();
   const scored = KNOWLEDGE_DB.filter((item) => {
     if (!q) return true;
-    const hay = `${item.code} ${item.title} ${item.authority} ${item.originalText} ${item.applicableScope} ${item.industryLabel}`.toLowerCase();
-    // Match full phrase or meaningful tokens
+    const hay = `${item.code} ${item.ref} ${item.title} ${item.authority} ${item.originalText} ${item.applicableScope} ${item.industryLabel}`.toLowerCase();
     if (hay.includes(q)) return true;
-    const keywords = ['出口', '纸箱', '疏散', '粉尘', '抛光', '灭火器', '消防', '煤矿', '产量', '21号', '4号', '30%', '季度', '11条', '42条'];
+    const keywords = [
+      '出口',
+      '纸箱',
+      '疏散',
+      '粉尘',
+      '抛光',
+      '灭火器',
+      '消防',
+      '煤矿',
+      '产量',
+      '21号',
+      '4号',
+      '30%',
+      '季度',
+      '11条',
+      '42条',
+      '通风',
+      '化工',
+      '反应釜',
+      '冷却水',
+      '联锁',
+      'sis',
+      '电力',
+      '变电',
+      '母差',
+      '互感器',
+      '26860',
+      '建筑',
+      '塔吊',
+      '群塔',
+      '起重',
+    ];
     return keywords.some((kw) => q.includes(kw) && hay.includes(kw));
   }).slice(0, limit);
 
@@ -254,48 +440,94 @@ export async function searchKnowledge(req: KnowledgeSearchRequest): Promise<Know
 
 /**
  * Read-only Knowledge Detail API: POST /api/v1/search/detail { snapshot, ref }
- * Automatically re-searches when a stale/expired snapshot is detected.
+ * F05 FIX:
+ * - NEVER silently replace a missing ref with candidates[0]!
+ * - If snapshot expired and exact ref is found in new snapshot, explicitly inform user to verify version diff.
+ * - In 'live' mode, NEVER silently substitute local mock DB on error.
  */
 export async function getKnowledgeDetail(
   req: KnowledgeDetailRequest,
   fallbackQuery?: string,
-): Promise<{ detail: KnowledgeDetailResponse | null; refreshedSnapshot?: string }> {
-  if (API_BASE) {
+  config?: KnowledgeServiceConfig,
+): Promise<{
+  detail: KnowledgeDetailResponse | null;
+  refreshedSnapshot?: string;
+  versionWarning?: string;
+  errorMessage?: string;
+}> {
+  const mode: RuntimeServiceMode = config?.mode || (ENV_API_BASE ? 'live' : 'demo');
+  const apiBase = (config?.apiBase || ENV_API_BASE || '').trim();
+
+  if (mode === 'live') {
+    if (!apiBase) {
+      return {
+        detail: null,
+        errorMessage: '真实服务模式下未配置知识库服务地址，无法拉取原文详情。',
+      };
+    }
     try {
-      const res = await fetch(`${API_BASE.replace(/\/$/, '')}/api/v1/search/detail`, {
+      const res = await fetch(`${apiBase.replace(/\/$/, '')}/api/v1/search/detail`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ snapshot: req.snapshot, ref: req.ref }),
       });
       if (res.status === 409 || res.status === 410) {
-        // Snapshot expired -> re-search
-        const refreshed = await searchKnowledge({ query: fallbackQuery || req.ref, limit: 5 });
-        const matched = refreshed.candidates.find((c) => c.ref === req.ref) || refreshed.candidates[0];
-        if (matched) {
-          const retryRes = await fetch(`${API_BASE.replace(/\/$/, '')}/api/v1/search/detail`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ snapshot: refreshed.snapshot, ref: matched.ref }),
-          });
-          if (retryRes.ok) {
-            return { detail: await retryRes.json(), refreshedSnapshot: refreshed.snapshot };
-          }
+        // Snapshot expired -> re-search ONLY for exact matching ref (NEVER fall back to candidates[0]!)
+        const refreshed = await searchKnowledge({ query: fallbackQuery || req.ref, limit: 10 }, config);
+        const exactMatch = refreshed.candidates.find((c) => c.ref === req.ref);
+        if (!exactMatch) {
+          return {
+            detail: null,
+            errorMessage: `原引用快照（${req.snapshot}）已过期，且在最新快照中未找到相同条文标识（${req.ref}）。系统未自动替换为其他条文，请人工重新检索并核对适用版本。`,
+          };
         }
-      } else if (res.ok) {
+        const retryRes = await fetch(`${apiBase.replace(/\/$/, '')}/api/v1/search/detail`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ snapshot: refreshed.snapshot, ref: exactMatch.ref }),
+        });
+        if (retryRes.ok) {
+          return {
+            detail: await retryRes.json(),
+            refreshedSnapshot: refreshed.snapshot,
+            versionWarning: `原引用快照（${req.snapshot}）已过期，已按同一条文编号重新定位至快照（${refreshed.snapshot}）；历史分析原引用仍保留，请核对条文是否有修订。`,
+          };
+        }
+        return {
+          detail: null,
+          errorMessage: `重新拉取条文原文失败（HTTP ${retryRes.status}），来源暂不可用。`,
+        };
+      }
+      if (res.ok) {
         return { detail: await res.json() };
       }
-    } catch {
-      // Fallback to mock DB
+      return {
+        detail: null,
+        errorMessage: `拉取条文详情失败（HTTP ${res.status}），请确认引用标识 ${req.ref} 是否有效。`,
+      };
+    } catch (err) {
+      return {
+        detail: null,
+        errorMessage: `知识服务请求中断：${err instanceof Error ? err.message : '网络异常'}。来源暂不可用，未静默替换演示库内容。`,
+      };
     }
   }
 
   let refreshedSnapshot: string | undefined;
+  let versionWarning: string | undefined;
   if (req.snapshot && req.snapshot !== CURRENT_MOCK_SNAPSHOT) {
     refreshedSnapshot = CURRENT_MOCK_SNAPSHOT;
+    versionWarning = `原引用快照（${req.snapshot}）与当前演示库快照（${CURRENT_MOCK_SNAPSHOT}）不同，请核对历史引用版本是否发生变化。`;
   }
 
   const found = KNOWLEDGE_DB.find((k) => k.ref === req.ref || k.code === req.ref) || null;
-  return { detail: found, refreshedSnapshot };
+  if (!found) {
+    return {
+      detail: null,
+      errorMessage: `未在当前知识库中定位到精确条文标识（${req.ref}），系统不会自动替换为其他条款，请补充或核对官方正式文本。`,
+    };
+  }
+  return { detail: found, refreshedSnapshot, versionWarning };
 }
 
 export function listAllMockKnowledgeDetails(): KnowledgeDetailResponse[] {

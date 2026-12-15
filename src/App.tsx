@@ -1,16 +1,30 @@
 import React from 'react';
-import { Monitor, RotateCcw, Smartphone, UserCheck } from 'lucide-react';
+import { Monitor, RotateCcw, Settings, Smartphone, Sparkles, UserCheck } from 'lucide-react';
 import { AppProvider, useApp } from './store/AppContext';
 import { MobileShell } from './mobile/MobileShell';
 import { PcShell } from './pc/PcShell';
 import { NoticeModal } from './components/NoticeModal';
 import { KnowledgeDetailModal } from './components/KnowledgeDetailModal';
+import { RuntimeSettingsModal } from './components/RuntimeSettingsModal';
+import { AgentTaskPanel } from './components/AgentTaskPanel';
 import { computeBusinessMetrics, DEMO_TODAY } from './services/metricsEngine';
 import { DEMO_ROLE_PROFILES } from './data/industryCatalogData';
 import type { DemoRoleKey } from './types/proDomain';
 
 const WorkspaceApp: React.FC = () => {
-  const { platform, setPlatform, toast, resetDemoData, cases, demoRole, setDemoRole } = useApp();
+  const {
+    platform,
+    setPlatform,
+    toast,
+    resetDemoData,
+    cases,
+    demoRole,
+    setDemoRole,
+    runtimeSettings,
+    setSettingsModalOpen,
+    agentTasks,
+    setAgentDrawerOpen,
+  } = useApp();
   const metrics = computeBusinessMetrics(cases, '全部', DEMO_TODAY);
 
   return (
@@ -79,12 +93,39 @@ const WorkspaceApp: React.FC = () => {
 
           <button
             type="button"
+            onClick={() => setAgentDrawerOpen(true)}
+            className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#F5D0C5] bg-[#FFF4F0] hover:bg-[#FDE8E0] text-[13px] font-medium text-[#DF5A2B] cursor-pointer whitespace-nowrap shrink-0"
+            title="打开连续任务与可下载文件产物区"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>任务区{agentTasks.length > 0 ? `(${agentTasks.length})` : ''}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSettingsModalOpen(true)}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#E5E5E3] bg-white hover:bg-[#EFEFED] text-[13px] text-[#52525B] hover:text-[#18181B] cursor-pointer whitespace-nowrap shrink-0"
+            title="运行模式与服务连接设置"
+          >
+            <span
+              className={`w-1.5 h-1.5 rounded-full ${
+                runtimeSettings.mode === 'live' ? 'bg-[#16A34A]' : 'bg-[#DF5A2B]'
+              }`}
+            />
+            <Settings className="w-3.5 h-3.5" />
+            <span className="hidden lg:inline">
+              {runtimeSettings.mode === 'live' ? '真实服务' : '运行设置'}
+            </span>
+          </button>
+
+          <button
+            type="button"
             onClick={resetDemoData}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#E5E5E3] bg-white hover:bg-[#EFEFED] text-[13.5px] text-[#71717A] hover:text-[#18181B] cursor-pointer whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#E5E5E3] bg-white hover:bg-[#EFEFED] text-[13px] text-[#71717A] hover:text-[#18181B] cursor-pointer whitespace-nowrap shrink-0"
             title="重置演示数据"
           >
-            <RotateCcw className="w-4 h-4" />
-            <span className="hidden lg:inline">重置数据</span>
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span className="hidden xl:inline">重置数据</span>
           </button>
         </div>
       </div>
@@ -95,6 +136,8 @@ const WorkspaceApp: React.FC = () => {
 
       <NoticeModal />
       <KnowledgeDetailModal />
+      <RuntimeSettingsModal />
+      <AgentTaskPanel />
 
       {toast && (
         <div className="fixed bottom-6 left-1/2 -translate-x-1/2 sm:left-auto sm:translate-x-0 sm:right-6 z-50 px-5 py-2.5 rounded-xl bg-[#18181B] text-white text-[14px] font-medium border border-white/10 max-w-[90vw] sm:max-w-[420px] text-center sm:text-left pointer-events-none">

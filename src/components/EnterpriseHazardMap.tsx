@@ -1,18 +1,19 @@
-import React, { useEffect, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
   Building2,
   CheckCircle2,
-  ChevronRight,
   GitBranch,
   Grid,
   HelpCircle,
+  History,
   Layers,
   Map as MapIcon,
   Network,
   PanelRightClose,
   PanelRightOpen,
+  Plus,
   ShieldAlert,
   XCircle,
 } from 'lucide-react';
@@ -25,6 +26,8 @@ import type {
   MatrixCellStatus,
 } from '../types/proDomain';
 import { useApp } from '../store/AppContext';
+import { computeEnterpriseMapSnapshot, type DerivedZoneMetrics } from '../services/mapSelectors';
+import { DEMO_TODAY } from '../services/metricsEngine';
 
 const LAYER_OPTIONS: { key: MapLayerKey; label: string }[] = [
   { key: 'confirmed_hazards', label: '确认隐患' },
@@ -35,10 +38,7 @@ const LAYER_OPTIONS: { key: MapLayerKey; label: string }[] = [
   { key: 'uncovered', label: '未覆盖区域' },
 ];
 
-const MATRIX_STATUS_META: Record<
-  MatrixCellStatus,
-  { label: string; cls: string }
-> = {
+const MATRIX_STATUS_META: Record<MatrixCellStatus, { label: string; cls: string }> = {
   checked_clean: { label: '已查无隐患', cls: 'bg-[#ECFDF5] text-[#15803D] border-[#BBF7D0]' },
   confirmed_hazard: { label: '存在确认隐患', cls: 'bg-[#FEF2F2] text-[#B91C1C] border-[#FECACA] font-semibold' },
   pending_verify: { label: '待核实', cls: 'bg-[#FFF4F0] text-[#DF5A2B] border-[#F5D0C5] font-medium' },
@@ -58,83 +58,76 @@ const SOURCE_BADGE: Record<JudgmentSourceType, { label: string; cls: string }> =
 
 export const EnterpriseHazardMap: React.FC = () => {
   const {
-    activeEnterpriseMapId,
-    setActiveEnterpriseMapId,
-    mapSubView,
-    setMapSubView,
-    mapLayer,
-    setMapLayer,
+    cases,
+    analysisRecords,
+    conditionVersions,
+    commonCauseDecisions,
+    recordCommonCauseDecision,
     d02CauseState,
-    d02DecisionNote,
-    setD02CauseDecision,
-    conditionChangedScenes,
+    mapNavContext,
+    updateMapNavContext,
     openSceneWorkbench,
     openGovernanceProgram,
+    createGovernanceProgram,
+    openValidatedCase,
+    showToast,
   } = useApp();
 
   const profile =
-    ENTERPRISE_MAP_PROFILES.find((p) => p.id === activeEnterpriseMapId) ||
+    ENTERPRISE_MAP_PROFILES.find((p) => p.id === mapNavContext.activeEnterpriseMapId) ||
     ENTERPRISE_MAP_PROFILES[0];
 
-  const [selectedStage, setSelectedStage] = useState<string>(
-    profile.defaultStage || '主体结构阶段',
-  );
-  const [selectedZoneId, setSelectedZoneId] = useState<string>(profile.spatialZones[0]?.id || '');
-  const [selectedTopoNodeId, setSelectedTopoNodeId] = useState<string>(
-    profile.topologyNodes[0]?.id || '',
-  );
-  const [selectedCell, setSelectedCell] = useState<{
-    area: string;
-    cell: CoverageMatrixCell;
-  } | null>(null);
+  const selectedStage = mapNavContext.selectedStage || profile.defaultStage || '主体结构阶段';
+  const mapSubView = mapNavContext.mapSubView;
+  const mapLayer = mapNavContext.mapLayer;
+
   const [drawerOpen, setDrawerOpen] = useState<boolean>(true);
-  const [rejectReasonInput, setRejectReasonInput] = useState<string>(
-    '现场风速仪实测三工位支管风速均达标，积尘系夜班未按制度清扫所致，排除 D-02 共同设施原因。',
-  );
   const [expandedInsightIds, setExpandedInsightIds] = useState<string[]>([]);
 
-  useEffect(() => {
-    setSelectedStage(profile.defaultStage || '主体结构阶段');
-    setSelectedZoneId(profile.spatialZones[0]?.id || '');
-    setSelectedTopoNodeId(profile.topologyNodes[0]?.id || '');
-    setSelectedCell(null);
-  }, [profile.id]);
+  // F10 FIX: Explicit operator + evidence form for confirming/rejecting D-02 common cause (NO hardcoded fake engineer!)
+  const [ccActorName, setCcActorName] = useState<string>('张工');
+  const [ccActorRole, setCcActorRole] = useState<string>('设备/安全工程师');
+  const [ccEvidenceInput, setCcEvidenceInput] = useState<string>(
+    '实测 #1-#3 支管吸风口风速与 D-02 滤筒压差（2.4 kPa）及拆检记录',
+  );
+  const [showCcHistory, setShowCcHistory] = useState<boolean>(false);
 
-  // Visible spatial zones (respect construction stage filter if applicable)
-  const visibleZones = profile.spatialZones.filter((z) => {
-    if (!profile.stages || !z.stageFilter) return true;
-    return z.stageFilter.includes(selectedStage);
-  });
+  // F06 + Section 8.3 FIX: Compute ALL map metrics LIVE from unified `cases`, `analysisRecords`, `conditionVersions`!
+  const mapSnapshot = useMemo(
+    () =>
+      computeEnterpriseMapSnapshot(
+        profile,
+        cases,
+        analysisRecords,
+        conditionVersions,
+        DEMO_TODAY,
+        profile.stages ? selectedStage : undefined,
+      ),
+    [profile, cases, analysisRecords, conditionVersions, selectedStage],
+  );
 
-  const activeZone =
-    visibleZones.find((z) => z.id === selectedZoneId) || visibleZones[0] || null;
+  const activeZoneDerived: DerivedZoneMetrics | null =
+    mapSnapshot.zones.find((dz) => dz.zone.id === mapNavContext.selectedZoneId) ||
+    mapSnapshot.zones[0] ||
+    null;
+
   const activeTopoNode =
-    profile.topologyNodes.find((n) => n.id === selectedTopoNodeId) ||
+    profile.topologyNodes.find((n) => n.id === mapNavContext.selectedTopoNodeId) ||
     profile.topologyNodes[0] ||
     null;
 
-  // Deduplicated counts across unique item IDs + zone summaries
-  const uniqueLinkedItemIds = new Set(
-    profile.spatialZones.flatMap((z) => z.linkedItemIds),
-  );
-  const totalConfirmedInZones = profile.spatialZones.reduce(
-    (sum, z) => sum + z.confirmedHazardCount,
-    0,
-  );
-  const totalPendingClues = profile.spatialZones.reduce((sum, z) => sum + z.pendingClueCount, 0);
-  const totalControlGaps = profile.spatialZones.reduce(
-    (sum, z) => sum + z.keyControlIssueCount,
-    0,
-  );
-  const uncoveredCount = visibleZones.filter((z) => z.isUncovered).length;
+  // Restore matrix cell selection from mapNavContext across drilldowns!
+  const selectedCell: { area: string; cell: CoverageMatrixCell } | null = useMemo(() => {
+    if (!mapNavContext.selectedMatrixCellKey) return null;
+    const [rowId, specialty] = mapNavContext.selectedMatrixCellKey.split('::');
+    const row = profile.matrixRows.find((r) => r.rowId === rowId);
+    const cell = row?.cells.find((c) => c.specialty === specialty);
+    if (!row || !cell) return null;
+    return { area: row.areaOrSystem, cell };
+  }, [mapNavContext.selectedMatrixCellKey, profile]);
 
-  const isConditionChangedForEnterprise =
-    (profile.id === 'map-huasheng' && Boolean(conditionChangedScenes['scene-huasheng-dust'])) ||
-    (profile.id === 'map-hengan' && Boolean(conditionChangedScenes['scene-chem-r101'])) ||
-    (profile.id === 'map-qinghe' && Boolean(conditionChangedScenes['scene-coal-1203'])) ||
-    (profile.id === 'map-jincheng' && Boolean(conditionChangedScenes['scene-build-tower']));
+  const d02DecisionRecord = commonCauseDecisions['rel-huasheng-d02'];
 
-  // Resolve D-02 edge visual style based on live confirm/reject decision
   const getResolvedEdgeType = (
     edge: (typeof profile.topologyEdges)[number],
   ): 'archive_confirmed' | 'field_confirmed' | 'ai_suggested_pending' | 'rejected' => {
@@ -144,8 +137,9 @@ export const EnterpriseHazardMap: React.FC = () => {
     return 'ai_suggested_pending';
   };
 
-  // Single-layer zone highlight styling (avoids conflicting multi-layer colors!)
-  const getZoneVisual = (z: (typeof visibleZones)[number]) => {
+  // Single-layer zone visual styling — STRICTLY separates unverified/unrecorded controls from verified effective!
+  const getZoneVisual = (dz: DerivedZoneMetrics) => {
+    const z = dz.zone;
     if (z.isUncovered) {
       return {
         bg:
@@ -158,24 +152,24 @@ export const EnterpriseHazardMap: React.FC = () => {
     }
 
     if (mapLayer === 'confirmed_hazards') {
-      if (z.confirmedHazardCount > 0) {
+      if (dz.confirmedHazardCount > 0) {
         return {
           bg: 'bg-[#FEF2F2] border-2 border-[#B91C1C]',
-          badge: `确认隐患 ${z.confirmedHazardCount}`,
+          badge: `确认隐患 ${dz.confirmedHazardCount}`,
           badgeCls: 'bg-[#B91C1C] text-white',
         };
       }
       return {
         bg: 'bg-white border border-[#E5E5E3]',
-        badge: '无已确认隐患',
+        badge: '暂无未闭环确认隐患',
         badgeCls: 'bg-[#F3F3F1] text-[#71717A]',
       };
     }
     if (mapLayer === 'pending_clues') {
-      if (z.pendingClueCount > 0) {
+      if (dz.pendingClueCount > 0) {
         return {
           bg: 'bg-[#FFF4F0] border-2 border-[#DF5A2B]',
-          badge: `待核线索 ${z.pendingClueCount}`,
+          badge: `待核线索 ${dz.pendingClueCount}`,
           badgeCls: 'bg-[#DF5A2B] text-white',
         };
       }
@@ -199,24 +193,39 @@ export const EnterpriseHazardMap: React.FC = () => {
           };
     }
     if (mapLayer === 'key_controls') {
-      if (z.keyControlIssueCount > 0) {
+      if (dz.controlStatusSummary === 'failed') {
+        return {
+          bg: 'bg-[#FEF2F2] border-2 border-[#B91C1C]',
+          badge: `控制失效 ${dz.failedControlCount} · 待验 ${dz.pendingVerifyControlCount}`,
+          badgeCls: 'bg-[#B91C1C] text-white',
+        };
+      }
+      if (dz.controlStatusSummary === 'pending_verify') {
         return {
           bg: 'bg-[#FFF4F0] border-2 border-[#DF5A2B]',
-          badge: `控制缺口/待验 ${z.keyControlIssueCount}`,
+          badge: `控制待验证 ${dz.pendingVerifyControlCount}`,
           badgeCls: 'bg-[#DF5A2B] text-white',
         };
       }
+      if (dz.controlStatusSummary === 'verified_effective') {
+        return {
+          bg: 'bg-[#ECFDF5]/70 border border-[#BBF7D0]',
+          badge: `已核控制有效（${dz.effectiveControlCount}）`,
+          badgeCls: 'bg-[#ECFDF5] text-[#15803D]',
+        };
+      }
+      // CRITICAL Section 8.3 rule: ZERO control verification records MUST NEVER turn green!
       return {
-        bg: 'bg-[#ECFDF5]/60 border border-[#BBF7D0]',
-        badge: '已核控制正常',
-        badgeCls: 'bg-[#ECFDF5] text-[#15803D]',
+        bg: 'bg-[#F7F7F5] border border-dashed border-[#D4D4D2]',
+        badge: '暂无控制验证记录（待核）',
+        badgeCls: 'bg-[#EFEFED] text-[#52525B]',
       };
     }
     if (mapLayer === 'overdue') {
-      if (z.overdueCount > 0) {
+      if (dz.overdueCount > 0) {
         return {
           bg: 'bg-[#FEF2F2] border-2 border-[#B91C1C]',
-          badge: `逾期整改 ${z.overdueCount}`,
+          badge: `逾期整改 ${dz.overdueCount}`,
           badgeCls: 'bg-[#B91C1C] text-white',
         };
       }
@@ -226,9 +235,8 @@ export const EnterpriseHazardMap: React.FC = () => {
         badgeCls: 'bg-[#F3F3F1] text-[#71717A]',
       };
     }
-    // uncovered layer focused on normal zones
     return {
-      bg: 'bg-white/80 border border-[#E5E5E3] opacity-75',
+      bg: 'bg-white/80 border border-[#E5E5E3] opacity-80',
       badge: '本周期已覆盖',
       badgeCls: 'bg-[#ECFDF5] text-[#15803D]',
     };
@@ -236,31 +244,33 @@ export const EnterpriseHazardMap: React.FC = () => {
 
   return (
     <div className="flex h-full overflow-hidden bg-[#F7F7F5]">
-      {/* Main Map Area (≥70% width; never squeezed by 3-4 fixed sidebars!) */}
-      <div className="flex-1 flex flex-col min-w-0 overflow-y-auto p-6 space-y-5">
+      {/* Main Map Area */}
+      <div className="flex-1 flex flex-col min-w-0 overflow-y-auto p-5 space-y-4">
         {/* Top Control Bar */}
-        <div className="bg-white border border-[#E5E5E3] rounded-2xl p-5 space-y-4">
-          <div className="flex items-start justify-between gap-4 flex-wrap">
-            <div className="space-y-1">
+        <div className="bg-white border border-[#E5E5E3] rounded-2xl p-4 space-y-3.5">
+          <div className="flex items-start justify-between gap-3 flex-wrap">
+            <div className="space-y-0.5">
               <div className="flex items-center gap-2 flex-wrap">
-                <Building2 className="w-5 h-5 text-[#DF5A2B]" />
-                <h2 className="text-[20px] font-semibold text-[#18181B]">
+                <Building2 className="w-4.5 h-4.5 text-[#DF5A2B]" />
+                <h2 className="text-[19px] font-semibold text-[#18181B]">
                   {profile.enterpriseName} · 企业隐患地图
                 </h2>
-                <span className="px-2.5 py-0.5 rounded bg-[#F3F3F1] text-[#71717A] text-[12.5px]">
+                <span className="px-2 py-0.5 rounded bg-[#F3F3F1] text-[#71717A] text-[12px]">
                   {profile.industryLabel}
                 </span>
               </div>
-              <p className="text-[13.5px] text-[#71717A]">
-                {profile.knownObjectCountLabel}（不自动生成企业官方安全等级；未覆盖区域绝不标绿）
+              <p className="text-[13px] text-[#71717A]">
+                {profile.knownObjectCountLabel}（与台账共用同一份记录；无验证记录与未覆盖区域均不标绿）
               </p>
             </div>
 
             <div className="flex items-center gap-2 flex-wrap">
               <select
                 value={profile.id}
-                onChange={(e) => setActiveEnterpriseMapId(e.target.value)}
-                className="h-9.5 px-3 rounded-xl border border-[#E5E5E3] bg-white text-[13.5px] font-medium text-[#18181B]"
+                onChange={(e) =>
+                  updateMapNavContext({ activeEnterpriseMapId: e.target.value })
+                }
+                className="h-9 px-3 rounded-xl border border-[#E5E5E3] bg-white text-[13px] font-medium text-[#18181B]"
               >
                 {ENTERPRISE_MAP_PROFILES.map((p) => (
                   <option key={p.id} value={p.id}>
@@ -272,7 +282,7 @@ export const EnterpriseHazardMap: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setDrawerOpen((v) => !v)}
-                className="h-9.5 px-3 rounded-xl border border-[#E5E5E3] bg-[#FAFAFA] hover:bg-[#EFEFED] text-[13.5px] font-medium text-[#18181B] inline-flex items-center gap-1.5 cursor-pointer"
+                className="h-9 px-3 rounded-xl border border-[#E5E5E3] bg-[#FAFAFA] hover:bg-[#EFEFED] text-[13px] font-medium text-[#18181B] inline-flex items-center gap-1.5 cursor-pointer"
               >
                 {drawerOpen ? (
                   <PanelRightClose className="w-4 h-4 text-[#71717A]" />
@@ -285,46 +295,54 @@ export const EnterpriseHazardMap: React.FC = () => {
           </div>
 
           {/* Synchronized Condition-Change Alert */}
-          {isConditionChangedForEnterprise && (
-            <div className="rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-4 py-2.5 flex items-center justify-between gap-3 text-[13.5px] text-[#B91C1C]">
+          {mapSnapshot.isConditionChanged && (
+            <div className="rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-4 py-2.5 flex items-center justify-between gap-3 text-[13px] text-[#B91C1C] flex-wrap">
               <span className="inline-flex items-center gap-2 font-medium">
                 <AlertTriangle className="w-4 h-4 shrink-0" />
-                检测到该企业发生设备型式或运行工况变更，受波及点位与相关分析结论已同步标示待重核！
+                该企业已记录设备型式或运行工况变更，受波及点位已同步提示待复核
+                {mapSnapshot.staleAnalysisCount > 0
+                  ? `（${mapSnapshot.staleAnalysisCount} 份历史专业分析待重核）`
+                  : ''}
+                。
               </span>
             </div>
           )}
 
-          {/* Deduplicated Metrics Bar (Separates confirmed / pending / control gaps / unknown!) */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 tabular-nums">
-            <div className="rounded-xl border border-[#E5E5E3] bg-[#FAFAFA] px-3.5 py-2.5">
-              <div className="text-[12.5px] text-[#71717A] whitespace-nowrap">确认隐患点位</div>
-              <div className="flex items-baseline gap-1.5 flex-wrap mt-0.5">
-                <span className="text-[20px] font-semibold text-[#B91C1C]">
-                  {totalConfirmedInZones}
+          {/* LIVE Reconcilable Metrics Bar (Derived directly from `cases` + `analysisRecords`) */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 tabular-nums">
+            <div className="rounded-xl border border-[#E5E5E3] bg-[#FAFAFA] px-3.5 py-2">
+              <div className="text-[12px] text-[#71717A] whitespace-nowrap">未闭环确认隐患</div>
+              <div className="flex items-baseline gap-1.5 mt-0.5">
+                <span className="text-[19px] font-semibold text-[#B91C1C]">
+                  {mapSnapshot.uniqueConfirmedCount}
                 </span>
-                <span className="text-[12px] text-[#71717A] whitespace-nowrap">
-                  唯一分项 {uniqueLinkedItemIds.size || totalConfirmedInZones}
+                <span className="text-[11.5px] text-[#71717A] whitespace-nowrap">
+                  重大 {mapSnapshot.uniqueMajorCount} · 总项 {mapSnapshot.uniqueItemIds.length}
                 </span>
               </div>
             </div>
-            <div className="rounded-xl border border-[#E5E5E3] bg-[#FAFAFA] px-3.5 py-2.5">
-              <div className="text-[12.5px] text-[#71717A] whitespace-nowrap">待核线索（未定性）</div>
-              <div className="text-[20px] font-semibold text-[#DF5A2B] mt-0.5">
-                {totalPendingClues}
+            <div className="rounded-xl border border-[#E5E5E3] bg-[#FAFAFA] px-3.5 py-2">
+              <div className="text-[12px] text-[#71717A] whitespace-nowrap">待核线索（未定性）</div>
+              <div className="text-[19px] font-semibold text-[#DF5A2B] mt-0.5">
+                {mapSnapshot.uniquePendingCount}
               </div>
             </div>
-            <div className="rounded-xl border border-[#E5E5E3] bg-[#FAFAFA] px-3.5 py-2.5">
-              <div className="text-[12.5px] text-[#71717A] whitespace-nowrap">控制失效 / 待验</div>
-              <div className="text-[20px] font-semibold text-[#18181B] mt-0.5">
-                {totalControlGaps}
+            <div className="rounded-xl border border-[#E5E5E3] bg-[#FAFAFA] px-3.5 py-2">
+              <div className="text-[12px] text-[#71717A] whitespace-nowrap">控制失效 / 待验 / 无记录区</div>
+              <div className="text-[15px] font-semibold text-[#18181B] mt-1">
+                <span className="text-[#B91C1C]">{mapSnapshot.failedControlCount}</span>
+                <span className="text-[#D4D4D2] mx-1">/</span>
+                <span className="text-[#DF5A2B]">{mapSnapshot.pendingVerifyControlCount}</span>
+                <span className="text-[#D4D4D2] mx-1">/</span>
+                <span className="text-[#71717A]">{mapSnapshot.unrecordedControlZoneCount}区</span>
               </div>
             </div>
-            <div className="rounded-xl border border-dashed border-[#D4D4D2] bg-[#F3F3F1] px-3.5 py-2.5">
-              <div className="text-[12.5px] text-[#52525B] inline-flex items-center gap-1 whitespace-nowrap">
-                <HelpCircle className="w-3.5 h-3.5 shrink-0" /> 未覆盖（未知）
+            <div className="rounded-xl border border-dashed border-[#D4D4D2] bg-[#F3F3F1] px-3.5 py-2">
+              <div className="text-[12px] text-[#52525B] inline-flex items-center gap-1 whitespace-nowrap">
+                <HelpCircle className="w-3.5 h-3.5 shrink-0" /> 未覆盖区域（未知）
               </div>
-              <div className="text-[20px] font-semibold text-[#18181B] mt-0.5">
-                {uncoveredCount} 个
+              <div className="text-[19px] font-semibold text-[#18181B] mt-0.5">
+                {mapSnapshot.uncoveredZoneCount} 个
               </div>
             </div>
           </div>
@@ -345,14 +363,14 @@ export const EnterpriseHazardMap: React.FC = () => {
                   <button
                     key={v.k}
                     type="button"
-                    onClick={() => setMapSubView(v.k)}
-                    className={`px-3.5 py-1.5 rounded-lg text-[13.5px] font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                    onClick={() => updateMapNavContext({ mapSubView: v.k })}
+                    className={`px-3 py-1.5 rounded-lg text-[13px] font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
                       active
                         ? 'bg-white text-[#DF5A2B] border border-[#E5E5E3]'
                         : 'text-[#52525B] hover:text-[#18181B]'
                     }`}
                   >
-                    <Icon className="w-4 h-4" />
+                    <Icon className="w-3.5 h-3.5" />
                     {v.label}
                   </button>
                 );
@@ -360,17 +378,17 @@ export const EnterpriseHazardMap: React.FC = () => {
             </div>
 
             {profile.stages && (
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <span className="text-[13px] text-[#71717A]">施工阶段：</span>
+              <div className="flex items-center gap-1.5 text-[12.5px]">
+                <span className="text-[#71717A] font-medium">施工阶段：</span>
                 {profile.stages.map((st) => (
                   <button
                     key={st}
                     type="button"
-                    onClick={() => setSelectedStage(st)}
-                    className={`px-2.5 py-1 rounded-lg text-[12.5px] border cursor-pointer ${
+                    onClick={() => updateMapNavContext({ selectedStage: st })}
+                    className={`px-2.5 py-1 rounded-lg border cursor-pointer ${
                       selectedStage === st
                         ? 'border-[#18181B] bg-[#18181B] text-white'
-                        : 'border-[#E5E5E3] bg-white text-[#71717A]'
+                        : 'border-[#E5E5E3] bg-white text-[#52525B] hover:bg-[#EFEFED]'
                     }`}
                   >
                     {st}
@@ -381,156 +399,194 @@ export const EnterpriseHazardMap: React.FC = () => {
           </div>
         </div>
 
-        {/* ==================== SUB-VIEW 1: 空间分布（单图层聚焦） ==================== */}
+        {/* ==================== SUB-VIEW 1: 空间分布（单图层高亮 + 未知区独立斜线） ==================== */}
         {mapSubView === 'spatial' && (
           <div className="bg-white border border-[#E5E5E3] rounded-2xl p-5 space-y-4">
-            <div className="flex items-center justify-between gap-3 flex-wrap">
+            <div className="flex items-center justify-between gap-2.5 flex-wrap">
               <div className="flex items-center gap-1.5 flex-wrap">
-                <span className="text-[13px] font-medium text-[#71717A] inline-flex items-center gap-1 mr-1">
-                  <Layers className="w-3.5 h-3.5" /> 主图层（单选聚焦）：
+                <span className="text-[12.5px] font-semibold text-[#71717A] inline-flex items-center gap-1 mr-0.5">
+                  <Layers className="w-3.5 h-3.5" /> 统计图层：
                 </span>
-                {LAYER_OPTIONS.map((opt) => (
+                {LAYER_OPTIONS.map((layer) => (
                   <button
-                    key={opt.key}
+                    key={layer.key}
                     type="button"
-                    onClick={() => setMapLayer(opt.key)}
-                    className={`px-3 py-1 rounded-lg text-[13px] font-medium border cursor-pointer ${
-                      mapLayer === opt.key
+                    onClick={() => updateMapNavContext({ mapLayer: layer.key })}
+                    className={`px-2.5 py-1 rounded-lg text-[12.5px] font-medium cursor-pointer border transition-colors ${
+                      mapLayer === layer.key
                         ? 'border-[#DF5A2B] bg-[#FFF4F0] text-[#DF5A2B]'
-                        : 'border-[#E5E5E3] bg-white text-[#52525B] hover:bg-[#F7F7F5]'
+                        : 'border-[#E5E5E3] bg-white text-[#52525B] hover:bg-[#FAFAFA]'
                     }`}
                   >
-                    {opt.label}
+                    {layer.label}
                   </button>
                 ))}
               </div>
-              <span className="text-[12.5px] text-[#71717A]">{profile.mapKindLabel}</span>
+              <span className="text-[12px] text-[#71717A]">{profile.mapKindLabel}</span>
             </div>
 
-            {/* Interactive Spatial Canvas */}
-            <div className="relative w-full h-[380px] rounded-2xl border border-[#E5E5E3] bg-[#FAFAFA] overflow-hidden">
-              {/* Subtle gridlines */}
+            {/* Interactive Schematic Floorplan / Mine Topology */}
+            <div className="relative w-full h-[350px] rounded-2xl border border-[#E5E5E3] bg-[#FAFAFA] overflow-hidden">
               <div
-                className="absolute inset-0 pointer-events-none opacity-40"
+                className="absolute inset-0 opacity-40 pointer-events-none"
                 style={{
                   backgroundImage:
-                    'linear-gradient(to right, #E5E5E3 1px, transparent 1px), linear-gradient(to bottom, #E5E5E3 1px, transparent 1px)',
-                  backgroundSize: '36px 36px',
+                    'radial-gradient(circle, #D4D4D2 1px, transparent 1px)',
+                  backgroundSize: '20px 20px',
                 }}
               />
 
-              {/* Mine surface vs underground divider for Qinghe */}
-              {profile.id === 'map-qinghe' && (
-                <div className="absolute left-0 right-0 top-[33%] border-t-2 border-dashed border-[#A1A1AA] pointer-events-none flex justify-end px-4">
-                  <span className="-mt-3 px-2 bg-[#FAFAFA] text-[12px] text-[#71717A]">
-                    地面设施 ↑ / 井下采掘示意 ↓
-                  </span>
-                </div>
-              )}
-
-              {visibleZones.map((zone) => {
-                const vis = getZoneVisual(zone);
-                const selected = activeZone?.id === zone.id;
-                const showChangeFlag =
-                  isConditionChangedForEnterprise && zone.affectedByConditionChange;
+              {mapSnapshot.zones.map((dz) => {
+                const z = dz.zone;
+                const vis = getZoneVisual(dz);
+                const selected = activeZoneDerived?.zone.id === z.id;
                 return (
                   <button
-                    key={zone.id}
+                    key={z.id}
                     type="button"
-                    onClick={() => setSelectedZoneId(zone.id)}
+                    onClick={() => updateMapNavContext({ selectedZoneId: z.id })}
                     style={{
-                      left: `${zone.x}%`,
-                      top: `${zone.y}%`,
-                      width: `${zone.w}%`,
-                      height: `${zone.h}%`,
+                      left: `${z.x}%`,
+                      top: `${z.y}%`,
+                      width: `${z.w}%`,
+                      height: `${z.h}%`,
                     }}
-                    className={`absolute rounded-xl p-3 text-left flex flex-col justify-between transition-all cursor-pointer ${
-                      vis.bg
-                    } ${selected ? 'ring-2 ring-[#18181B] z-10' : 'hover:z-10'}`}
+                    className={`absolute rounded-xl p-3 text-left flex flex-col justify-between transition-all cursor-pointer ${vis.bg} ${
+                      selected ? 'ring-2 ring-[#18181B] ring-offset-1 z-10' : 'hover:border-[#18181B]'
+                    }`}
                   >
-                    <div className="flex items-start justify-between gap-2">
-                      <span className="text-[13.5px] font-semibold text-[#18181B] leading-snug">
-                        {zone.name}
-                      </span>
-                      {showChangeFlag && (
-                        <span className="shrink-0 px-1.5 py-0.5 rounded bg-[#B91C1C] text-white text-[11px] font-medium">
-                          工况已变
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between gap-1">
+                        <span
+                          className={`px-2 py-0.5 rounded text-[11px] font-medium ${vis.badgeCls}`}
+                        >
+                          {vis.badge}
                         </span>
-                      )}
+                        {dz.hasStaleAnalysisByCondition && (
+                          <span className="px-1.5 py-0.5 rounded bg-[#B91C1C] text-white text-[10.5px] font-medium">
+                            工况变更待复核
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[13.5px] font-semibold text-[#18181B] leading-snug">
+                        {z.name}
+                      </div>
                     </div>
-                    <div className="flex items-center justify-between gap-2 flex-wrap">
-                      <span
-                        className={`px-2 py-0.5 rounded text-[12px] font-medium truncate max-w-full ${vis.badgeCls}`}
-                      >
-                        {vis.badge}
-                      </span>
+
+                    <div className="text-[11.5px] text-[#71717A] tabular-nums truncate">
+                      {z.isUncovered
+                        ? '本周期未检查 · 禁止标绿'
+                        : `确认隐患 ${dz.confirmedHazardCount} · 待核 ${dz.pendingClueCount}${
+                            dz.overdueCount > 0 ? ` · 逾期 ${dz.overdueCount}` : ''
+                          }`}
                     </div>
                   </button>
                 );
               })}
-
-              <div className="absolute bottom-2 right-3 text-[11.5px] text-[#A1A1AA]">
-                {profile.coordinateDisclaimer}
-              </div>
             </div>
 
-            {/* Selected Zone Detail & Drilldown Strip */}
-            {activeZone && (
-              <div className="rounded-xl border border-[#E5E5E3] bg-[#FAFAFA] p-4 flex items-center justify-between gap-4 flex-wrap">
-                <div className="space-y-1 min-w-0">
-                  <div className="text-[15.5px] font-semibold text-[#18181B]">
-                    选中区域：{activeZone.name}
-                  </div>
-                  {activeZone.isUncovered ? (
-                    <div className="text-[13.5px] text-[#52525B]">
-                      {activeZone.uncoveredReason}
-                    </div>
-                  ) : (
-                    <div className="text-[13.5px] text-[#52525B] tabular-nums">
-                      确认隐患 {activeZone.confirmedHazardCount} · 待核线索 {activeZone.pendingClueCount} ·
-                      关键控制待验/失效 {activeZone.keyControlIssueCount} · 逾期 {activeZone.overdueCount}
-                      {activeZone.activeWorkLabel ? ` ｜ 当前作业：${activeZone.activeWorkLabel}` : ''}
-                    </div>
-                  )}
-                </div>
+            <div className="text-[12px] text-[#A1A1AA]">{profile.coordinateDisclaimer}</div>
 
-                <div className="flex items-center gap-2 shrink-0">
-                  {activeZone.linkedSceneId && (
+            {/* Selected Zone Detail & Live Linked Items Strip */}
+            {activeZoneDerived && (
+              <div className="rounded-xl border border-[#E5E5E3] bg-[#FAFAFA] p-4 space-y-3">
+                <div className="flex items-start justify-between gap-4 flex-wrap">
+                  <div className="space-y-1 min-w-0 flex-1">
+                    <div className="text-[15px] font-semibold text-[#18181B]">
+                      {activeZoneDerived.zone.name}
+                    </div>
+                    {activeZoneDerived.zone.isUncovered ? (
+                      <div className="text-[13.5px] text-[#52525B]">
+                        盲区说明：{activeZoneDerived.zone.uncoveredReason}
+                      </div>
+                    ) : (
+                      <div className="text-[13px] text-[#52525B] tabular-nums">
+                        实时关联分项 {activeZoneDerived.linkedItems.length} 条 ｜ 确认隐患{' '}
+                        {activeZoneDerived.confirmedHazardCount} ｜ 待核线索{' '}
+                        {activeZoneDerived.pendingClueCount} ｜ 控制失效/待验{' '}
+                        {activeZoneDerived.failedControlCount}/{activeZoneDerived.pendingVerifyControlCount}
+                        {activeZoneDerived.zone.activeWorkLabel
+                          ? ` ｜ 当前作业：${activeZoneDerived.zone.activeWorkLabel}`
+                          : ''}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                    {activeZoneDerived.zone.linkedSceneId && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          openSceneWorkbench(activeZoneDerived.zone.linkedSceneId!, undefined, true)
+                        }
+                        className="h-9 px-3.5 rounded-xl bg-[#DF5A2B] hover:bg-[#C94B20] text-white text-[13px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        进入专业场景分析
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                     <button
                       type="button"
-                      onClick={() => openSceneWorkbench(activeZone.linkedSceneId!, undefined, true)}
-                      className="h-9.5 px-4 rounded-xl bg-[#DF5A2B] hover:bg-[#C94B20] text-white text-[13.5px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                      onClick={() => updateMapNavContext({ mapSubView: 'topology' })}
+                      className="h-9 px-3 rounded-xl border border-[#E5E5E3] bg-white hover:bg-[#EFEFED] text-[#18181B] text-[13px] font-medium cursor-pointer"
                     >
-                      下钻至专业场景分析
-                      <ArrowRight className="w-4 h-4" />
+                      查看系统关联
                     </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setMapSubView('topology')}
-                    className="h-9.5 px-3.5 rounded-xl border border-[#E5E5E3] bg-white hover:bg-[#EFEFED] text-[#18181B] text-[13.5px] font-medium cursor-pointer"
-                  >
-                    查看系统关联
-                  </button>
+                  </div>
                 </div>
+
+                {/* Reconcilable Live Items inside this Zone */}
+                {activeZoneDerived.linkedItems.length > 0 && (
+                  <div className="pt-2 border-t border-[#E5E5E3] space-y-1.5">
+                    <div className="text-[12px] font-semibold text-[#71717A]">
+                      该区域实时关联检查分项（点击可核查原单，台账状态变动实时同步）：
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                      {activeZoneDerived.linkedItems.map((it) => (
+                        <button
+                          key={it.id}
+                          type="button"
+                          onClick={() => openValidatedCase(it.caseId, profile.enterpriseId)}
+                          className="rounded-lg border border-[#E5E5E3] bg-white hover:border-[#DF5A2B] px-3 py-2 text-left flex items-center justify-between gap-2 cursor-pointer"
+                        >
+                          <div className="min-w-0">
+                            <div className="font-mono text-[11.5px] text-[#71717A]">{it.id}</div>
+                            <div className="text-[13px] font-medium text-[#18181B] truncate">
+                              {it.title}
+                            </div>
+                          </div>
+                          <span className="text-[11.5px] px-2 py-0.5 rounded bg-[#FFF4F0] text-[#DF5A2B] shrink-0">
+                            {it.verificationStatus === 'confirmed'
+                              ? it.governanceStatus === 'recheck_passed'
+                                ? '已闭环'
+                                : '确认隐患'
+                              : it.verificationStatus === 'excluded'
+                                ? '已排除'
+                                : '待核查'}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </div>
         )}
 
-        {/* ==================== SUB-VIEW 2: 系统关联（含 D-02 共因确认/否定双分支） ==================== */}
+        {/* ==================== SUB-VIEW 2: 系统关联（含真实人工核实表单与历史） ==================== */}
         {mapSubView === 'topology' && (
           <div className="bg-white border border-[#E5E5E3] rounded-2xl p-5 space-y-4">
             <div className="flex items-center justify-between gap-3 flex-wrap">
               <div>
-                <h3 className="text-[16.5px] font-semibold text-[#18181B]">
+                <h3 className="text-[16px] font-semibold text-[#18181B]">
                   共用设施与工艺系统关联图
                 </h3>
-                <p className="text-[13px] text-[#71717A] mt-0.5">
-                  区分档案/现场已确认关联（实线）与 AI 建议待核共因（橙色虚线）；支持凭证据确认或否定关联。
+                <p className="text-[12.5px] text-[#71717A] mt-0.5">
+                  区分档案/现场已确认关联（实线）与 AI 建议待核共因（橙色虚线）；确认或否定须填写核实人与实测依据。
                 </p>
               </div>
-              <div className="flex items-center gap-3 text-[12.5px] text-[#52525B] flex-wrap">
+              <div className="flex items-center gap-3 text-[12px] text-[#52525B] flex-wrap">
                 <span className="inline-flex items-center gap-1.5">
                   <span className="w-5 h-0.5 bg-[#18181B] inline-block" /> 档案/现场已确认
                 </span>
@@ -543,10 +599,9 @@ export const EnterpriseHazardMap: React.FC = () => {
               </div>
             </div>
 
-            {/* Interactive SVG Topology Graph */}
+            {/* Interactive SVG Topology Graph (cleanly layered: lines -> nodes -> edge pills) */}
             <div className="rounded-2xl border border-[#E5E5E3] bg-[#FAFAFA] p-3 overflow-hidden">
               <svg viewBox="0 0 840 340" className="w-full h-auto block">
-                {/* Edges (lines first) */}
                 {profile.topologyEdges.map((edge) => {
                   const fromNode = profile.topologyNodes.find((n) => n.id === edge.from);
                   const toNode = profile.topologyNodes.find((n) => n.id === edge.to);
@@ -566,7 +621,6 @@ export const EnterpriseHazardMap: React.FC = () => {
                       : rType === 'rejected'
                         ? '3 5'
                         : undefined;
-
                   return (
                     <line
                       key={edge.id}
@@ -582,7 +636,6 @@ export const EnterpriseHazardMap: React.FC = () => {
                   );
                 })}
 
-                {/* Nodes */}
                 {profile.topologyNodes.map((node) => {
                   const selected = activeTopoNode?.id === node.id;
                   const fill =
@@ -603,7 +656,7 @@ export const EnterpriseHazardMap: React.FC = () => {
                   return (
                     <g
                       key={node.id}
-                      onClick={() => setSelectedTopoNodeId(node.id)}
+                      onClick={() => updateMapNavContext({ selectedTopoNodeId: node.id })}
                       className="cursor-pointer"
                     >
                       <rect
@@ -643,7 +696,6 @@ export const EnterpriseHazardMap: React.FC = () => {
                   );
                 })}
 
-                {/* Edge labels (rendered cleanly above nodes with zero occlusion) */}
                 {profile.topologyEdges.map((edge) => {
                   const fromNode = profile.topologyNodes.find((n) => n.id === edge.from);
                   const toNode = profile.topologyNodes.find((n) => n.id === edge.to);
@@ -661,12 +713,11 @@ export const EnterpriseHazardMap: React.FC = () => {
                   const midY = (fromNode.y + toNode.y) / 2;
                   const displayLabel =
                     edge.isD02CommonCauseEdge && d02CauseState === 'confirmed'
-                      ? '工程师已确认共因'
+                      ? '已核实共因'
                       : edge.isD02CommonCauseEdge && d02CauseState === 'rejected'
-                        ? '已凭证据否定共因'
+                        ? '已否定共因'
                         : edge.label;
-                  const pillW = Math.min(126, Math.max(88, displayLabel.length * 10 + 14));
-
+                  const pillW = Math.min(126, Math.max(82, displayLabel.length * 10 + 14));
                   return (
                     <g key={`${edge.id}-lbl`} className="pointer-events-none">
                       <rect
@@ -696,14 +747,14 @@ export const EnterpriseHazardMap: React.FC = () => {
               </svg>
             </div>
 
-            {/* D-02 Interactive Common-Cause Confirmation / Rejection Panel (Core Enterprise Case!) */}
+            {/* F10 FIX: Explicit Real Operator + Evidence Verification Panel for D-02 Common Cause */}
             {profile.id === 'map-huasheng' && (
               <div className="rounded-2xl border border-[#F5D0C5] bg-[#FFFBF9] p-4 space-y-3">
                 <div className="flex items-start justify-between gap-3 flex-wrap">
                   <div className="space-y-1">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="px-2.5 py-0.5 rounded text-[12px] font-semibold bg-[#18181B] text-white">
-                        D-02 集中除尘共因研判
+                        D-02 集中除尘共因核实记录
                       </span>
                       <span
                         className={`px-2.5 py-0.5 rounded text-[12px] font-medium ${
@@ -714,137 +765,168 @@ export const EnterpriseHazardMap: React.FC = () => {
                               : 'bg-[#FFF4F0] text-[#DF5A2B]'
                         }`}
                       >
-                        当前状态：
                         {d02CauseState === 'confirmed'
-                          ? '专业人员已确认共因 → 已挂接企业专项治理'
+                          ? `已核实共因（${d02DecisionRecord?.actorName} · ${d02DecisionRecord?.decidedAt}）`
                           : d02CauseState === 'rejected'
-                            ? '已凭证据否定共因 → 三工位继续独立处理'
-                            : 'AI 建议待核关联（等待工程师核实风速与压差）'}
+                            ? `已否定共因（${d02DecisionRecord?.actorName} · ${d02DecisionRecord?.decidedAt}）`
+                            : 'AI 建议待核（等待专业人员录入核实依据）'}
                       </span>
                     </div>
-                    <p className="text-[13.5px] text-[#52525B] leading-relaxed">
-                      {d02DecisionNote}
+                    <p className="text-[13px] text-[#52525B] leading-relaxed">
+                      {d02DecisionRecord?.conclusionNote}
+                    </p>
+                    <p className="text-[12.5px] text-[#71717A]">
+                      依据记录：{d02DecisionRecord?.evidenceSummary}
                     </p>
                   </div>
 
-                  {d02CauseState === 'confirmed' && (
+                  <div className="flex items-center gap-2 shrink-0">
+                    {d02CauseState === 'confirmed' && (
+                      <button
+                        type="button"
+                        onClick={() => openGovernanceProgram('PRG-20261212-D02')}
+                        className="h-9 px-3.5 rounded-xl bg-[#DF5A2B] hover:bg-[#C94B20] text-white text-[13px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <GitBranch className="w-4 h-4" />
+                        进入 D-02 专项治理 →
+                      </button>
+                    )}
                     <button
                       type="button"
-                      onClick={() => openGovernanceProgram('PRG-20261212-D02')}
-                      className="h-9.5 px-4 rounded-xl bg-[#DF5A2B] hover:bg-[#C94B20] text-white text-[13.5px] font-medium inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                      onClick={() => setShowCcHistory((v) => !v)}
+                      className="h-9 px-3 rounded-xl border border-[#E5E5E3] bg-white text-[12.5px] text-[#52525B] inline-flex items-center gap-1 cursor-pointer"
                     >
-                      <GitBranch className="w-4 h-4" />
-                      进入 D-02 企业专项治理 →
+                      <History className="w-3.5 h-3.5" />
+                      历史（{d02DecisionRecord?.history.length || 0}）
                     </button>
-                  )}
+                  </div>
                 </div>
 
-                <div className="flex items-center gap-2.5 flex-wrap pt-1">
+                {/* Operator & Field Evidence Inputs (NO hardcoded fake conclusion!) */}
+                <div className="grid grid-cols-1 md:grid-cols-4 gap-2 pt-1">
+                  <input
+                    value={ccActorName}
+                    onChange={(e) => setCcActorName(e.target.value)}
+                    placeholder="核实人姓名（必填）"
+                    className="h-9 px-3 rounded-xl border border-[#E5E5E3] bg-white text-[13px]"
+                  />
+                  <input
+                    value={ccActorRole}
+                    onChange={(e) => setCcActorRole(e.target.value)}
+                    placeholder="专业/岗位（如 设备工程师）"
+                    className="h-9 px-3 rounded-xl border border-[#E5E5E3] bg-white text-[13px]"
+                  />
+                  <input
+                    value={ccEvidenceInput}
+                    onChange={(e) => setCcEvidenceInput(e.target.value)}
+                    placeholder="请填写现场风速/压差实测证据或否定理由..."
+                    className="md:col-span-2 h-9 px-3 rounded-xl border border-[#E5E5E3] bg-white text-[13px]"
+                  />
+                </div>
+
+                <div className="flex items-center gap-2 flex-wrap">
                   <button
                     type="button"
-                    onClick={() =>
-                      setD02CauseDecision(
-                        'confirmed',
-                        '专业结论（李强/设备工程师）：实测 #1-#3 支管风速均低于设计值且 D-02 压差达 2.4kPa，确认三工位积尘与 D-02 滤筒堵塞存在共同设施原因，已关联形成跨部门企业专项治理（是否构成重大隐患仍按工贸第11条独立核对）。',
-                      )
-                    }
-                    className={`h-9 px-3.5 rounded-xl text-[13px] font-medium inline-flex items-center gap-1.5 cursor-pointer ${
-                      d02CauseState === 'confirmed'
-                        ? 'bg-[#16A34A] text-white'
-                        : 'border border-[#16A34A] bg-[#ECFDF5] text-[#15803D] hover:bg-[#DCFCE7]'
-                    }`}
+                    onClick={() => {
+                      if (!ccActorName.trim() || !ccEvidenceInput.trim()) {
+                        showToast('请先填写核实人与实测依据后再记录专业结论');
+                        return;
+                      }
+                      recordCommonCauseDecision({
+                        relationKey: 'rel-huasheng-d02',
+                        enterpriseId: profile.enterpriseId,
+                        state: 'confirmed',
+                        actorName: ccActorName.trim(),
+                        actorRole: ccActorRole.trim() || '专业工程师',
+                        evidenceSummary: ccEvidenceInput.trim(),
+                        conclusionNote: `经 ${ccActorName.trim()}（${ccActorRole.trim() || '专业工程师'}）依据现场证据核实，确认三工位积尘与 D-02 存在共同设施原因，已挂接跨部门专项治理（重大隐患判定仍按工贸第11条独立核对）。`,
+                      });
+                    }}
+                    className="h-9 px-3.5 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-[13px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     <CheckCircle2 className="w-4 h-4" />
-                    确认 D-02 共因关联并推进专项治理
+                    记录实测证据并确认共因关联
                   </button>
 
                   <button
                     type="button"
-                    onClick={() =>
-                      setD02CauseDecision(
-                        'rejected',
-                        `已否定共因假设：${rejectReasonInput} 原三个工位分项继续独立核查与整改，不合并删除。`,
-                      )
-                    }
-                    className={`h-9 px-3.5 rounded-xl text-[13px] font-medium inline-flex items-center gap-1.5 cursor-pointer ${
-                      d02CauseState === 'rejected'
-                        ? 'bg-[#18181B] text-white'
-                        : 'border border-[#D4D4D2] bg-white text-[#52525B] hover:bg-[#EFEFED]'
-                    }`}
-                  >
-                    <XCircle className="w-4 h-4" />
-                    凭证据否定共因假设（各工位独立处理）
-                  </button>
-
-                  {d02CauseState !== 'ai_pending' && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setD02CauseDecision(
-                          'ai_pending',
-                          'AI 建议待核：根据档案风管连接关系与压差偏高日志提出共因假设，待设备与安全工程师核实支管风速后定论。',
-                        )
+                    onClick={() => {
+                      if (!ccActorName.trim() || !ccEvidenceInput.trim()) {
+                        showToast('请先填写核实人与否定证据后再记录');
+                        return;
                       }
-                      className="h-9 px-3 rounded-xl text-[12.5px] text-[#71717A] hover:text-[#18181B] cursor-pointer"
-                    >
-                      恢复待核状态
-                    </button>
-                  )}
+                      recordCommonCauseDecision({
+                        relationKey: 'rel-huasheng-d02',
+                        enterpriseId: profile.enterpriseId,
+                        state: 'rejected',
+                        actorName: ccActorName.trim(),
+                        actorRole: ccActorRole.trim() || '专业工程师',
+                        evidenceSummary: ccEvidenceInput.trim(),
+                        conclusionNote: `经 ${ccActorName.trim()} 凭现场证据否定 D-02 共因假设：${ccEvidenceInput.trim()}。原三个工位分项继续独立核查整改，不合并删除。`,
+                      });
+                    }}
+                    className="h-9 px-3.5 rounded-xl border border-[#D4D4D2] bg-white hover:bg-[#EFEFED] text-[#18181B] text-[13px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <XCircle className="w-4 h-4 text-[#71717A]" />
+                    凭证据否定共因假设
+                  </button>
                 </div>
 
-                <input
-                  value={rejectReasonInput}
-                  onChange={(e) => setRejectReasonInput(e.target.value)}
-                  placeholder="填写否定共因的现场实测依据..."
-                  className="w-full h-9 px-3 rounded-lg border border-[#E5E5E3] bg-white text-[13px] text-[#52525B]"
-                />
+                {showCcHistory && d02DecisionRecord && (
+                  <div className="pt-2 border-t border-[#F5D0C5] space-y-1.5 text-[12px]">
+                    {d02DecisionRecord.history.map((h) => (
+                      <div key={h.id} className="rounded-lg bg-white border border-[#E5E5E3] px-3 py-2">
+                        <span className="font-medium text-[#18181B]">{h.actorName}</span> ·{' '}
+                        <span className="text-[#71717A] tabular-nums">{h.decidedAt}</span> —{' '}
+                        <span className="text-[#52525B]">{h.conclusionNote}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
 
             {/* Selected Topology Node Details */}
             {activeTopoNode && (
-              <div className="rounded-xl border border-[#E5E5E3] bg-[#FAFAFA] p-4 space-y-3">
-                <div className="flex items-start justify-between gap-3 flex-wrap">
-                  <div>
-                    <div className="text-[15.5px] font-semibold text-[#18181B]">
-                      节点详情：{activeTopoNode.label}
-                    </div>
-                    <div className="text-[13.5px] text-[#52525B] mt-0.5">
-                      {activeTopoNode.summary}
-                    </div>
+              <div className="rounded-xl border border-[#E5E5E3] bg-[#FAFAFA] p-4 space-y-2 text-[13px]">
+                <div className="flex items-center justify-between gap-3 flex-wrap">
+                  <div className="font-semibold text-[15px] text-[#18181B]">
+                    当前节点：{activeTopoNode.label}
                   </div>
                   {activeTopoNode.linkedSceneId && (
                     <button
                       type="button"
-                      onClick={() => openSceneWorkbench(activeTopoNode.linkedSceneId!, 'bowtie', true)}
-                      className="h-9 px-3.5 rounded-xl bg-[#18181B] hover:bg-[#27272A] text-white text-[13px] font-medium inline-flex items-center gap-1 cursor-pointer shrink-0"
+                      onClick={() =>
+                        openSceneWorkbench(activeTopoNode.linkedSceneId!, 'bowtie', true)
+                      }
+                      className="text-[13px] font-medium text-[#DF5A2B] hover:underline inline-flex items-center gap-1 cursor-pointer"
                     >
-                      下钻专业分析 <ChevronRight className="w-4 h-4" />
+                      下钻查看该节点专业分析 <ArrowRight className="w-3.5 h-3.5" />
                     </button>
                   )}
                 </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-[13px]">
-                  <div className="rounded-lg bg-white border border-[#E5E5E3] p-3 space-y-1">
-                    <div className="font-semibold text-[#18181B]">关联区域与责任部门</div>
-                    <div className="text-[#52525B]">区域：{activeTopoNode.affectedAreas.join('、')}</div>
-                    <div className="text-[#52525B]">专业：{activeTopoNode.requiredSpecialties.join('、')}</div>
-                    <div className="text-[#52525B]">部门：{activeTopoNode.responsibleDepts.join('、')}</div>
+                <p className="text-[#52525B]">{activeTopoNode.summary}</p>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 pt-1">
+                  <div className="rounded-lg bg-white border border-[#E5E5E3] p-2.5">
+                    <div className="text-[11.5px] font-semibold text-[#71717A]">影响区域</div>
+                    <div className="text-[#18181B] mt-0.5">
+                      {activeTopoNode.affectedAreas.join('、')}
+                    </div>
                   </div>
-                  <div className="rounded-lg bg-white border border-[#E5E5E3] p-3 space-y-1">
-                    <div className="font-semibold text-[#B91C1C]">已确认 / 待核问题</div>
-                    {activeTopoNode.confirmedProblems.map((p, i) => (
-                      <div key={`c-${i}`} className="text-[#B91C1C]">• [已核] {p}</div>
-                    ))}
-                    {activeTopoNode.pendingProblems.map((p, i) => (
-                      <div key={`p-${i}`} className="text-[#DF5A2B]">• [待核] {p}</div>
-                    ))}
+                  <div className="rounded-lg bg-white border border-[#E5E5E3] p-2.5">
+                    <div className="text-[11.5px] font-semibold text-[#71717A]">涉及专业与部门</div>
+                    <div className="text-[#18181B] mt-0.5">
+                      {activeTopoNode.requiredSpecialties.join('、')} ｜{' '}
+                      {activeTopoNode.responsibleDepts.join('、')}
+                    </div>
                   </div>
-                  <div className="rounded-lg bg-white border border-[#E5E5E3] p-3 space-y-1">
-                    <div className="font-semibold text-[#18181B]">受影响关键控制</div>
-                    {activeTopoNode.affectedControls.map((c, i) => (
-                      <div key={i} className="text-[#52525B]">• {c}</div>
-                    ))}
+                  <div className="rounded-lg bg-white border border-[#E5E5E3] p-2.5">
+                    <div className="text-[11.5px] font-semibold text-[#71717A]">关联分项编号</div>
+                    <div className="font-mono text-[12px] text-[#18181B] mt-0.5">
+                      {activeTopoNode.linkedItemIds.length > 0
+                        ? activeTopoNode.linkedItemIds.join(', ')
+                        : '暂无已关联检查分项'}
+                    </div>
                   </div>
                 </div>
               </div>
@@ -852,27 +934,27 @@ export const EnterpriseHazardMap: React.FC = () => {
           </div>
         )}
 
-        {/* ==================== SUB-VIEW 3: 专业覆盖矩阵 ==================== */}
+        {/* ==================== SUB-VIEW 3: 专业覆盖矩阵（7态分离 + 上下文保留） ==================== */}
         {mapSubView === 'matrix' && (
           <div className="bg-white border border-[#E5E5E3] rounded-2xl p-5 space-y-4">
             <div className="flex items-start justify-between gap-3 flex-wrap">
               <div>
-                <h3 className="text-[16.5px] font-semibold text-[#18181B]">
-                  专业覆盖矩阵（行：区域/系统 × 列：适用专业）
+                <h3 className="text-[16px] font-semibold text-[#18181B]">
+                  区域/系统 × 技术专业覆盖矩阵
                 </h3>
-                <p className="text-[13px] text-[#71717A] mt-0.5">
-                  未检查或材料不足明确标为灰色虚线“未知”，绝不涂绿；不适用专业单独标识，不作缺失扣分。点击单元格可查看记录与下钻。
+                <p className="text-[12.5px] text-[#71717A] mt-0.5">
+                  区分“已查无隐患 / 确认隐患 / 待核实 / 整改中 / 材料过期 / 未覆盖(未知) / 不适用”，点击单元格查看范围并可下钻返回。
                 </p>
               </div>
             </div>
 
             <div className="overflow-x-auto border border-[#E5E5E3] rounded-xl">
-              <table className="w-full min-w-[740px] text-left border-collapse text-[13.5px]">
+              <table className="w-full text-left border-collapse text-[12.5px]">
                 <thead>
-                  <tr className="bg-[#FAFAFA] border-b border-[#E5E5E3] text-[13px] text-[#71717A]">
-                    <th className="py-3 px-4 w-52">区域 / 共用系统</th>
+                  <tr className="border-b border-[#E5E5E3] bg-[#FAFAFA] text-[#71717A]">
+                    <th className="py-2.5 px-3 font-medium">区域 / 系统</th>
                     {profile.matrixSpecialties.map((sp) => (
-                      <th key={sp} className="py-3 px-3 text-center">
+                      <th key={sp} className="py-2.5 px-2.5 font-medium text-center">
                         {sp}
                       </th>
                     ))}
@@ -881,26 +963,27 @@ export const EnterpriseHazardMap: React.FC = () => {
                 <tbody className="divide-y divide-[#E5E5E3]">
                   {profile.matrixRows.map((row) => (
                     <tr key={row.rowId}>
-                      <td className="py-3 px-4 font-semibold text-[#18181B] bg-[#FAFAFA]/60">
+                      <td className="py-2.5 px-3 font-medium text-[#18181B] bg-[#FAFAFA]/60">
                         {row.areaOrSystem}
                       </td>
                       {row.cells.map((cell) => {
                         const meta = MATRIX_STATUS_META[cell.status];
-                        const isSel =
-                          selectedCell?.area === row.areaOrSystem &&
-                          selectedCell?.cell.specialty === cell.specialty;
+                        const cellKey = `${row.rowId}::${cell.specialty}`;
+                        const active = mapNavContext.selectedMatrixCellKey === cellKey;
                         return (
-                          <td key={cell.specialty} className="p-2 text-center">
+                          <td key={cell.specialty} className="p-1.5 text-center">
                             <button
                               type="button"
-                              onClick={() => setSelectedCell({ area: row.areaOrSystem, cell })}
-                              className={`w-full px-2.5 py-2.5 rounded-lg border text-[12.5px] cursor-pointer transition-all ${
-                                meta.cls
-                              } ${isSel ? 'ring-2 ring-[#18181B]' : 'hover:opacity-90'}`}
+                              onClick={() =>
+                                updateMapNavContext({ selectedMatrixCellKey: cellKey })
+                              }
+                              className={`w-full rounded-lg border px-2 py-2 text-[12px] cursor-pointer transition-all ${meta.cls} ${
+                                active ? 'ring-2 ring-[#18181B]' : 'hover:opacity-90'
+                              }`}
                             >
                               <div>{meta.label}</div>
                               {cell.lastCheckedAt && (
-                                <div className="text-[11px] opacity-75 tabular-nums mt-0.5">
+                                <div className="text-[10.5px] opacity-75 tabular-nums mt-0.5">
                                   {cell.lastCheckedAt}
                                 </div>
                               )}
@@ -916,7 +999,7 @@ export const EnterpriseHazardMap: React.FC = () => {
 
             {selectedCell && (
               <div className="rounded-xl border border-[#E5E5E3] bg-[#FAFAFA] p-4 flex items-start justify-between gap-4 flex-wrap">
-                <div className="space-y-1 text-[13.5px]">
+                <div className="space-y-1 text-[13px]">
                   <div className="font-semibold text-[#18181B]">
                     {selectedCell.area} · {selectedCell.cell.specialty}（
                     {MATRIX_STATUS_META[selectedCell.cell.status].label}）
@@ -946,12 +1029,12 @@ export const EnterpriseHazardMap: React.FC = () => {
       {drawerOpen && (
         <aside className="w-[310px] xl:w-[340px] shrink-0 border-l border-[#E5E5E3] bg-white overflow-y-auto p-4 space-y-3.5">
           <div>
-            <h3 className="text-[16px] font-semibold text-[#18181B] inline-flex items-center gap-1.5">
+            <h3 className="text-[15.5px] font-semibold text-[#18181B] inline-flex items-center gap-1.5">
               <ShieldAlert className="w-4.5 h-4.5 text-[#DF5A2B]" />
               企业级研判列表（{profile.insights.length}）
             </h3>
-            <p className="text-[12.5px] text-[#71717A] mt-0.5">
-              每条研判均标明来源、范围、依据与待确认项，支持进入原证据与专项治理。
+            <p className="text-[12px] text-[#71717A] mt-0.5">
+              默认展示发现、对象、判断来源与下一步；支持进入已有专项或基于当前研判新建专项治理。
             </p>
           </div>
 
@@ -977,12 +1060,12 @@ export const EnterpriseHazardMap: React.FC = () => {
                     </span>
                   </div>
 
-                  <div className="text-[14px] font-semibold text-[#18181B] leading-snug">
+                  <div className="text-[13.5px] font-semibold text-[#18181B] leading-snug">
                     {ins.title}
                   </div>
-                  <div className="text-[12.5px] text-[#71717A]">范围：{ins.scope}</div>
+                  <div className="text-[12px] text-[#71717A]">对象：{ins.scope}</div>
 
-                  <div className="flex items-center justify-between gap-2 pt-1">
+                  <div className="flex items-center justify-between gap-2 pt-1 flex-wrap">
                     <button
                       type="button"
                       onClick={() =>
@@ -992,9 +1075,9 @@ export const EnterpriseHazardMap: React.FC = () => {
                             : [...prev, ins.id],
                         )
                       }
-                      className="text-[12.5px] text-[#52525B] hover:text-[#18181B] cursor-pointer"
+                      className="text-[12px] text-[#52525B] hover:text-[#18181B] cursor-pointer"
                     >
-                      {expanded ? '收起依据' : '展开事实与待确认项'}
+                      {expanded ? '收起依据' : '展开事实与缺口'}
                     </button>
 
                     <div className="flex items-center gap-2">
@@ -1002,25 +1085,49 @@ export const EnterpriseHazardMap: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => openSceneWorkbench(ins.linkedSceneId!, undefined, true)}
-                          className="text-[12.5px] font-medium text-[#DF5A2B] hover:underline cursor-pointer"
+                          className="text-[12px] font-medium text-[#DF5A2B] hover:underline cursor-pointer"
                         >
                           看分析
                         </button>
                       )}
-                      {ins.linkedProgramId && (
+                      {ins.linkedProgramId ? (
                         <button
                           type="button"
                           onClick={() => openGovernanceProgram(ins.linkedProgramId)}
-                          className="text-[12.5px] font-medium text-[#18181B] hover:underline cursor-pointer"
+                          className="text-[12px] font-medium text-[#18181B] hover:underline cursor-pointer"
                         >
                           去专项 →
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            createGovernanceProgram({
+                              enterpriseId: profile.enterpriseId,
+                              enterpriseMapId: profile.id,
+                              enterpriseName: profile.enterpriseName,
+                              linkedSceneId: ins.linkedSceneId,
+                              title: `${profile.enterpriseName}：${ins.title.slice(0, 26)}专项治理`,
+                              triggerType:
+                                ins.category === 'shared_system'
+                                  ? '共用系统缺陷'
+                                  : ins.category === 'repeat_issue'
+                                    ? '反复发生问题'
+                                    : '跨部门专项治理',
+                              triggerBasis: `${ins.title}（${ins.facts.join('；')}）`,
+                              linkedOriginalItemIds: mapSnapshot.uniqueItemIds.slice(0, 3),
+                            })
+                          }
+                          className="text-[12px] font-medium text-[#18181B] hover:text-[#DF5A2B] inline-flex items-center gap-0.5 cursor-pointer"
+                        >
+                          <Plus className="w-3 h-3" /> 发起专项
                         </button>
                       )}
                     </div>
                   </div>
 
                   {expanded && (
-                    <div className="pt-2 border-t border-[#E5E5E3] space-y-1.5 text-[12.5px]">
+                    <div className="pt-2 border-t border-[#E5E5E3] space-y-1.5 text-[12px]">
                       <div className="text-[#52525B]">
                         <strong>涉及专业：</strong>
                         {ins.specialties.join('、')}

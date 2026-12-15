@@ -13,28 +13,22 @@ export interface CapabilityBoundaryItem {
 
 export const BACKEND_INTEGRATION_CHECKLIST: CapabilityBoundaryItem[] = [
   {
-    capability: '知识库只读检索（法规/重大标准/方法/案例）',
+    capability: 'QwenPaw 连续任务执行与 SSE 流式事件接入',
     status: 'api_contract_ready_mock_fallback',
-    endpointOrContract: 'POST /api/v1/search { query, limit }',
-    note: '已按只读接口规范封装；未配置 VITE_KNOWLEDGE_API_BASE 时回退本地合规样例库。绝不调用知识后台上传/发布接口。',
+    endpointOrContract: 'POST /api/console/chat (Header: X-Agent-Id, stream: true)',
+    note: '已封装 AgentClient 与任务区抽屉；切换为「真实服务模式」后直连配置地址，异常时不静默回落演示数据。',
   },
   {
-    capability: '知识条文原文与版本详情拉取',
+    capability: '知识库只读检索与条文原文详情',
     status: 'api_contract_ready_mock_fallback',
-    endpointOrContract: 'POST /api/v1/search/detail { snapshot, ref }',
-    note: '支持引用快照过期后自动重新检索。',
+    endpointOrContract: 'POST /api/v1/search & POST /api/v1/search/detail',
+    note: '支持快照过期精确同 ref 校验与版本核对提醒，绝不静默替换无关条文。',
   },
   {
-    capability: '企业档案与历史产量/台账联查',
+    capability: '企业档案、检查分项、专业分析与地图统一持久仓',
     status: 'simulated_local',
-    endpointOrContract: '待后端提供企业档案与台账查询接口',
-    note: '当前使用虚构演示企业（清河井工煤矿、华盛精密制造等），支持关闭联查与冲突/缺失如实提示。',
-  },
-  {
-    capability: '检查单、分项线索、复核与整改闭环持久化',
-    status: 'simulated_local',
-    endpointOrContract: '待后端提供检查事项/分项/复核持久化 API',
-    note: '当前使用同浏览器版本隔离缓存（anxun_zhicha_v2_state），供手机与电脑视图共用演示数据，非真实跨设备联网同步。',
+    endpointOrContract: '本地 v3 统一仓（anxun_zhicha_v3_domain_state），预留业务后端同步接口',
+    note: '台账、地图三视图、专业分析保存与专项治理共用同一业务数据；同浏览器 PC/手机视图共享，非跨设备联网同步。',
   },
   {
     capability: '现场图片视觉识别 / 语音转写 / GPS 定位',

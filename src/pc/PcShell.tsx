@@ -1,10 +1,12 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   BookOpen,
   ClipboardList,
   Compass,
   Database,
   FilePlus2,
+  PanelLeftClose,
+  PanelLeftOpen,
   Search,
   ShieldCheck,
   SlidersHorizontal,
@@ -27,7 +29,9 @@ export const PcShell: React.FC = () => {
     subjectMode,
     queryViewMode,
     setQueryViewMode,
+    runtimeSettings,
   } = useApp();
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const metrics = computeBusinessMetrics(cases, '全部', DEMO_TODAY);
 
   const renderContent = () => {
@@ -47,7 +51,7 @@ export const PcShell: React.FC = () => {
                   }`}
                 >
                   <Search className="w-4 h-4 text-[#DF5A2B]" />
-                  直接提问与动态补参
+                  直接提问与补充条件
                 </button>
                 <button
                   type="button"
@@ -59,11 +63,11 @@ export const PcShell: React.FC = () => {
                   }`}
                 >
                   <Compass className="w-4 h-4 text-[#DF5A2B]" />
-                  按行业、专业与场景浏览（7大行业）
+                  行业与场所专业目录（7类）
                 </button>
               </div>
-              <span className="text-[13px] text-[#71717A]">
-                查询阶段不自动生成隐患或整改单，可按需带入核查工作台
+              <span className="text-[12.5px] text-[#71717A]">
+                查询与排查咨询不自动建单，支持按需显式转为检查事项
               </span>
             </div>
 
@@ -71,7 +75,7 @@ export const PcShell: React.FC = () => {
               {queryViewMode === 'ask' ? (
                 <QueryWorkspace />
               ) : (
-                <div className="max-w-[1260px] mx-auto px-6 py-6">
+                <div className="max-w-[1280px] mx-auto px-5 py-5">
                   <IndustryCatalogExplorer />
                 </div>
               )}
@@ -101,19 +105,22 @@ export const PcShell: React.FC = () => {
       <button
         key={key}
         type="button"
+        title={label}
         onClick={() => setPcRoute(key)}
-        className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-[15px] font-medium transition-colors cursor-pointer ${
+        className={`w-full flex items-center ${
+          sidebarCollapsed ? 'justify-center px-2' : 'justify-between px-3'
+        } py-2.5 rounded-xl text-[14.5px] font-medium transition-colors cursor-pointer ${
           active
             ? 'bg-[#EAEAE6] text-[#18181B]'
             : 'text-[#52525B] hover:bg-[#EFEFED] hover:text-[#18181B]'
         }`}
       >
         <span className="inline-flex items-center gap-2.5">
-          <Icon className={`w-4.5 h-4.5 ${active ? 'text-[#DF5A2B]' : 'text-[#71717A]'}`} />
-          {label}
+          <Icon className={`w-4.5 h-4.5 shrink-0 ${active ? 'text-[#DF5A2B]' : 'text-[#71717A]'}`} />
+          {!sidebarCollapsed && <span>{label}</span>}
         </span>
-        {badge !== undefined && badge > 0 && (
-          <span className="px-2 py-0.5 rounded-full bg-[#DF5A2B] text-white text-[12px] font-semibold tabular-nums">
+        {!sidebarCollapsed && badge !== undefined && badge > 0 && (
+          <span className="px-2 py-0.5 rounded-full bg-[#DF5A2B] text-white text-[11.5px] font-semibold tabular-nums">
             {badge}
           </span>
         )}
@@ -123,54 +130,90 @@ export const PcShell: React.FC = () => {
 
   return (
     <div className="flex h-[calc(100vh-56px)] w-full overflow-hidden bg-white">
-      <aside className="w-[240px] shrink-0 bg-[#F7F7F5] border-r border-[#E5E5E3] flex flex-col">
-        <div className="p-5 border-b border-[#E5E5E3] space-y-2">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-[#DF5A2B] text-white flex items-center justify-center shrink-0">
-              <ShieldCheck className="w-5 h-5" />
+      <aside
+        className={`${
+          sidebarCollapsed ? 'w-[68px]' : 'w-[228px]'
+        } shrink-0 bg-[#F7F7F5] border-r border-[#E5E5E3] flex flex-col transition-all`}
+      >
+        <div className="p-4 border-b border-[#E5E5E3] space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-lg bg-[#DF5A2B] text-white flex items-center justify-center shrink-0">
+                <ShieldCheck className="w-5 h-5" />
+              </div>
+              {!sidebarCollapsed && (
+                <div className="min-w-0">
+                  <div className="text-[16px] font-semibold text-[#18181B] leading-none">安巡智查</div>
+                  <div className="text-[12px] text-[#71717A] mt-1 truncate">查询与核查工作台</div>
+                </div>
+              )}
             </div>
-            <div>
-              <div className="text-[17px] font-semibold text-[#18181B] leading-none">安巡智查</div>
-              <div className="text-[13px] text-[#71717A] mt-1">查询与专业核查工作台</div>
+            <button
+              type="button"
+              onClick={() => setSidebarCollapsed((v) => !v)}
+              title={sidebarCollapsed ? '展开主菜单' : '折叠主菜单'}
+              className="p-1 rounded-lg text-[#71717A] hover:bg-[#EAEAE6] hover:text-[#18181B] cursor-pointer shrink-0"
+            >
+              {sidebarCollapsed ? (
+                <PanelLeftOpen className="w-4 h-4" />
+              ) : (
+                <PanelLeftClose className="w-4 h-4" />
+              )}
+            </button>
+          </div>
+          {!sidebarCollapsed && (
+            <div className="text-[12px] text-[#52525B] pt-0.5 truncate">
+              主体：{subjectMode === 'enterprise_internal' ? '企业内部巡查' : '监管检查（演示）'}
             </div>
-          </div>
-          <div className="text-[13px] text-[#52525B] pt-1">
-            当前模式：{subjectMode === 'enterprise_internal' ? '企业内部巡查' : '监管检查（演示）'}
-          </div>
+          )}
         </div>
 
-        <nav className="flex-1 p-3 space-y-5 overflow-y-auto">
+        <nav className="flex-1 p-2.5 space-y-4 overflow-y-auto">
           <div className="space-y-1">
-            <div className="px-3.5 text-[12.5px] font-semibold text-[#71717A] tracking-wide">
-              法规与排查咨询
-            </div>
+            {!sidebarCollapsed && (
+              <div className="px-3 text-[12px] font-semibold text-[#71717A] tracking-wide">
+                法规与排查咨询
+              </div>
+            )}
             {navBtn('query', '法规与隐患查询', Search)}
           </div>
 
           <div className="space-y-1">
-            <div className="px-3.5 text-[12.5px] font-semibold text-[#71717A] tracking-wide">
-              隐患登记与核查
-            </div>
+            {!sidebarCollapsed && (
+              <div className="px-3 text-[12px] font-semibold text-[#71717A] tracking-wide">
+                隐患登记与核查
+              </div>
+            )}
             {navBtn('intake', '隐患登记', FilePlus2, activeDraft ? 1 : 0)}
             {navBtn('workbench', '核查工作台', SlidersHorizontal, metrics.pendingVerificationItems)}
             {navBtn('ledger', '治理台账', ClipboardList, metrics.confirmedHazardItems)}
           </div>
 
           <div className="space-y-1">
-            <div className="px-3.5 text-[12.5px] font-semibold text-[#71717A] tracking-wide">
-              资料与依据
-            </div>
+            {!sidebarCollapsed && (
+              <div className="px-3 text-[12px] font-semibold text-[#71717A] tracking-wide">
+                资料与依据
+              </div>
+            )}
             {navBtn('enterprise', '企业档案', Database)}
             {navBtn('knowledge', '专业知识库', BookOpen)}
           </div>
         </nav>
 
-        <div className="p-4 border-t border-[#E5E5E3] space-y-1.5 text-[13px] text-[#71717A]">
-          <div className="rounded-xl border border-[#E5E5E3] bg-white px-3 py-2.5 space-y-1">
-            <div className="font-medium text-[#18181B]">本地演示版</div>
-            <div className="leading-relaxed">数据暂存于当前浏览器，手机与电脑视图即时联动。</div>
+        {!sidebarCollapsed && (
+          <div className="p-3 border-t border-[#E5E5E3] text-[12px] text-[#71717A]">
+            <div className="rounded-xl border border-[#E5E5E3] bg-white px-3 py-2 space-y-0.5">
+              <div className="font-medium text-[#18181B]">
+                {runtimeSettings.mode === 'live' ? '真实服务模式' : '本地演示版'}
+              </div>
+              <div className="leading-snug">
+                {runtimeSettings.mode === 'live'
+                  ? '直连配置的 QwenPaw 与知识服务'
+                  : '同浏览器 v3 统一仓持久化，手机与电脑共库演示'}
+              </div>
+            </div>
           </div>
-        </div>
+        )}
       </aside>
 
       <div className="flex-1 min-w-0 overflow-hidden">{renderContent()}</div>

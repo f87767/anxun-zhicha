@@ -16,7 +16,9 @@ import {
   RefreshCw,
   Scale,
   SlidersHorizontal,
+  Sparkles,
   Upload,
+  X,
 } from 'lucide-react';
 import { useApp } from '../store/AppContext';
 import { FICTIONAL_ENTERPRISES, INDUSTRIES, SAMPLE_PHOTO_BOXES } from '../data/mockData';
@@ -65,6 +67,8 @@ export const QueryWorkspace: React.FC<Props> = ({ compact = false }) => {
     setUseEnterpriseArchive,
     queryEnterpriseId,
     setQueryEnterpriseId,
+    activeScenarioContext,
+    setActiveScenarioContext,
     consultations,
     activeConsultationId,
     setActiveConsultationId,
@@ -77,6 +81,9 @@ export const QueryWorkspace: React.FC<Props> = ({ compact = false }) => {
     returnToActiveDraft,
     convertConsultationToDraft,
     openKnowledgeCitation,
+    startAgentTask,
+    agentTasks,
+    setAgentDrawerOpen,
   } = useApp();
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -109,6 +116,8 @@ export const QueryWorkspace: React.FC<Props> = ({ compact = false }) => {
 
   useEffect(() => {
     if (!activeConsultation) return;
+    // Pre-select candidates when switching to a consultation that has them; user may uncheck all -> zero-selection disables conversion!
+    setSelectedCandidateIds(activeConsultation.candidateFindings.map((c) => c.id));
     if (activeConsultation.coalInput) {
       setCoalMineType(activeConsultation.coalInput.mineType);
       setCoalRatedCap(activeConsultation.coalInput.ratedAnnualCapacity);
@@ -342,19 +351,55 @@ export const QueryWorkspace: React.FC<Props> = ({ compact = false }) => {
             </p>
           </div>
 
-          {consultations.length > 0 && (
+          <div className="flex items-center gap-2 shrink-0">
+            {!compact && (
+              <button
+                type="button"
+                onClick={() => setAgentDrawerOpen(true)}
+                className="px-3 py-1.5 rounded-lg border border-[#E5E5E3] bg-[#FFF4F0] hover:bg-[#FDE8E0] text-[#DF5A2B] font-medium inline-flex items-center gap-1.5 shrink-0 cursor-pointer text-[13px]"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>连续任务与文件产物{agentTasks.length > 0 ? `（${agentTasks.length}）` : ''}</span>
+              </button>
+            )}
+            {consultations.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowHistoryDrawer((v) => !v)}
+                className={`px-3 py-1.5 rounded-lg border border-[#E5E5E3] bg-[#FAFAFA] hover:bg-[#EFEFED] text-[#18181B] font-medium inline-flex items-center gap-1.5 shrink-0 cursor-pointer ${
+                  compact ? 'text-[12px]' : 'text-[13.5px]'
+                }`}
+              >
+                <History className="w-3.5 h-3.5 text-[#71717A]" />
+                <span>历史记录（{consultations.length}）</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Active Scenario Context Chip (preserved from Industry Catalog Explorer — F01 FIX!) */}
+        {activeScenarioContext && (
+          <div className="rounded-xl border border-[#F5D0C5] bg-[#FFFBF9] px-3.5 py-2 flex items-center justify-between gap-2 text-[13px]">
+            <div className="text-[#18181B] truncate">
+              <span className="font-semibold text-[#DF5A2B]">当前专业上下文：</span>
+              {[
+                activeScenarioContext.domainLabel,
+                activeScenarioContext.subSectorLabel,
+                activeScenarioContext.specialtyName,
+                activeScenarioContext.constructionStage,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </div>
             <button
               type="button"
-              onClick={() => setShowHistoryDrawer((v) => !v)}
-              className={`px-3 py-1.5 rounded-lg border border-[#E5E5E3] bg-[#FAFAFA] hover:bg-[#EFEFED] text-[#18181B] font-medium inline-flex items-center gap-1.5 shrink-0 cursor-pointer ${
-                compact ? 'text-[12px]' : 'text-[13.5px]'
-              }`}
+              onClick={() => setActiveScenarioContext(null)}
+              className="text-[#71717A] hover:text-[#18181B] inline-flex items-center gap-0.5 shrink-0 cursor-pointer text-[12px]"
             >
-              <History className="w-3.5 h-3.5 text-[#71717A]" />
-              <span>历史记录（{consultations.length}）</span>
+              <X className="w-3.5 h-3.5" /> 清除场景
             </button>
-          )}
-        </div>
+          </div>
+        )}
 
         {/* Collapsible Consultation History Drawer */}
         {showHistoryDrawer && consultations.length > 0 && (
@@ -1475,30 +1520,67 @@ export const QueryWorkspace: React.FC<Props> = ({ compact = false }) => {
                 仅咨询 · <span className="font-mono">{activeConsultation.id}</span> · 适用日期{' '}
                 {activeConsultation.queryDate}
               </span>
-              <button
-                type="button"
-                onClick={() => {
-                  const chosen =
-                    activeConsultation.candidateFindings.length > 0
+              <div className="flex items-center gap-2 flex-wrap">
+                {!compact && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void startAgentTask({
+                        userRequest: `${activeConsultation.queryText}（请整理依据并生成可下载核查表格）`,
+                        industry: activeConsultation.industry,
+                        enterpriseId: activeConsultation.enterpriseId || undefined,
+                        specialtyName: activeScenarioContext?.specialtyName,
+                      })
+                    }
+                    className="h-10 px-3.5 rounded-xl border border-[#E5E5E3] bg-white hover:bg-[#EFEFED] text-[#18181B] text-[13.5px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Sparkles className="w-4 h-4 text-[#DF5A2B]" />
+                    发至任务区继续追问/导表
+                  </button>
+                )}
+                {activeConsultation.candidateFindings.length > 0 &&
+                  selectedCandidateIds.length === 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSelectedCandidateIds(
+                          activeConsultation.candidateFindings.map((c) => c.id),
+                        )
+                      }
+                      className="h-10 px-3 rounded-xl border border-[#E5E5E3] bg-[#FAFAFA] hover:bg-[#EFEFED] text-[13px] text-[#18181B] cursor-pointer"
+                    >
+                      全选候选（{activeConsultation.candidateFindings.length}）
+                    </button>
+                  )}
+                <button
+                  type="button"
+                  disabled={
+                    activeConsultation.candidateFindings.length > 0 &&
+                    selectedCandidateIds.length === 0
+                  }
+                  onClick={() => {
+                    if (
+                      activeConsultation.candidateFindings.length > 0 &&
+                      selectedCandidateIds.length === 0
+                    ) {
+                      return;
+                    }
+                    convertConsultationToDraft(activeConsultation, selectedCandidateIds);
+                  }}
+                  className={`px-4 rounded-xl bg-[#DF5A2B] hover:bg-[#C94B20] disabled:bg-[#D4D4D2] disabled:cursor-not-allowed text-white font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                    compact ? 'w-full h-11 text-[14px]' : 'h-10 text-[14px]'
+                  }`}
+                >
+                  <span>
+                    {activeConsultation.candidateFindings.length > 0
                       ? selectedCandidateIds.length > 0
-                        ? selectedCandidateIds
-                        : activeConsultation.candidateFindings.map((c) => c.id)
-                      : [];
-                  convertConsultationToDraft(activeConsultation, chosen);
-                }}
-                className={`px-4 rounded-xl bg-[#DF5A2B] hover:bg-[#C94B20] text-white font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer ${
-                  compact ? 'w-full h-11 text-[14px]' : 'h-10 text-[14.5px]'
-                }`}
-              >
-                <span>
-                  {activeConsultation.candidateFindings.length > 0
-                    ? `将选定线索转为检查事项（${
-                        selectedCandidateIds.length || activeConsultation.candidateFindings.length
-                      }项）`
-                    : '转为隐患登记草稿'}
-                </span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
+                        ? `将已选线索转为检查事项（${selectedCandidateIds.length}项）`
+                        : '请至少勾选 1 条线索后再转入'
+                      : '按本次咨询新建待核草稿'}
+                  </span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              </div>
             </div>
           </div>
         </div>

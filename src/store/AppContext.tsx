@@ -1,5 +1,6 @@
-import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActiveScenarioContext,
   AppPlatform,
   BusinessSubjectMode,
   CoalWindowInput,
@@ -21,20 +22,31 @@ import {
   QueryCategory,
 } from '../types';
 import { FICTIONAL_ENTERPRISES, INDUSTRIES, INITIAL_INSPECTION_CASES } from '../data/mockData';
-import { INITIAL_ENTERPRISE_PROGRAMS } from '../data/enterpriseMapDemoData';
+import { DEEP_SCENE_WORKBENCHES, ENTERPRISE_MAP_PROFILES } from '../data/enterpriseMapDemoData';
 import type {
+  CommonCauseDecisionRecord,
+  ConditionVersionRecord,
   DemoRoleKey,
   EnterpriseGovernanceProgram,
+  GeneratedArtifactRecord,
   MapLayerKey,
+  MapNavigationContext,
   MapSubView,
   ProToolKey,
+  SavedAnalysisRecord,
 } from '../types/proDomain';
 import { getKnowledgeDetail } from '../services/knowledgeApi';
 import { runSimulatedConsultation } from '../services/mockDomainService';
 import { isCaseClosed } from '../services/metricsEngine';
-
-const STORAGE_KEY_V2 = 'anxun_zhicha_v2_state';
-const LEGACY_STORAGE_KEY_V1 = 'anxun_zhicha_state_v1';
+import {
+  clearPersistedDomainState,
+  createBaselineDomainState,
+  loadPersistedDomainState,
+  savePersistedDomainState,
+  type RuntimeSettings,
+} from '../services/domainRepository';
+import { resolveValidatedCase } from '../services/mapSelectors';
+import { executeAgentTask, type AgentTaskRun, type TaskEnvelope } from '../services/agentClient';
 
 export interface LedgerFilterState {
   status: 'all' | 'open' | 'pending_verify' | 'confirmed_active' | 'overdue' | 'closed';
@@ -83,7 +95,10 @@ interface AppContextValue {
     overrideIndustry?: IndustryKey;
     overrideEnterpriseId?: string | null;
     overrideDate?: string;
+    scenarioContext?: ActiveScenarioContext | null;
   }) => Promise<void>;
+  activeScenarioContext: ActiveScenarioContext | null;
+  setActiveScenarioContext: (ctx: ActiveScenarioContext | null) => void;
   togglePreCheckItem: (consultationId: string, itemId: string) => void;
   cancelStaleQueryAndClearConclusion: () => void;
 
@@ -95,7 +110,11 @@ interface AppContextValue {
   /** B. Intake Draft State (NOT counted in statistics until submitted) */
   activeDraft: IntakeDraft | null;
   setActiveDraft: React.Dispatch<React.SetStateAction<IntakeDraft | null>>;
-  startDirectDraft: (mode: IntakeEntryMode, presetIndustry?: IndustryKey) => void;
+  startDirectDraft: (
+    mode: IntakeEntryMode,
+    presetIndustry?: IndustryKey,
+    scenarioCtx?: ActiveScenarioContext | null,
+  ) => void;
   convertConsultationToDraft: (consultation: ConsultationRecord, selectedCandidateIds: string[]) => void;
   submitActiveDraft: () => InspectionCase | null;
   discardActiveDraft: () => void;
@@ -108,6 +127,9 @@ interface AppContextValue {
   cases: InspectionCase[];
   selectedCaseId: string | null;
   setSelectedCaseId: (id: string | null) => void;
+  caseLinkError: string | null;
+  clearCaseLinkError: () => void;
+  openValidatedCase: (caseId: string, expectedEnterpriseId?: string) => boolean;
   ledgerFilters: LedgerFilterState;
   setLedgerFilters: React.Dispatch<React.SetStateAction<LedgerFilterState>>;
   selectedEnterpriseId: string;
@@ -156,7 +178,7 @@ interface AppContextValue {
   previewNoticeCaseId: string | null;
   setPreviewNoticeCaseId: (id: string | null) => void;
 
-  /** Professional Industry Modules, Role Perspectives, Enterprise Map & Programs */
+  /** Professional Industry Modules, Role Perspectives, Enterprise Map, Persisted Analyses & Programs */
   demoRole: DemoRoleKey;
   setDemoRole: (r: DemoRoleKey) => void;
   queryViewMode: 'ask' | 'catalog';
@@ -169,25 +191,90 @@ interface AppContextValue {
   setActiveToolKey: (k: ProToolKey) => void;
   ledgerViewMode: 'list' | 'map' | 'programs';
   setLedgerViewMode: (m: 'list' | 'map' | 'programs') => void;
+
+  /** Map navigation context preserved cleanly across drilldown & return */
+  mapNavContext: MapNavigationContext;
+  updateMapNavContext: (patch: Partial<MapNavigationContext>) => void;
   activeEnterpriseMapId: string;
   setActiveEnterpriseMapId: (id: string) => void;
   mapSubView: MapSubView;
   setMapSubView: (v: MapSubView) => void;
   mapLayer: MapLayerKey;
   setMapLayer: (l: MapLayerKey) => void;
+
+  /** Generic common-cause decisions (persisted with real actor/evidence/history) */
+  commonCauseDecisions: Record<string, CommonCauseDecisionRecord>;
+  recordCommonCauseDecision: (params: {
+    relationKey: string;
+    enterpriseId: string;
+    state: 'ai_pending' | 'confirmed' | 'rejected';
+    actorName: string;
+    actorRole: string;
+    evidenceSummary: string;
+    conclusionNote: string;
+  }) => void;
+  /** Convenience derived getters for D-02 (backwards-compatible) */
   d02CauseState: 'ai_pending' | 'confirmed' | 'rejected';
   d02DecisionNote: string;
-  setD02CauseDecision: (state: 'ai_pending' | 'confirmed' | 'rejected', note: string) => void;
+
+  /** Versioned operating condition changes (marks prior analyses stale for recheck) */
+  conditionVersions: Record<string, ConditionVersionRecord>;
   conditionChangedScenes: Record<string, boolean>;
-  toggleSceneConditionChange: (sceneId: string) => void;
+  recordSceneConditionChange: (sceneId: string, changeReason: string, actorName: string) => void;
+  restoreSceneBaselineCondition: (sceneId: string, actorName: string) => void;
+
+  /** Persisted professional analysis records & real downloadable artifacts */
+  analysisRecords: SavedAnalysisRecord[];
+  saveAnalysisRecord: (record: Omit<SavedAnalysisRecord, 'id' | 'savedAt' | 'staleByConditionChange'>) => SavedAnalysisRecord;
+  artifacts: GeneratedArtifactRecord[];
+  addGeneratedArtifact: (artifact: GeneratedArtifactRecord) => void;
+  confirmArtifactHumanCheck: (artifactId: string, actorName: string) => void;
+
+  /** Generic multi-program governance */
   enterprisePrograms: EnterpriseGovernanceProgram[];
+  activeProgramId: string | null;
+  setActiveProgramId: (id: string | null) => void;
+  createGovernanceProgram: (params: {
+    enterpriseId: string;
+    enterpriseMapId: string;
+    enterpriseName: string;
+    linkedSceneId?: string;
+    sourceRelationKey?: string;
+    title: string;
+    triggerType: EnterpriseGovernanceProgram['triggerType'];
+    triggerBasis: string;
+    linkedOriginalItemIds: string[];
+    majorHazardIndependentNote?: string;
+  }) => EnterpriseGovernanceProgram;
   toggleProgramTaskStatus: (programId: string, taskId: string) => void;
-  updateProgramMgmtDecision: (programId: string, decisionText: string) => void;
+  updateProgramMgmtDecision: (programId: string, decisionText: string, deciderName?: string) => void;
+
   returnToMapAfterDrilldown: boolean;
   setReturnToMapAfterDrilldown: (v: boolean) => void;
   openSceneWorkbench: (sceneId: string, toolKey?: ProToolKey, fromMap?: boolean) => void;
   openEnterpriseMap: (mapId: string, subView?: MapSubView) => void;
   openGovernanceProgram: (programId?: string) => void;
+
+  /** Package B: Continuous Agent Task Runner & Explicit Demo/Live Runtime Settings */
+  runtimeSettings: RuntimeSettings;
+  setRuntimeSettings: (next: RuntimeSettings) => void;
+  settingsModalOpen: boolean;
+  setSettingsModalOpen: (v: boolean) => void;
+  agentDrawerOpen: boolean;
+  setAgentDrawerOpen: (v: boolean) => void;
+  agentTasks: AgentTaskRun[];
+  activeTaskId: string | null;
+  setActiveTaskId: (id: string | null) => void;
+  startAgentTask: (params: {
+    userRequest: string;
+    industry?: IndustryKey;
+    enterpriseId?: string;
+    specialtyName?: string;
+    caseId?: string;
+    itemId?: string;
+    inputRefs?: string[];
+  }) => Promise<void>;
+  cancelAgentTask: (taskId: string) => void;
 
   /** Toast & Complete Clean Reset */
   toast: string | null;
@@ -211,6 +298,8 @@ function nowTimestamp(): string {
 }
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const initialRepo = useMemo(() => loadPersistedDomainState(), []);
+
   const [platform, setPlatform] = useState<AppPlatform>('pc');
   const [mobileRoute, setMobileRoute] = useState<MobileRoute>('query');
   const [pcRoute, setPcRoute] = useState<PcRoute>('query');
@@ -224,18 +313,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [queryDate, setQueryDate] = useState<string>('2026-10-15');
   const [useEnterpriseArchive, setUseEnterpriseArchive] = useState<boolean>(true);
   const [queryEnterpriseId, setQueryEnterpriseId] = useState<string | null>(null);
-  const [consultations, setConsultations] = useState<ConsultationRecord[]>(() => {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY_V2);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed.consultations)) return parsed.consultations;
-      }
-    } catch {
-      // ignore corrupted cache
-    }
-    return [];
-  });
+  const [activeScenarioContext, setActiveScenarioContext] = useState<ActiveScenarioContext | null>(null);
+  const [consultations, setConsultations] = useState<ConsultationRecord[]>(initialRepo.consultations);
   const [activeConsultationId, setActiveConsultationId] = useState<string | null>(null);
   const [queryLoading, setQueryLoading] = useState(false);
   const queryReqSeqRef = useRef(0);
@@ -243,51 +322,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Mid-intake return flag
   const [returnToDraftAfterQuery, setReturnToDraftAfterQuery] = useState(false);
 
-  // Intake draft
-  const [activeDraft, setActiveDraft] = useState<IntakeDraft | null>(() => {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY_V2);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed.activeDraft) return parsed.activeDraft;
-      }
-    } catch {
-      // ignore
-    }
-    return null;
-  });
+  // Persisted domain records (v3 unified store)
+  const [activeDraft, setActiveDraft] = useState<IntakeDraft | null>(initialRepo.activeDraft);
+  const [offlineQueue, setOfflineQueue] = useState<OfflineQueuedDraft[]>(initialRepo.offlineQueue);
+  const [cases, setCases] = useState<InspectionCase[]>(initialRepo.cases);
+  const [analysisRecords, setAnalysisRecords] = useState<SavedAnalysisRecord[]>(initialRepo.analysisRecords);
+  const [conditionVersions, setConditionVersions] = useState<Record<string, ConditionVersionRecord>>(
+    initialRepo.conditionVersions,
+  );
+  const [commonCauseDecisions, setCommonCauseDecisions] = useState<
+    Record<string, CommonCauseDecisionRecord>
+  >(initialRepo.commonCauseDecisions);
+  const [enterprisePrograms, setEnterprisePrograms] = useState<EnterpriseGovernanceProgram[]>(
+    initialRepo.enterprisePrograms,
+  );
+  const [artifacts, setArtifacts] = useState<GeneratedArtifactRecord[]>(initialRepo.artifacts);
+  const [runtimeSettings, setRuntimeSettings] = useState<RuntimeSettings>(initialRepo.runtimeSettings);
 
-  // Offline queue
-  const [offlineQueue, setOfflineQueue] = useState<OfflineQueuedDraft[]>(() => {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY_V2);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed.offlineQueue)) return parsed.offlineQueue;
-      }
-    } catch {
-      // ignore
-    }
-    return [];
-  });
-
-  // Formal cases
-  const [cases, setCases] = useState<InspectionCase[]>(() => {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY_V2);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed.cases) && parsed.cases.length > 0) return parsed.cases;
-      }
-    } catch {
-      // ignore
-    }
-    return INITIAL_INSPECTION_CASES;
-  });
-
-  const [selectedCaseId, setSelectedCaseId] = useState<string | null>(INITIAL_INSPECTION_CASES[0].id);
+  // UI Selection & Navigation State (strictly separated from persisted domain records)
+  const [selectedCaseId, setSelectedCaseId] = useState<string | null>(
+    initialRepo.cases[0]?.id || INITIAL_INSPECTION_CASES[0].id,
+  );
+  const [caseLinkError, setCaseLinkError] = useState<string | null>(null);
   const [ledgerFilters, setLedgerFilters] = useState<LedgerFilterState>(DEFAULT_FILTERS);
-  const [selectedEnterpriseId, setSelectedEnterpriseId] = useState<string>(FICTIONAL_ENTERPRISES[1].id);
+  const [selectedEnterpriseId, setSelectedEnterpriseId] = useState<string>(FICTIONAL_ENTERPRISES[0].id);
 
   // Modals & Toast
   const [knowledgeModal, setKnowledgeModal] = useState<{
@@ -295,44 +353,101 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     refreshedNote?: string;
   } | null>(null);
   const [previewNoticeCaseId, setPreviewNoticeCaseId] = useState<string | null>(null);
+  const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
-  // Professional Industry Catalog, Scene Analysis, Enterprise Map & Programs State
+  // Professional Workbench & Map Navigation State (default workbench to 'cases' so real items open directly!)
   const [demoRole, setDemoRole] = useState<DemoRoleKey>('safety_officer');
   const [queryViewMode, setQueryViewMode] = useState<'ask' | 'catalog'>('ask');
-  const [workbenchViewMode, setWorkbenchViewMode] = useState<'cases' | 'pro_scene'>('pro_scene');
+  const [workbenchViewMode, setWorkbenchViewMode] = useState<'cases' | 'pro_scene'>('cases');
   const [activeSceneId, setActiveSceneId] = useState<string>('scene-huasheng-dust');
   const [activeToolKey, setActiveToolKey] = useState<ProToolKey>('bowtie');
   const [ledgerViewMode, setLedgerViewMode] = useState<'list' | 'map' | 'programs'>('list');
-  const [activeEnterpriseMapId, setActiveEnterpriseMapId] = useState<string>('map-huasheng');
-  const [mapSubView, setMapSubView] = useState<MapSubView>('spatial');
-  const [mapLayer, setMapLayer] = useState<MapLayerKey>('confirmed_hazards');
-  const [d02CauseState, setD02CauseState] = useState<'ai_pending' | 'confirmed' | 'rejected'>('ai_pending');
-  const [d02DecisionNote, setD02DecisionNote] = useState<string>(
-    'AI 建议待核：根据档案风管连接关系与压差偏高日志提出共因假设，待设备与安全工程师核实支管风速后定论。',
+  const [activeProgramId, setActiveProgramId] = useState<string | null>(
+    initialRepo.enterprisePrograms[0]?.id || null,
   );
-  const [conditionChangedScenes, setConditionChangedScenes] = useState<Record<string, boolean>>({});
-  const [enterprisePrograms, setEnterprisePrograms] =
-    useState<EnterpriseGovernanceProgram[]>(INITIAL_ENTERPRISE_PROGRAMS);
+  const [mapNavContext, setMapNavContext] = useState<MapNavigationContext>({
+    activeEnterpriseMapId: 'map-huasheng',
+    mapSubView: 'spatial',
+    mapLayer: 'confirmed_hazards',
+    selectedStage: '主体结构阶段',
+    selectedZoneId: 'zn-hs-2',
+    selectedTopoNodeId: 'tn-d02',
+    selectedMatrixCellKey: null,
+  });
   const [returnToMapAfterDrilldown, setReturnToMapAfterDrilldown] = useState<boolean>(false);
 
-  // Persist versioned v2 state cleanly (isolated from v1)
+  // Package B: Continuous Agent Task State
+  const [agentDrawerOpen, setAgentDrawerOpen] = useState<boolean>(false);
+  const [agentTasks, setAgentTasks] = useState<AgentTaskRun[]>([]);
+  const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
+  const agentAbortMapRef = useRef<Map<string, AbortController>>(new Map());
+  const sessionIdRef = useRef<string>(`SES-${Date.now()}`);
+
+  // Persist unified v3 domain state cleanly whenever any domain record changes (F08 FIX!)
   useEffect(() => {
-    try {
-      localStorage.setItem(
-        STORAGE_KEY_V2,
-        JSON.stringify({
-          version: 2,
-          cases,
-          consultations,
-          activeDraft,
-          offlineQueue,
-        }),
-      );
-    } catch {
-      // ignore storage quota errors
+    savePersistedDomainState({
+      version: 3,
+      cases,
+      consultations,
+      activeDraft,
+      offlineQueue,
+      analysisRecords,
+      conditionVersions,
+      commonCauseDecisions,
+      enterprisePrograms,
+      artifacts,
+      runtimeSettings,
+    });
+  }, [
+    cases,
+    consultations,
+    activeDraft,
+    offlineQueue,
+    analysisRecords,
+    conditionVersions,
+    commonCauseDecisions,
+    enterprisePrograms,
+    artifacts,
+    runtimeSettings,
+  ]);
+
+  const updateMapNavContext = (patch: Partial<MapNavigationContext>) => {
+    setMapNavContext((prev) => {
+      const next = { ...prev, ...patch };
+      if (patch.activeEnterpriseMapId && patch.activeEnterpriseMapId !== prev.activeEnterpriseMapId) {
+        const targetProfile = ENTERPRISE_MAP_PROFILES.find((p) => p.id === patch.activeEnterpriseMapId);
+        if (targetProfile) {
+          next.selectedStage = patch.selectedStage || targetProfile.defaultStage || '主体结构阶段';
+          next.selectedZoneId = patch.selectedZoneId || targetProfile.spatialZones[0]?.id || '';
+          next.selectedTopoNodeId = patch.selectedTopoNodeId || targetProfile.topologyNodes[0]?.id || '';
+          next.selectedMatrixCellKey = null;
+        }
+      }
+      return next;
+    });
+  };
+
+  const activeEnterpriseMapId = mapNavContext.activeEnterpriseMapId;
+  const setActiveEnterpriseMapId = (id: string) => updateMapNavContext({ activeEnterpriseMapId: id });
+  const mapSubView = mapNavContext.mapSubView;
+  const setMapSubView = (v: MapSubView) => updateMapNavContext({ mapSubView: v });
+  const mapLayer = mapNavContext.mapLayer;
+  const setMapLayer = (l: MapLayerKey) => updateMapNavContext({ mapLayer: l });
+
+  const d02Record = commonCauseDecisions['rel-huasheng-d02'];
+  const d02CauseState = d02Record?.state || 'ai_pending';
+  const d02DecisionNote =
+    d02Record?.conclusionNote ||
+    'AI 建议待核：根据档案风管连接关系与压差偏高日志提出共因假设，待设备与安全工程师录入实测证据后定论。';
+
+  const conditionChangedScenes = useMemo(() => {
+    const out: Record<string, boolean> = {};
+    for (const [k, rec] of Object.entries(conditionVersions)) {
+      out[k] = rec.isChangedFromBaseline;
     }
-  }, [cases, consultations, activeDraft, offlineQueue]);
+    return out;
+  }, [conditionVersions]);
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -351,10 +466,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const runQuery: AppContextValue['runQuery'] = async (params) => {
     const seq = ++queryReqSeqRef.current;
     setQueryLoading(true);
+    const ctx = params.scenarioContext !== undefined ? params.scenarioContext : activeScenarioContext;
     try {
       const result = await runSimulatedConsultation({
         category: params.category,
         industry: params.overrideIndustry ?? queryIndustry,
+        subSectorLabel: ctx?.subSectorLabel,
+        specialtyName: ctx?.specialtyName,
+        constructionStage: ctx?.constructionStage,
         queryText: params.queryText,
         queryDate: params.overrideDate ?? queryDate,
         useEnterpriseArchive,
@@ -366,6 +485,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         dustInput: params.dustInput,
         genericSupplementNote: params.genericSupplementNote,
         existingConsultationId: params.existingConsultationId,
+        knowledgeConfig: {
+          mode: runtimeSettings.mode,
+          apiBase: runtimeSettings.knowledgeApiBase,
+        },
       });
 
       // Discard stale response if user switched enterprise / industry / date / started newer query
@@ -420,17 +543,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     else setPcRoute('intake');
   };
 
-  /** Start a fresh direct intake draft (no AI needed for confirmed or suspected entry!) */
-  const startDirectDraft = (mode: IntakeEntryMode, presetIndustry?: IndustryKey) => {
-    const ind = presetIndustry || queryIndustry;
+  /** Start a fresh direct intake draft (preserves full 7-domain industry, sub-sector, specialty & stage context!) */
+  const startDirectDraft = (
+    mode: IntakeEntryMode,
+    presetIndustry?: IndustryKey,
+    scenarioCtx?: ActiveScenarioContext | null,
+  ) => {
+    const ind = scenarioCtx?.domainId || presetIndustry || queryIndustry;
     const ent =
-      FICTIONAL_ENTERPRISES.find((e) => e.industry === ind) || FICTIONAL_ENTERPRISES[0];
+      (scenarioCtx?.enterpriseId
+        ? FICTIONAL_ENTERPRISES.find((e) => e.id === scenarioCtx.enterpriseId)
+        : null) ||
+      FICTIONAL_ENTERPRISES.find((e) => e.industry === ind) ||
+      FICTIONAL_ENTERPRISES[0];
     const now = nowTimestamp();
     const draftId = `DFT-${String(Date.now()).slice(-6)}`;
 
     const defaultItem: DraftItem = {
       tempId: `tmp-${Date.now()}`,
-      title: '',
+      title: scenarioCtx?.scenarioTitle ? `${scenarioCtx.scenarioTitle}（待补充现场描述）` : '',
       description: '',
       entryMode: mode,
       adopted: true,
@@ -446,14 +577,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         mode === 'confirmed'
           ? '已查明隐患直接登记'
           : mode === 'suspected'
-            ? '疑似问题现场登记'
+            ? scenarioCtx?.specialtyName
+              ? `按专业场景登记（${scenarioCtx.specialtyName}）`
+              : '疑似问题现场登记'
             : '辅助排查录入',
       ownerName: ent.contact,
       rectificationRequirement: '',
       dueDate: '2026-12-16',
-      recheckMode: ind === 'coal' ? 'record_audit' : 'photo_field',
+      recheckMode: ind === 'coal' || ind === 'chemical' ? 'record_audit' : 'photo_field',
       evidenceLinks: [],
     };
+
+    const defaultArea =
+      scenarioCtx?.specialtyName ||
+      (ind === 'coal'
+        ? '生产调度核查窗口'
+        : ind === 'chemical'
+          ? '合成装置与公用工程区'
+          : ind === 'power'
+            ? '110kV 配电室与继保屏'
+            : ind === 'construction'
+              ? `施工现场（${scenarioCtx?.constructionStage || '主体结构阶段'}）`
+              : '2号车间');
 
     setActiveDraft({
       id: draftId,
@@ -463,9 +608,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       entryMode: mode,
       subjectMode,
       industry: ind,
+      subSectorLabel: scenarioCtx?.subSectorLabel,
+      specialtyName: scenarioCtx?.specialtyName,
+      constructionStage: scenarioCtx?.constructionStage,
       enterpriseId: ent.id,
       enterpriseName: ent.name,
-      areaOrUnit: ind === 'coal' ? '生产调度核查窗口' : '2号车间',
+      areaOrUnit: defaultArea,
       locationNote: ent.address,
       inspectorName: '陈志明（巡查员）',
       responsibleContact: ent.contact,
@@ -698,6 +846,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       subjectMode: draft.subjectMode,
       industry: draft.industry,
       industryLabel: indMeta.label,
+      subSectorLabel: draft.subSectorLabel,
+      specialtyName: draft.specialtyName,
+      constructionStage: draft.constructionStage,
       enterpriseId: draft.enterpriseId,
       enterpriseName: draft.enterpriseName,
       areaOrUnit: draft.areaOrUnit,
@@ -1068,50 +1219,274 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const openKnowledgeCitation = async (snapshot: string, ref: string, fallbackQuery?: string) => {
-    const { detail, refreshedSnapshot } = await getKnowledgeDetail({ snapshot, ref }, fallbackQuery);
+    const { detail, versionWarning, errorMessage } = await getKnowledgeDetail(
+      { snapshot, ref },
+      fallbackQuery,
+      { mode: runtimeSettings.mode, apiBase: runtimeSettings.knowledgeApiBase },
+    );
     setKnowledgeModal({
       detail,
-      refreshedNote: refreshedSnapshot ? '条文版本已自动更新为最新内容' : undefined,
+      refreshedNote: errorMessage || versionWarning,
     });
   };
 
   const closeKnowledgeModal = () => setKnowledgeModal(null);
 
-  const setD02CauseDecision = (
-    state: 'ai_pending' | 'confirmed' | 'rejected',
-    note: string,
-  ) => {
-    setD02CauseState(state);
-    setD02DecisionNote(note);
+  const clearCaseLinkError = () => setCaseLinkError(null);
+
+  /** F03 FIX: Strict case link validation — never silently falls back to another enterprise's cases[0]! */
+  const openValidatedCase = (caseId: string, expectedEnterpriseId?: string): boolean => {
+    const check = resolveValidatedCase(cases, caseId, expectedEnterpriseId);
+    setWorkbenchViewMode('cases');
+    setPcRoute('workbench');
+    if (!check.targetCase) {
+      setSelectedCaseId(caseId);
+      setCaseLinkError(check.errorReason || `关联检查单 ${caseId} 不可用`);
+      showToast(check.errorReason || '关联检查单不存在，未跳转至其他企业');
+      return false;
+    }
+    setCaseLinkError(null);
+    setSelectedCaseId(check.targetCase.id);
+    return true;
+  };
+
+  /** F10 FIX: Records real operator, role, field evidence & history instead of hardcoded fake engineer strings! */
+  const recordCommonCauseDecision: AppContextValue['recordCommonCauseDecision'] = (params) => {
+    const now = nowTimestamp();
+    setCommonCauseDecisions((prev) => {
+      const existing = prev[params.relationKey];
+      const nextHistory = [
+        ...(existing?.history || []),
+        {
+          id: `cc-${Date.now()}`,
+          state: params.state,
+          actorName: `${params.actorName}（${params.actorRole}）`,
+          evidenceSummary: params.evidenceSummary,
+          conclusionNote: params.conclusionNote,
+          decidedAt: now,
+        },
+      ];
+      return {
+        ...prev,
+        [params.relationKey]: {
+          relationKey: params.relationKey,
+          enterpriseId: params.enterpriseId,
+          state: params.state,
+          actorName: params.actorName,
+          actorRole: params.actorRole,
+          evidenceSummary: params.evidenceSummary,
+          conclusionNote: params.conclusionNote,
+          decidedAt: now,
+          history: nextHistory,
+        },
+      };
+    });
+
     setEnterprisePrograms((prev) =>
       prev.map((p) =>
-        p.id === 'PRG-20261212-D02'
+        p.sourceRelationKey === params.relationKey
           ? {
               ...p,
-              status: state === 'rejected' ? 'cancelled_by_rejection' : 'active',
+              status: params.state === 'rejected' ? 'cancelled_by_rejection' : 'active',
             }
           : p,
       ),
     );
-    if (state === 'confirmed') {
-      showToast('已由专业人员确认 D-02 共因关联，企业专项治理已关联原 3 工位分项');
-    } else if (state === 'rejected') {
-      showToast('已凭证据否定 D-02 共因关联并保留记录，各工位分项继续独立处理');
+
+    if (params.state === 'confirmed') {
+      showToast(`已记录 ${params.actorName} 确认共因结论，关联专项状态已同步`);
+    } else if (params.state === 'rejected') {
+      showToast(`已记录 ${params.actorName} 凭证据否定共因假设，原分项继续独立处理`);
     } else {
-      showToast('已恢复 D-02 共因关联为“AI 建议 · 待核”状态');
+      showToast('已恢复关联研判为“待核实”状态');
     }
   };
 
-  const toggleSceneConditionChange = (sceneId: string) => {
-    setConditionChangedScenes((prev) => {
-      const nextVal = !prev[sceneId];
-      showToast(
-        nextVal
-          ? '已触发工况/设备变更：相关分析条件与企业地图受影响范围已同步提示重核'
-          : '已恢复基准运行工况',
-      );
-      return { ...prev, [sceneId]: nextVal };
+  /** F09 FIX: Versioned operating condition change — increments version & marks prior analyses stale for recheck! */
+  const recordSceneConditionChange = (sceneId: string, changeReason: string, actorName: string) => {
+    const scene = DEEP_SCENE_WORKBENCHES.find((s) => s.id === sceneId);
+    if (!scene) return;
+    const now = nowTimestamp();
+    const summary = changeReason.trim() || scene.alternateConditionLabel || '运行工况或设备型式变更';
+
+    setConditionVersions((prev) => {
+      const cur = prev[sceneId] || {
+        sceneId,
+        enterpriseId: scene.enterpriseId,
+        version: 1,
+        versionLabel: 'v1',
+        activeConditionLabel: scene.operatingCondition,
+        isChangedFromBaseline: false,
+        history: [],
+      };
+      const nextVer = cur.version + 1;
+      const nextLabel = `v${nextVer}`;
+      return {
+        ...prev,
+        [sceneId]: {
+          ...cur,
+          version: nextVer,
+          versionLabel: nextLabel,
+          activeConditionLabel: `变更后工况（${nextLabel}）：${summary}`,
+          isChangedFromBaseline: true,
+          changedAt: now,
+          changedBy: actorName,
+          changeReason: summary,
+          history: [
+            ...cur.history,
+            {
+              versionLabel: nextLabel,
+              changedAt: now,
+              changedBy: actorName,
+              summary,
+            },
+          ],
+        },
+      };
     });
+
+    setAnalysisRecords((prev) =>
+      prev.map((rec) =>
+        rec.sceneId === sceneId ? { ...rec, staleByConditionChange: true } : rec,
+      ),
+    );
+    showToast(`已记录工况变更并升级版本，受影响分析与企业地图已标示待复核`);
+  };
+
+  const restoreSceneBaselineCondition = (sceneId: string, actorName: string) => {
+    const scene = DEEP_SCENE_WORKBENCHES.find((s) => s.id === sceneId);
+    if (!scene) return;
+    const now = nowTimestamp();
+    setConditionVersions((prev) => {
+      const cur = prev[sceneId];
+      const nextVer = (cur?.version || 1) + 1;
+      const nextLabel = `v${nextVer}`;
+      return {
+        ...prev,
+        [sceneId]: {
+          sceneId,
+          enterpriseId: scene.enterpriseId,
+          version: nextVer,
+          versionLabel: nextLabel,
+          activeConditionLabel: scene.operatingCondition,
+          isChangedFromBaseline: false,
+          changedAt: now,
+          changedBy: actorName,
+          changeReason: '恢复基准运行工况',
+          history: [
+            ...(cur?.history || []),
+            {
+              versionLabel: nextLabel,
+              changedAt: now,
+              changedBy: actorName,
+              summary: '恢复基准运行工况（原变更历史已保留）',
+            },
+          ],
+        },
+      };
+    });
+    showToast('已记录恢复基准工况版本（历史变更记录保留可查）');
+  };
+
+  /** F07/F08 FIX: Persist professional analysis records cleanly with version & timestamp */
+  const saveAnalysisRecord: AppContextValue['saveAnalysisRecord'] = (input) => {
+    const now = nowTimestamp();
+    const record: SavedAnalysisRecord = {
+      ...input,
+      id: `ANL-${Date.now()}-${Math.floor(Math.random() * 900 + 100)}`,
+      savedAt: now,
+      staleByConditionChange: false,
+    };
+    setAnalysisRecords((prev) => [record, ...prev]);
+    showToast(`已保存分析记录（${record.title} · 工况 ${record.conditionVersion}）`);
+    return record;
+  };
+
+  const addGeneratedArtifact = (artifact: GeneratedArtifactRecord) => {
+    setArtifacts((prev) => [artifact, ...prev]);
+  };
+
+  const confirmArtifactHumanCheck = (artifactId: string, actorName: string) => {
+    const now = nowTimestamp();
+    setArtifacts((prev) =>
+      prev.map((a) =>
+        a.id === artifactId
+          ? {
+              ...a,
+              verificationState: {
+                ...a.verificationState,
+                humanConfirmed: true,
+                humanConfirmedBy: actorName,
+                humanConfirmedAt: now,
+              },
+            }
+          : a,
+      ),
+    );
+    showToast(`已记录 ${actorName} 人工核对文件内容`);
+  };
+
+  /** F12 FIX: Generic multi-program creation */
+  const createGovernanceProgram: AppContextValue['createGovernanceProgram'] = (params) => {
+    const now = nowTimestamp();
+    const newId = `PRG-20261212-${String(enterprisePrograms.length + 1).padStart(2, '0')}`;
+    const program: EnterpriseGovernanceProgram = {
+      id: newId,
+      enterpriseId: params.enterpriseId,
+      enterpriseMapId: params.enterpriseMapId,
+      enterpriseName: params.enterpriseName,
+      linkedSceneId: params.linkedSceneId,
+      sourceRelationKey: params.sourceRelationKey,
+      title: params.title,
+      triggerType: params.triggerType,
+      triggerBasis: params.triggerBasis,
+      status: 'active',
+      linkedOriginalItemIds: params.linkedOriginalItemIds,
+      majorHazardIndependentNote:
+        params.majorHazardIndependentNote ||
+        '合规提示：专项治理仅统筹跨部门协同，是否构成重大事故隐患仍须按对应行业现行判定标准逐项独立核定。',
+      tasks: [
+        {
+          id: `pt-${Date.now()}-1`,
+          dept: '设备/技术部门',
+          owner: '待指派专业工程师',
+          measure: '开展共用系统或重复问题根因核查并落实工程治理措施',
+          dueDate: '2026-12-20',
+          status: 'pending',
+          verificationEvidence: '需上传工程复测记录与现场验收材料',
+        },
+        {
+          id: `pt-${Date.now()}-2`,
+          dept: '安环部门',
+          owner: '待指派安全专员',
+          measure: '组织受影响点位逐项复验并核对原检查分项闭环状态',
+          dueDate: '2026-12-22',
+          status: 'pending',
+          verificationEvidence: '需关联各原始分项复查通过凭证',
+        },
+      ],
+      mgmtDecisionRecord: {
+        decider: '待管理层协调',
+        decisionText: '已由企业隐患地图研判发起专项治理，待明确停产检修窗口与跨部门资源支持。',
+        decidedAt: now,
+        note: '管理协调记录单列，不改写技术核查事实。',
+      },
+      mgmtDecisionHistory: [
+        {
+          id: `md-${Date.now()}`,
+          decider: '专项发起记录',
+          decisionText: '已由企业隐患地图研判发起专项治理，待明确停产检修窗口与跨部门资源支持。',
+          decidedAt: now,
+          note: '管理协调记录单列，不改写技术核查事实。',
+        },
+      ],
+    };
+    setEnterprisePrograms((prev) => [program, ...prev]);
+    setActiveProgramId(program.id);
+    setLedgerViewMode('programs');
+    setPcRoute('ledger');
+    showToast(`已新建企业专项治理 ${program.id}`);
+    return program;
   };
 
   const toggleProgramTaskStatus = (programId: string, taskId: string) => {
@@ -1132,27 +1507,40 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         };
       }),
     );
-    showToast('已更新跨部门专项任务进度');
+    showToast('已更新跨部门专项任务进度（持久化保存）');
   };
 
-  const updateProgramMgmtDecision = (programId: string, decisionText: string) => {
+  const updateProgramMgmtDecision = (
+    programId: string,
+    decisionText: string,
+    deciderName = '企业负责人（资源协调）',
+  ) => {
     const trimmed = decisionText.trim();
     if (!trimmed) return;
+    const now = nowTimestamp();
     setEnterprisePrograms((prev) =>
-      prev.map((p) =>
-        p.id === programId
-          ? {
-              ...p,
-              mgmtDecisionRecord: {
-                ...p.mgmtDecisionRecord,
-                decisionText: trimmed,
-                decidedAt: nowTimestamp(),
-              },
-            }
-          : p,
-      ),
+      prev.map((p) => {
+        if (p.id !== programId) return p;
+        const entry = {
+          id: `md-${Date.now()}`,
+          decider: deciderName,
+          decisionText: trimmed,
+          decidedAt: now,
+          note: '追加记录管理协调批示，保留全部历史决策与原始技术事实。',
+        };
+        return {
+          ...p,
+          mgmtDecisionRecord: {
+            decider: entry.decider,
+            decisionText: entry.decisionText,
+            decidedAt: entry.decidedAt,
+            note: entry.note,
+          },
+          mgmtDecisionHistory: [...(p.mgmtDecisionHistory || []), entry],
+        };
+      }),
     );
-    showToast('已记录管理层协调决定（技术事实保持原样不改写）');
+    showToast('已追加管理层协调决定（保留历史记录，不改写技术事实）');
   };
 
   const openSceneWorkbench = (sceneId: string, toolKey?: ProToolKey, fromMap = false) => {
@@ -1164,28 +1552,101 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const openEnterpriseMap = (mapId: string, subView?: MapSubView) => {
-    setActiveEnterpriseMapId(mapId);
-    if (subView) setMapSubView(subView);
+    updateMapNavContext({
+      activeEnterpriseMapId: mapId,
+      ...(subView ? { mapSubView: subView } : {}),
+    });
     setLedgerViewMode('map');
     setReturnToMapAfterDrilldown(false);
     setPcRoute('ledger');
   };
 
-  const openGovernanceProgram = () => {
+  const openGovernanceProgram = (programId?: string) => {
+    if (programId) {
+      setActiveProgramId(programId);
+    }
     setLedgerViewMode('programs');
     setReturnToMapAfterDrilldown(false);
     setPcRoute('ledger');
   };
 
-  /** Complete clean reset — clears drafts, consultations, filters, review state, v1 & v2 cache */
+  /** Package B: Continuous Agent Task Runner (context-snapshot safe, non-overwriting follow-ups) */
+  const startAgentTask: AppContextValue['startAgentTask'] = async (params) => {
+    const taskId = `TSK-${String(Date.now()).slice(-6)}`;
+    const runId = `RUN-${Math.floor(Math.random() * 9000 + 1000)}`;
+    const targetEntId =
+      params.enterpriseId !== undefined ? params.enterpriseId : queryEnterpriseId || undefined;
+    const targetEnt = targetEntId
+      ? FICTIONAL_ENTERPRISES.find((e) => e.id === targetEntId)
+      : undefined;
+    const sceneCond = conditionVersions[activeSceneId]?.versionLabel || 'v1';
+
+    const envelope: TaskEnvelope = {
+      sessionId: sessionIdRef.current,
+      taskId,
+      runId,
+      enterpriseId: targetEntId,
+      enterpriseName: targetEnt?.name,
+      industry: params.industry || queryIndustry,
+      specialtyName: params.specialtyName || activeScenarioContext?.specialtyName,
+      caseId: params.caseId,
+      itemId: params.itemId,
+      contextVersion: sceneCond,
+      userRequest: params.userRequest.trim(),
+      inputRefs: params.inputRefs || [],
+      createdAt: nowTimestamp(),
+    };
+
+    const controller = new AbortController();
+    agentAbortMapRef.current.set(taskId, controller);
+    setAgentDrawerOpen(true);
+    setActiveTaskId(taskId);
+
+    const priorArtifactCount = artifacts.length;
+
+    const finalRun = await executeAgentTask(
+      envelope,
+      runtimeSettings,
+      {
+        signal: controller.signal,
+        onUpdate: (updatedRun) => {
+          setAgentTasks((prev) => {
+            const exists = prev.some((t) => t.envelope.taskId === updatedRun.envelope.taskId);
+            if (exists) {
+              return prev.map((t) =>
+                t.envelope.taskId === updatedRun.envelope.taskId ? updatedRun : t,
+              );
+            }
+            return [updatedRun, ...prev];
+          });
+        },
+      },
+      priorArtifactCount,
+    );
+
+    agentAbortMapRef.current.delete(taskId);
+
+    if (finalRun.generatedArtifacts.length > 0) {
+      setArtifacts((prev) => [...finalRun.generatedArtifacts, ...prev]);
+    }
+  };
+
+  const cancelAgentTask = (taskId: string) => {
+    const controller = agentAbortMapRef.current.get(taskId);
+    if (controller) {
+      controller.abort();
+      agentAbortMapRef.current.delete(taskId);
+    }
+  };
+
+  /** Complete clean reset — restores unified v3 baseline cleanly */
   const resetDemoData = () => {
     queryReqSeqRef.current += 1;
-    try {
-      localStorage.removeItem(STORAGE_KEY_V2);
-      localStorage.removeItem(LEGACY_STORAGE_KEY_V1);
-    } catch {
-      // ignore
-    }
+    agentAbortMapRef.current.forEach((ctrl) => ctrl.abort());
+    agentAbortMapRef.current.clear();
+    clearPersistedDomainState();
+    const fresh = createBaselineDomainState();
+
     setSubjectMode('enterprise_internal');
     setOfflineMode(false);
     setQueryCategory('law');
@@ -1193,35 +1654,47 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setQueryDate('2026-10-15');
     setUseEnterpriseArchive(true);
     setQueryEnterpriseId(null);
+    setActiveScenarioContext(null);
     setConsultations([]);
     setActiveConsultationId(null);
     setQueryLoading(false);
     setReturnToDraftAfterQuery(false);
     setActiveDraft(null);
     setOfflineQueue([]);
-    setCases(INITIAL_INSPECTION_CASES);
-    setSelectedCaseId(INITIAL_INSPECTION_CASES[0].id);
+    setCases(fresh.cases);
+    setSelectedCaseId(fresh.cases[0].id);
+    setCaseLinkError(null);
     setLedgerFilters(DEFAULT_FILTERS);
-    setSelectedEnterpriseId(FICTIONAL_ENTERPRISES[1].id);
+    setSelectedEnterpriseId(FICTIONAL_ENTERPRISES[0].id);
     setKnowledgeModal(null);
     setPreviewNoticeCaseId(null);
     setDemoRole('safety_officer');
     setQueryViewMode('ask');
-    setWorkbenchViewMode('pro_scene');
+    setWorkbenchViewMode('cases');
     setActiveSceneId('scene-huasheng-dust');
     setActiveToolKey('bowtie');
     setLedgerViewMode('list');
-    setActiveEnterpriseMapId('map-huasheng');
-    setMapSubView('spatial');
-    setMapLayer('confirmed_hazards');
-    setD02CauseState('ai_pending');
-    setD02DecisionNote(
-      'AI 建议待核：根据档案风管连接关系与压差偏高日志提出共因假设，待设备与安全工程师核实支管风速后定论。',
-    );
-    setConditionChangedScenes({});
-    setEnterprisePrograms(INITIAL_ENTERPRISE_PROGRAMS);
+    setActiveProgramId(fresh.enterprisePrograms[0]?.id || null);
+    setMapNavContext({
+      activeEnterpriseMapId: 'map-huasheng',
+      mapSubView: 'spatial',
+      mapLayer: 'confirmed_hazards',
+      selectedStage: '主体结构阶段',
+      selectedZoneId: 'zn-hs-2',
+      selectedTopoNodeId: 'tn-d02',
+      selectedMatrixCellKey: null,
+    });
+    setAnalysisRecords([]);
+    setConditionVersions(fresh.conditionVersions);
+    setCommonCauseDecisions(fresh.commonCauseDecisions);
+    setEnterprisePrograms(fresh.enterprisePrograms);
+    setArtifacts([]);
+    setRuntimeSettings(fresh.runtimeSettings);
+    setAgentTasks([]);
+    setActiveTaskId(null);
+    setAgentDrawerOpen(false);
     setReturnToMapAfterDrilldown(false);
-    showToast('演示数据已重置');
+    showToast('全部业务与演示数据已重置为基准状态');
   };
 
   return (
@@ -1247,6 +1720,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setUseEnterpriseArchive,
         queryEnterpriseId,
         setQueryEnterpriseId,
+        activeScenarioContext,
+        setActiveScenarioContext,
         consultations,
         activeConsultationId,
         setActiveConsultationId,
@@ -1268,6 +1743,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         cases,
         selectedCaseId,
         setSelectedCaseId,
+        caseLinkError,
+        clearCaseLinkError,
+        openValidatedCase,
         ledgerFilters,
         setLedgerFilters,
         selectedEnterpriseId,
@@ -1294,18 +1772,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setActiveToolKey,
         ledgerViewMode,
         setLedgerViewMode,
+        mapNavContext,
+        updateMapNavContext,
         activeEnterpriseMapId,
         setActiveEnterpriseMapId,
         mapSubView,
         setMapSubView,
         mapLayer,
         setMapLayer,
+        commonCauseDecisions,
+        recordCommonCauseDecision,
         d02CauseState,
         d02DecisionNote,
-        setD02CauseDecision,
+        conditionVersions,
         conditionChangedScenes,
-        toggleSceneConditionChange,
+        recordSceneConditionChange,
+        restoreSceneBaselineCondition,
+        analysisRecords,
+        saveAnalysisRecord,
+        artifacts,
+        addGeneratedArtifact,
+        confirmArtifactHumanCheck,
         enterprisePrograms,
+        activeProgramId,
+        setActiveProgramId,
+        createGovernanceProgram,
         toggleProgramTaskStatus,
         updateProgramMgmtDecision,
         returnToMapAfterDrilldown,
@@ -1313,6 +1804,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         openSceneWorkbench,
         openEnterpriseMap,
         openGovernanceProgram,
+        runtimeSettings,
+        setRuntimeSettings,
+        settingsModalOpen,
+        setSettingsModalOpen,
+        agentDrawerOpen,
+        setAgentDrawerOpen,
+        agentTasks,
+        activeTaskId,
+        setActiveTaskId,
+        startAgentTask,
+        cancelAgentTask,
         toast,
         showToast,
         resetDemoData,

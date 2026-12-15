@@ -1,6 +1,32 @@
 export type AppPlatform = 'mobile' | 'pc';
 
-export type IndustryKey = 'industrial' | 'coal' | 'chemical' | 'grid';
+/** Unified 7-domain industry & venue code across Query, Catalog, Intake, Workbench, Ledger, and Enterprise Map */
+export type IndustryKey =
+  | 'industrial'
+  | 'coal'
+  | 'chemical'
+  | 'power'
+  | 'construction'
+  | 'non_coal_mine'
+  | 'venue_special';
+
+export type RuntimeServiceMode = 'demo' | 'live';
+
+/** Full business context carried from Catalog -> Query / Intake / Workbench without losing sub-sector or stage */
+export interface ActiveScenarioContext {
+  domainId: IndustryKey;
+  domainLabel: string;
+  subSectorId?: string;
+  subSectorLabel?: string;
+  specialtyId?: string;
+  specialtyName?: string;
+  scenarioId?: string;
+  scenarioTitle?: string;
+  constructionStage?: string;
+  enterpriseId?: string;
+  objectId?: string;
+  isDemoScenario?: boolean;
+}
 
 /** Explicit business subject — enterprise internal inspection is default; regulatory is explicit demo scenario */
 export type BusinessSubjectMode = 'enterprise_internal' | 'regulatory_inspection';
@@ -269,6 +295,9 @@ export interface IntakeDraft {
   entryMode: IntakeEntryMode;
   subjectMode: BusinessSubjectMode;
   industry: IndustryKey;
+  subSectorLabel?: string;
+  specialtyName?: string;
+  constructionStage?: string;
   enterpriseId: string;
   enterpriseName: string;
   areaOrUnit: string;
@@ -366,6 +395,12 @@ export interface InspectionItem {
   recheckPassedAt?: string;
   recheckNote?: string;
 
+  /** Optional object & spatial/topology bindings for live Map <-> Ledger synchronization */
+  zoneId?: string;
+  systemNodeId?: string;
+  specialtyName?: string;
+  conditionVersion?: string;
+
   /** Audit trails */
   judgmentHistory: JudgmentChangeRecord[];
   dispositionLog: ItemDispositionRecord[];
@@ -379,9 +414,14 @@ export interface InspectionCase {
   subjectMode: BusinessSubjectMode;
   industry: IndustryKey;
   industryLabel: string;
+  subSectorLabel?: string;
+  specialtyName?: string;
+  constructionStage?: string;
   enterpriseId: string;
   enterpriseName: string;
   areaOrUnit: string;
+  zoneId?: string;
+  systemId?: string;
   locationNote: string;
   inspectorName: string;
   responsibleContact: string;
@@ -422,6 +462,8 @@ export interface EnterpriseArchive {
   internalUnit: string;
   regulatoryDeptDemo: string;
   archiveCode: string;
+  /** Explicit binding to EnterpriseMapProfile.id; undefined means map archive not yet built */
+  enterpriseMapId?: string;
   ratedAnnualCapacity?: number; // 万吨
   capacityPeriodNote?: string;
   enterprisePolicies: string[];

@@ -132,8 +132,8 @@ export const PcLedgerScreen: React.FC = () => {
           </button>
         </div>
 
-        <span className="text-[13px] text-[#71717A]">
-          同一检查项在台账、企业隐患地图与专项治理中全局去重计数
+        <span className="text-[12.5px] text-[#71717A]">
+          统计范围按唯一分项编号汇总，台账、企业地图与专项治理实时同步
         </span>
       </div>
 
@@ -142,10 +142,8 @@ export const PcLedgerScreen: React.FC = () => {
           <EnterpriseHazardMap />
         </div>
       ) : ledgerViewMode === 'programs' ? (
-        <div className="flex-1 min-h-0 overflow-y-auto bg-[#F7F7F5] px-6 py-5">
-          <div className="max-w-[1160px] mx-auto">
-            <EnterpriseProgramPanel />
-          </div>
+        <div className="flex-1 min-h-0 overflow-hidden">
+          <EnterpriseProgramPanel />
         </div>
       ) : (
         <div className="flex flex-1 min-h-0 overflow-hidden bg-white">
@@ -484,28 +482,20 @@ export const PcWorkbenchScreen: React.FC = () => {
     cases,
     selectedCaseId,
     setSelectedCaseId,
+    caseLinkError,
+    clearCaseLinkError,
     workbenchViewMode,
     setWorkbenchViewMode,
   } = useApp();
-  const activeCase = cases.find((c) => c.id === selectedCaseId) || cases[0] || null;
+  // F03 FIX: STRICTLY match selectedCaseId — NEVER silently fall back to another enterprise's cases[0]!
+  const matchedCase = selectedCaseId ? cases.find((c) => c.id === selectedCaseId) || null : cases[0] || null;
+  const activeCase = caseLinkError ? null : matchedCase;
 
   return (
     <div className="flex flex-col h-full overflow-hidden bg-white">
-      {/* Sub-Navigation Bar: 检查单逐项核查 | 专业场景与分析工具 */}
-      <div className="bg-white border-b border-[#E5E5E3] px-6 py-2.5 flex items-center justify-between gap-3 shrink-0 flex-wrap">
+      {/* Sub-Navigation Bar: 检查单逐项核查 (Default!) | 专业场景与分析工具 */}
+      <div className="bg-white border-b border-[#E5E5E3] px-5 py-2 flex items-center justify-between gap-3 shrink-0 flex-wrap">
         <div className="inline-flex items-center rounded-xl border border-[#E5E5E3] bg-[#F7F7F5] p-1">
-          <button
-            type="button"
-            onClick={() => setWorkbenchViewMode('pro_scene')}
-            className={`px-3.5 py-1.5 rounded-lg text-[13.5px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
-              workbenchViewMode === 'pro_scene'
-                ? 'bg-white text-[#18181B] border border-[#E5E5E3]'
-                : 'text-[#71717A] hover:text-[#18181B]'
-            }`}
-          >
-            <Wrench className="w-4 h-4 text-[#DF5A2B]" />
-            专业场景与分析工具（5行业）
-          </button>
           <button
             type="button"
             onClick={() => setWorkbenchViewMode('cases')}
@@ -518,71 +508,110 @@ export const PcWorkbenchScreen: React.FC = () => {
             <ListChecks className="w-4 h-4 text-[#DF5A2B]" />
             检查单逐项核查（{cases.length}）
           </button>
+          <button
+            type="button"
+            onClick={() => setWorkbenchViewMode('pro_scene')}
+            className={`px-3.5 py-1.5 rounded-lg text-[13.5px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+              workbenchViewMode === 'pro_scene'
+                ? 'bg-white text-[#18181B] border border-[#E5E5E3]'
+                : 'text-[#71717A] hover:text-[#18181B]'
+            }`}
+          >
+            <Wrench className="w-4 h-4 text-[#DF5A2B]" />
+            专业分析工具与行业示范
+          </button>
         </div>
-        <span className="text-[13px] text-[#71717A]">
-          区分观察现象、AI假设、已核事实与专业结论，支持从企业地图双向钻取
+        <span className="text-[12.5px] text-[#71717A]">
+          按当前检查事项开展逐项核查与专业分析，保存结果实时同步台账与企业地图
         </span>
       </div>
 
       {workbenchViewMode === 'pro_scene' ? (
-        <div className="flex-1 min-h-0 overflow-y-auto bg-[#F7F7F5] px-6 py-5">
-          <div className="max-w-[1280px] mx-auto">
+        <div className="flex-1 min-h-0 overflow-y-auto bg-[#F7F7F5] px-5 py-4">
+          <div className="max-w-[1320px] mx-auto">
             <ProSceneWorkbenchPanel />
           </div>
         </div>
       ) : (
         <div className="flex flex-1 min-h-0 overflow-hidden bg-white">
           {/* Left Case Selector Column */}
-          <div className="w-[300px] shrink-0 border-r border-[#E5E5E3] bg-[#FAFAFA] flex flex-col">
-        <div className="p-5 border-b border-[#E5E5E3] bg-white">
-          <h2 className="text-[16.5px] font-semibold text-[#18181B]">检查事项</h2>
-          <p className="text-[13.5px] text-[#71717A] mt-1">
-            选择检查单，逐项开展核查与复查跟进
-          </p>
-        </div>
-        <div className="flex-1 overflow-y-auto p-3.5 space-y-2.5">
-          {cases.map((c) => {
-            const active = activeCase?.id === c.id;
-            const st = getCaseDisplayStatus(c, DEMO_TODAY);
-            return (
-              <button
-                key={c.id}
-                type="button"
-                onClick={() => setSelectedCaseId(c.id)}
-                className={`w-full text-left p-3.5 rounded-xl border transition-colors cursor-pointer space-y-1.5 ${
-                  active
-                    ? 'border-[#DF5A2B] bg-[#FFF4F0]'
-                    : 'border-[#E5E5E3] bg-white hover:bg-[#F7F7F5]'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono text-[13px] text-[#71717A]">{c.id}</span>
-                  <span className="text-[12.5px] font-medium text-[#DF5A2B]">{st.label}</span>
-                </div>
-                <div className="text-[15px] font-semibold text-[#18181B] truncate">{c.enterpriseName}</div>
-                <div className="text-[13.5px] text-[#71717A] truncate">
-                  {c.areaOrUnit} · {c.items.length}项
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Right Full Per-Item Review & Recheck Workspace */}
-      <div className="flex-1 overflow-y-auto bg-[#F7F7F5] p-6">
-        {!activeCase ? (
-          <div className="text-center text-[15px] text-[#71717A] py-20">暂无可核查的检查单</div>
-        ) : (
-          <div className="max-w-[1160px] mx-auto">
-            <CaseItemReviewPanel
-              key={activeCase.id}
-              targetCase={activeCase}
-              actorName="张工（专业复核员）"
-            />
+          <div className="w-[290px] shrink-0 border-r border-[#E5E5E3] bg-[#FAFAFA] flex flex-col">
+            <div className="p-4 border-b border-[#E5E5E3] bg-white">
+              <h2 className="text-[16px] font-semibold text-[#18181B]">检查事项</h2>
+              <p className="text-[12.5px] text-[#71717A] mt-0.5">
+                选择检查单，逐项开展核查、补证与复查
+              </p>
+            </div>
+            <div className="flex-1 overflow-y-auto p-3 space-y-2">
+              {cases.map((c) => {
+                const active = activeCase?.id === c.id;
+                const st = getCaseDisplayStatus(c, DEMO_TODAY);
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => {
+                      clearCaseLinkError();
+                      setSelectedCaseId(c.id);
+                    }}
+                    className={`w-full text-left p-3 rounded-xl border transition-colors cursor-pointer space-y-1 ${
+                      active
+                        ? 'border-[#DF5A2B] bg-[#FFF4F0]'
+                        : 'border-[#E5E5E3] bg-white hover:bg-[#F7F7F5]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-[12px] text-[#71717A]">{c.id}</span>
+                      <span className="text-[12px] font-medium text-[#DF5A2B]">{st.label}</span>
+                    </div>
+                    <div className="text-[14px] font-semibold text-[#18181B] truncate">
+                      {c.enterpriseName}
+                    </div>
+                    <div className="text-[12.5px] text-[#71717A] truncate">
+                      {c.areaOrUnit} · {c.items.length}项
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
           </div>
-        )}
-      </div>
+
+          {/* Right Full Per-Item Review & Recheck Workspace */}
+          <div className="flex-1 overflow-y-auto bg-[#F7F7F5] p-5">
+            {caseLinkError || (selectedCaseId && !matchedCase) ? (
+              <div className="max-w-[680px] mx-auto my-12 rounded-2xl border border-[#FECACA] bg-white p-6 space-y-3 text-center">
+                <div className="text-[16px] font-semibold text-[#B91C1C]">
+                  关联检查单不可用或不存在
+                </div>
+                <p className="text-[13.5px] text-[#52525B] leading-relaxed">
+                  {caseLinkError ||
+                    `未能匹配检查单编号 ${selectedCaseId}。为防止误改其他企业记录，系统已阻止自动回落至首条检查单。`}
+                </p>
+                {cases[0] && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clearCaseLinkError();
+                      setSelectedCaseId(cases[0].id);
+                    }}
+                    className="h-9.5 px-4 rounded-xl bg-[#18181B] text-white text-[13.5px] font-medium cursor-pointer"
+                  >
+                    手动查看全部检查单首项（{cases[0].id}）
+                  </button>
+                )}
+              </div>
+            ) : !activeCase ? (
+              <div className="text-center text-[15px] text-[#71717A] py-20">暂无可核查的检查单</div>
+            ) : (
+              <div className="max-w-[1160px] mx-auto">
+                <CaseItemReviewPanel
+                  key={activeCase.id}
+                  targetCase={activeCase}
+                  actorName="张工（专业复核员）"
+                />
+              </div>
+            )}
+          </div>
         </div>
       )}
     </div>

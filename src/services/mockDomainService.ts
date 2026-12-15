@@ -10,11 +10,14 @@ import {
 } from '../types';
 import { FICTIONAL_ENTERPRISES } from '../data/mockData';
 import { evaluateCoalProductionWindow } from './coalRuleEngine';
-import { getKnowledgeDetail, searchKnowledge } from './knowledgeApi';
+import { getKnowledgeDetail, searchKnowledge, type KnowledgeServiceConfig } from './knowledgeApi';
 
 export interface RunConsultationParams {
   category: QueryCategory;
   industry: IndustryKey;
+  subSectorLabel?: string;
+  specialtyName?: string;
+  constructionStage?: string;
   queryText: string;
   queryDate: string;
   useEnterpriseArchive: boolean;
@@ -31,6 +34,7 @@ export interface RunConsultationParams {
   dustInput?: DustCriterionInput;
   genericSupplementNote?: string;
   existingConsultationId?: string;
+  knowledgeConfig?: KnowledgeServiceConfig;
 }
 
 function evaluateDustCriterion(input: DustCriterionInput): DustCriterionEvaluation {
@@ -241,15 +245,170 @@ export async function runSimulatedConsultation(
     };
   }
 
-  // ---- 2. Query Type 2: 查方法 ("去金属抛光企业检查，重点查什么，需查看哪些资料？") ----
+  // ---- 2. Query Type 2: 查方法 (Strictly respects params.industry — never routes chemical/power/construction into metal dust!) ----
   if (
     params.category === 'method' ||
     params.sampleId === 'sample_dust_method'
   ) {
-    const searchRes = await searchKnowledge({ query: '金属抛光 粉尘 重大事故隐患', limit: 3 });
+    const isDustMethod =
+      params.sampleId === 'sample_dust_method' ||
+      (params.industry === 'industrial' &&
+        (params.queryText.includes('抛光') ||
+          params.queryText.includes('粉尘') ||
+          params.queryText.includes('打磨') ||
+          params.queryText.trim() === ''));
+
+    if (!isDustMethod) {
+      const refByIndustry: Partial<Record<IndustryKey, { ref: string; kw: string; checklist: { category: '现场核查项' | '台账资料项'; text: string }[] }>> = {
+        chemical: {
+          ref: 'ref/rule-chem-major-01',
+          kw: '化工 联锁 冷却水 变更',
+          checklist: [
+            { category: '现场核查项', text: '核查反应装置 DCS 控温与 SIS 高高联锁测量元件是否独立、联锁是否处于正常投用状态' },
+            { category: '现场核查项', text: '现场复核公用循环冷却水压力、温度与备用应急冷却阀门可用性' },
+            { category: '台账资料项', text: '调阅：工艺安全 PID 图、SIS 旁路审批台账、MOC 工艺变更评估及安全阀泄放计算书' },
+          ],
+        },
+        power: {
+          ref: 'ref/rule-power-gb26860',
+          kw: '电力 变电 停电 隔离 母差',
+          checklist: [
+            { category: '现场核查项', text: '逐项核对停电、验电、装设接地线及相邻带电间隔遮栏标识' },
+            { category: '现场核查项', text: '双人核对二次安全措施票 CT 端子短接、母差保护支路退出压板与防误碰隔离' },
+            { category: '台账资料项', text: '调阅：电气工作票、二次安全措施票、继保定值单与五防闭锁试验记录' },
+          ],
+        },
+        construction: {
+          ref: 'ref/rule-build-major-2024',
+          kw: '建筑 塔吊 群塔 基坑 起重',
+          checklist: [
+            { category: '现场核查项', text: '按当前施工阶段核查群塔安全距离、力矩/回转限位器灵敏度及吊运下方警戒清场' },
+            { category: '现场核查项', text: '核查深基坑顶边禁堆区（3m）执行情况及临边洞口防护连续性' },
+            { category: '台账资料项', text: '调阅：危大工程专项施工方案、特种设备检验报告、特种作业证及第三方基坑监测日报' },
+          ],
+        },
+        coal: {
+          ref: 'ref/rule-coal-21-vent',
+          kw: '煤矿 通风 机电 停送电',
+          checklist: [
+            { category: '现场核查项', text: '核查局部通风机双风机双电源自动切换及风电/瓦斯电闭锁功能可靠性' },
+            { category: '现场核查项', text: '核对采区停送电隔离范围，严禁影响主/备局部通风供电回路' },
+            { category: '台账资料项', text: '调阅：采区供电系统图、通风系统图、停送电审批票与双风机倒台试验台账' },
+          ],
+        },
+        venue_special: {
+          ref: 'ref/law-fire-16-1',
+          kw: '消防 灭火器 安全出口',
+          checklist: [
+            { category: '现场核查项', text: '检查疏散通道、安全出口畅通情况，严禁锁闭、封堵或违规设置防盗铁栅栏' },
+            { category: '现场核查项', text: '近景核对灭火器压力表绿区、消火栓水压及应急照明通电状态' },
+            { category: '台账资料项', text: '调阅：消防设施月度巡检记录、动火与用电管理台账及疏散演练记录' },
+          ],
+        },
+      };
+
+      const matchedDomain = refByIndustry[params.industry];
+      const searchRes = await searchKnowledge(
+        { query: matchedDomain?.kw || params.queryText, limit: 3 },
+        params.knowledgeConfig,
+      );
+      const detailRes = matchedDomain
+        ? await getKnowledgeDetail(
+            { snapshot: searchRes.snapshot, ref: matchedDomain.ref },
+            matchedDomain.kw,
+            params.knowledgeConfig,
+          )
+        : { detail: null, errorMessage: undefined };
+      const detail = detailRes.detail;
+      const contextLabel = [params.subSectorLabel, params.specialtyName, params.constructionStage]
+        .filter(Boolean)
+        .join(' · ');
+
+      return {
+        id,
+        createdAt: `今天 ${hhmm}`,
+        category: 'method',
+        industry: params.industry,
+        queryText: params.queryText,
+        queryDate: params.queryDate,
+        useEnterpriseArchive: params.useEnterpriseArchive,
+        enterpriseId: params.enterpriseId,
+        enterpriseLookupStatus,
+        enterpriseLookupNote,
+        sampleId: 'custom',
+        evidenceRefs: [],
+        conciseAnswer: detail
+          ? `已按当前专业上下文${contextLabel ? `（${contextLabel}）` : ''}匹配《${detail.title}》排查要点与待查资料清单。下方核查项仅用于行前准备，不会计入已发现隐患。`
+          : `已保留当前行业与专业上下文${contextLabel ? `（${contextLabel}）` : ''}。当前本地知识库暂未收录该细分专业专属标准原文，请先结合企业工艺档案与官方现行行业规范核对，系统不编造条文。`,
+        applicableScopeAndPeriod: detail
+          ? `${detail.applicableScope} · ${detail.versionLabel}`
+          : `${contextLabel || params.industry} · 专属标准待接入或人工补充`,
+        citations: detail
+          ? [
+              {
+                snapshot: detail.snapshot,
+                ref: detail.ref,
+                code: detail.code,
+                title: detail.title,
+                kind: detail.kind,
+                originalLocation: detail.originalLocation,
+                versionLabel: detail.versionLabel,
+              },
+            ]
+          : [],
+        knownFacts: [
+          {
+            id: 'kf-m-ind-1',
+            text: `排查主题：${params.queryText}${contextLabel ? `（专业范围：${contextLabel}）` : ''}`,
+            kind: 'verified_fact',
+            sourceLabel: '场景上下文与用户输入',
+          },
+          ...(matchedEnt
+            ? matchedEnt.enterprisePolicies.map((p, i) => ({
+                id: `kf-mp-ind-${i}`,
+                text: p,
+                kind: 'enterprise_policy' as const,
+                sourceLabel: `企业制度 · ${matchedEnt.name}`,
+              }))
+            : []),
+        ],
+        missingConditions: [
+          '尚未提供现场工艺/设备运行实测数据与最新台账原件',
+          ...(detail ? [] : ['当前演示知识库缺少该细分专业专属标准全文，待接入真实知识服务后核对']),
+        ],
+        inspectionMethods: detail?.inspectionMethods || [
+          '先核对企业适用工艺/设施清单、当前运行工况及变更记录。',
+          '对照行业现行强制性标准逐项现场核验，区分可见事实与待补材料。',
+        ],
+        pitfalls: detail?.pitfalls || [
+          '切勿跨行业混用不适用条款或将未查对象直接视为安全。',
+        ],
+        illustrativeCases: [],
+        rectificationAndRecheckAdvice: detail
+          ? [detail.rectificationGuidance, detail.recheckGuidance]
+          : ['核实确属隐患后，按责任部门、整改期限与验证证据闭环管理。'],
+        preCheckList: (matchedDomain?.checklist || [
+          { category: '现场核查项', text: '现场核对核心设备/作业边界、防护设施与安全标识现状' },
+          { category: '台账资料项', text: '调阅该专业最新检验检测报告、操作规程与变更审批记录' },
+        ]).map((row, idx) => ({
+          id: `pcl-ind-${idx + 1}`,
+          category: row.category,
+          text: row.text,
+          checked: false,
+          isPreCheckOnly: true as const,
+        })),
+        candidateFindings: [],
+      };
+    }
+
+    const searchRes = await searchKnowledge(
+      { query: '金属抛光 粉尘 重大事故隐患', limit: 3 },
+      params.knowledgeConfig,
+    );
     const { detail } = await getKnowledgeDetail(
       { snapshot: searchRes.snapshot, ref: 'ref/rule-ind-10-11' },
       '粉尘',
+      params.knowledgeConfig,
     );
 
     return {

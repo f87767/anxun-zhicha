@@ -25,22 +25,17 @@ export const PcEnterpriseScreen: React.FC = () => {
     setQueryEnterpriseId,
     setUseEnterpriseArchive,
     setPcRoute,
-    setSelectedCaseId,
-    setWorkbenchViewMode,
+    openValidatedCase,
     setQueryViewMode,
     openEnterpriseMap,
     cancelStaleQueryAndClearConclusion,
   } = useApp();
 
   const activeEnt =
-    FICTIONAL_ENTERPRISES.find((e) => e.id === selectedEnterpriseId) || FICTIONAL_ENTERPRISES[1];
+    FICTIONAL_ENTERPRISES.find((e) => e.id === selectedEnterpriseId) || FICTIONAL_ENTERPRISES[0];
   const relatedCases = cases.filter((c) => c.enterpriseId === activeEnt.id);
-  const enterpriseMapId =
-    activeEnt.industry === 'coal'
-      ? 'map-qinghe'
-      : activeEnt.industry === 'chemical'
-        ? 'map-hengan'
-        : 'map-huasheng';
+  // F02 FIX: Bind map strictly by enterpriseArchive.enterpriseMapId — NEVER guess by industry!
+  const enterpriseMapId = activeEnt.enterpriseMapId;
 
   return (
     <div className="flex h-full overflow-hidden bg-white">
@@ -96,14 +91,24 @@ export const PcEnterpriseScreen: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-2.5 flex-wrap">
-            <button
-              type="button"
-              onClick={() => openEnterpriseMap(enterpriseMapId, 'spatial')}
-              className="h-10 px-4 rounded-xl border border-[#E5E5E3] bg-white hover:bg-[#EFEFED] text-[#18181B] text-[14px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <Map className="w-4 h-4 text-[#DF5A2B]" />
-              查看企业隐患地图
-            </button>
+            {enterpriseMapId ? (
+              <button
+                type="button"
+                onClick={() => openEnterpriseMap(enterpriseMapId, 'spatial')}
+                className="h-10 px-4 rounded-xl border border-[#E5E5E3] bg-white hover:bg-[#EFEFED] text-[#18181B] text-[14px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Map className="w-4 h-4 text-[#DF5A2B]" />
+                查看企业隐患地图
+              </button>
+            ) : (
+              <span
+                className="h-10 px-3.5 rounded-xl border border-dashed border-[#D4D4D2] bg-[#F7F7F5] text-[#71717A] text-[13px] inline-flex items-center gap-1.5"
+                title="该企业尚未建立空间与系统对象档案，不会借用同行业其他企业地图"
+              >
+                <Map className="w-4 h-4 text-[#A1A1AA]" />
+                暂未建档企业地图（待补对象清单）
+              </span>
+            )}
             <button
               type="button"
               onClick={() => {
@@ -215,11 +220,7 @@ export const PcEnterpriseScreen: React.FC = () => {
                   </div>
                   <button
                     type="button"
-                    onClick={() => {
-                      setSelectedCaseId(c.id);
-                      setWorkbenchViewMode('cases');
-                      setPcRoute('workbench');
-                    }}
+                    onClick={() => openValidatedCase(c.id, activeEnt.id)}
                     className="text-[14px] font-medium text-[#DF5A2B] hover:underline cursor-pointer"
                   >
                     在核查工作台打开 →
@@ -235,23 +236,28 @@ export const PcEnterpriseScreen: React.FC = () => {
 };
 
 export const PcKnowledgeScreen: React.FC = () => {
-  const { openKnowledgeCitation } = useApp();
+  const { openKnowledgeCitation, runtimeSettings } = useApp();
   const [activeTab, setActiveTab] = useState<'laws' | 'methods'>('laws');
   const [query, setQuery] = useState('');
   const [snapshot, setSnapshot] = useState('');
   const [candidates, setCandidates] = useState<KnowledgeSearchCandidate[]>([]);
+  const [searchError, setSearchError] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
-    void searchKnowledge({ query, limit: 10 }).then((res) => {
+    void searchKnowledge(
+      { query, limit: 15 },
+      { mode: runtimeSettings.mode, apiBase: runtimeSettings.knowledgeApiBase },
+    ).then((res) => {
       if (!active) return;
       setSnapshot(res.snapshot);
       setCandidates(res.candidates);
+      setSearchError(res.errorMessage || null);
     });
     return () => {
       active = false;
     };
-  }, [query]);
+  }, [query, runtimeSettings.mode, runtimeSettings.knowledgeApiBase]);
 
   return (
     <div className="h-full overflow-y-auto bg-[#F7F7F5] px-7 py-6">
@@ -300,10 +306,17 @@ export const PcKnowledgeScreen: React.FC = () => {
               <input
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="输入法规关键词（如 安全出口、21号令、4号令、粉尘、消防法）..."
+                placeholder="输入法规关键词（如 安全出口、21号令、4号令、粉尘、化工、26860、塔吊）..."
                 className="w-full h-12 pl-11 pr-4 rounded-xl border border-[#E5E5E3] bg-white text-[15px]"
               />
             </div>
+
+            {searchError && (
+              <div className="rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-4 py-3 text-[13.5px] text-[#B91C1C] flex items-start gap-2">
+                <AlertTriangle className="w-4.5 h-4.5 shrink-0 mt-0.5" />
+                <span>{searchError}</span>
+              </div>
+            )}
 
             <div className="space-y-4">
               {candidates.map((cand) => (
