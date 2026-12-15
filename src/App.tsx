@@ -1,5 +1,5 @@
 import React from 'react';
-import { Monitor, RotateCcw, Settings, Smartphone, Sparkles, UserCheck } from 'lucide-react';
+import { AlertTriangle, Monitor, RotateCcw, Settings, Smartphone, Sparkles, UserCheck, X } from 'lucide-react';
 import { AppProvider, useApp } from './store/AppContext';
 import { MobileShell } from './mobile/MobileShell';
 import { PcShell } from './pc/PcShell';
@@ -24,6 +24,8 @@ const WorkspaceApp: React.FC = () => {
     setSettingsModalOpen,
     agentTasks,
     setAgentDrawerOpen,
+    storageBanner,
+    dismissStorageBanner,
   } = useApp();
   const metrics = computeBusinessMetrics(cases, '全部', DEMO_TODAY);
 
@@ -129,6 +131,30 @@ const WorkspaceApp: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {/* P0-01 FIX: Visible Storage Migration / Write-Failure Banner (NEVER fail silently!) */}
+      {storageBanner && (
+        <div
+          className={`px-5 py-2 border-b text-[13px] flex items-center justify-between gap-3 ${
+            storageBanner.tone === 'warning'
+              ? 'bg-[#FEF2F2] border-[#FECACA] text-[#B91C1C]'
+              : 'bg-[#FFFBF9] border-[#F5D0C5] text-[#18181B]'
+          }`}
+        >
+          <span className="inline-flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0 text-[#DF5A2B]" />
+            <span>{storageBanner.message}</span>
+          </span>
+          <button
+            type="button"
+            onClick={dismissStorageBanner}
+            className="p-1 rounded hover:bg-black/5 shrink-0 cursor-pointer"
+            aria-label="关闭存储提示"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       <div className="flex-1 min-h-0">
         {platform === 'mobile' ? <MobileShell /> : <PcShell />}

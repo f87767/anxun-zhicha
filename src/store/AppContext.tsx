@@ -6,6 +6,7 @@ import {
   CoalWindowInput,
   ConsultationRecord,
   DraftItem,
+  DraftPatchRecord,
   DustCriterionInput,
   EvidenceRef,
   IndustryKey,
@@ -37,7 +38,7 @@ import type {
 } from '../types/proDomain';
 import { getKnowledgeDetail } from '../services/knowledgeApi';
 import { runSimulatedConsultation } from '../services/mockDomainService';
-import { isCaseClosed } from '../services/metricsEngine';
+import { isCaseClosed, validateDraftForSubmission } from '../services/metricsEngine';
 import {
   clearPersistedDomainState,
   createBaselineDomainState,
@@ -110,12 +111,27 @@ interface AppContextValue {
   /** B. Intake Draft State (NOT counted in statistics until submitted) */
   activeDraft: IntakeDraft | null;
   setActiveDraft: React.Dispatch<React.SetStateAction<IntakeDraft | null>>;
+  savedDrafts: IntakeDraft[];
+  restoreSavedDraft: (draftId: string) => void;
   startDirectDraft: (
     mode: IntakeEntryMode,
     presetIndustry?: IndustryKey,
     scenarioCtx?: ActiveScenarioContext | null,
+    preserveExistingToShelf?: boolean,
   ) => void;
-  convertConsultationToDraft: (consultation: ConsultationRecord, selectedCandidateIds: string[]) => void;
+  convertConsultationToDraft: (
+    consultation: ConsultationRecord,
+    selectedCandidateIds: string[],
+    targetMode?: 'merge_into_active' | 'create_new_preserve_old',
+  ) => boolean;
+  appendDraftPatch: (params: {
+    sourceLabel: string;
+    diffSummary: string;
+    targetEnterpriseId?: string;
+    newItems: DraftItem[];
+    newEvidences?: EvidenceRef[];
+  }) => { ok: boolean; patchId?: string; error?: string };
+  undoDraftPatch: (patchId: string) => void;
   submitActiveDraft: () => InspectionCase | null;
   discardActiveDraft: () => void;
 
@@ -255,11 +271,17 @@ interface AppContextValue {
   openEnterpriseMap: (mapId: string, subView?: MapSubView) => void;
   openGovernanceProgram: (programId?: string) => void;
 
-  /** Package B: Continuous Agent Task Runner & Explicit Demo/Live Runtime Settings */
+  /** Package B: Continuous Agent Task Runner, Dual-Perspective Workspace & Runtime Settings */
   runtimeSettings: RuntimeSettings;
   setRuntimeSettings: (next: RuntimeSettings) => void;
   settingsModalOpen: boolean;
   setSettingsModalOpen: (v: boolean) => void;
+  storageBanner: { tone: 'warning' | 'info'; message: string } | null;
+  dismissStorageBanner: () => void;
+  workspacePerspective: 'process' | 'assistant';
+  setWorkspacePerspective: (p: 'process' | 'assistant') => void;
+  copilotInputText: string;
+  setCopilotInputText: (v: string) => void;
   agentDrawerOpen: boolean;
   setAgentDrawerOpen: (v: boolean) => void;
   agentTasks: AgentTaskRun[];
@@ -270,10 +292,14 @@ interface AppContextValue {
     industry?: IndustryKey;
     enterpriseId?: string;
     specialtyName?: string;
+    sceneId?: string;
     caseId?: string;
     itemId?: string;
+    contextVersion?: string;
+    parentTaskId?: string;
     inputRefs?: string[];
   }) => Promise<void>;
+  retryAgentTask: (taskId: string) => Promise<void>;
   cancelAgentTask: (taskId: string) => void;
 
   /** Toast & Complete Clean Reset */
@@ -298,7 +324,8 @@ function nowTimestamp(): string {
 }
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const initialRepo = useMemo(() => loadPersistedDomainState(), []);
+  const initialLoad = useMemo(() => loadPersistedDomainState(), []);
+  const initialRepo = initialLoad.state;
 
   const [platform, setPlatform] = useState<AppPlatform>('pc');
   const [mobileRoute, setMobileRoute] = useState<MobileRoute>('query');
@@ -324,6 +351,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Persisted domain records (v3 unified store)
   const [activeDraft, setActiveDraft] = useState<IntakeDraft | null>(initialRepo.activeDraft);
+  const [savedDrafts, setSavedDrafts] = useState<IntakeDraft[]>(initialRepo.savedDrafts || []);
   const [offlineQueue, setOfflineQueue] = useState<OfflineQueuedDraft[]>(initialRepo.offlineQueue);
   const [cases, setCases] = useState<InspectionCase[]>(initialRepo.cases);
   const [analysisRecords, setAnalysisRecords] = useState<SavedAnalysisRecord[]>(initialRepo.analysisRecords);
@@ -338,6 +366,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
   const [artifacts, setArtifacts] = useState<GeneratedArtifactRecord[]>(initialRepo.artifacts);
   const [runtimeSettings, setRuntimeSettings] = useState<RuntimeSettings>(initialRepo.runtimeSettings);
+
+  // Storage health & migration banner (P0-01 FIX)
+  const [storageBanner, setStorageBanner] = useState<{
+    tone: 'warning' | 'info';
+    message: string;
+  } | null>(() => {
+    if (initialLoad.storageWarning) {
+      return { tone: 'warning', message: initialLoad.storageWarning };
+    }
+    if (initialLoad.migrationSummary) {
+      return { tone: 'info', message: initialLoad.migrationSummary };
+    }
+    return null;
+  });
+  const dismissStorageBanner = () => setStorageBanner(null);
+
+  // Dual-Perspective Workspace shared UI state (layout switch preserves unsent input & edits!)
+  const [workspacePerspective, setWorkspacePerspective] = useState<'process' | 'assistant'>('process');
+  const [copilotInputText, setCopilotInputText] = useState<string>('');
 
   // UI Selection & Navigation State (strictly separated from persisted domain records)
   const [selectedCaseId, setSelectedCaseId] = useState<string | null>(
@@ -384,13 +431,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const agentAbortMapRef = useRef<Map<string, AbortController>>(new Map());
   const sessionIdRef = useRef<string>(`SES-${Date.now()}`);
 
-  // Persist unified v3 domain state cleanly whenever any domain record changes (F08 FIX!)
+  // Persist unified v3 domain state cleanly; surface visible warning if write fails (P0-01 FIX!)
   useEffect(() => {
-    savePersistedDomainState({
+    const res = savePersistedDomainState({
       version: 3,
       cases,
       consultations,
       activeDraft,
+      savedDrafts,
       offlineQueue,
       analysisRecords,
       conditionVersions,
@@ -399,10 +447,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       artifacts,
       runtimeSettings,
     });
+    if (!res.ok) {
+      setStorageBanner({
+        tone: 'warning',
+        message: `本地保存失败（未落盘）：${res.error || '浏览器存储不可写'}。请检查空间或及时导出记录。`,
+      });
+    }
   }, [
     cases,
     consultations,
     activeDraft,
+    savedDrafts,
     offlineQueue,
     analysisRecords,
     conditionVersions,
@@ -543,21 +598,49 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     else setPcRoute('intake');
   };
 
-  /** Start a fresh direct intake draft (preserves full 7-domain industry, sub-sector, specialty & stage context!) */
+  /** Helper (P0-04 FIX): Resolve enterprise strictly without falling back to FICTIONAL_ENTERPRISES[0]! */
+  const resolveExplicitOrUniqueEnterprise = (
+    explicitId: string | null | undefined,
+    industry: IndustryKey,
+  ) => {
+    if (explicitId) {
+      return FICTIONAL_ENTERPRISES.find((e) => e.id === explicitId) || null;
+    }
+    const matching = FICTIONAL_ENTERPRISES.filter((e) => e.industry === industry);
+    // Only prefill when unambiguously unique; if 0 or multiple enterprises match, let user choose explicitly!
+    return matching.length === 1 ? matching[0] : null;
+  };
+
+  /** Restore a secondary saved draft from shelf without losing the current activeDraft */
+  const restoreSavedDraft = (draftId: string) => {
+    const target = savedDrafts.find((d) => d.id === draftId);
+    if (!target) return;
+    setSavedDrafts((prev) => {
+      const rest = prev.filter((d) => d.id !== draftId);
+      return activeDraft ? [activeDraft, ...rest] : rest;
+    });
+    setActiveDraft(target);
+    showToast(`已切换回保留草稿 ${target.id}`);
+  };
+
+  /** Start a fresh direct intake draft (P0-04: no fallback to Huasheng; P0-03: preserves existing draft to shelf if requested!) */
   const startDirectDraft = (
     mode: IntakeEntryMode,
     presetIndustry?: IndustryKey,
     scenarioCtx?: ActiveScenarioContext | null,
+    preserveExistingToShelf = true,
   ) => {
     const ind = scenarioCtx?.domainId || presetIndustry || queryIndustry;
-    const ent =
-      (scenarioCtx?.enterpriseId
-        ? FICTIONAL_ENTERPRISES.find((e) => e.id === scenarioCtx.enterpriseId)
-        : null) ||
-      FICTIONAL_ENTERPRISES.find((e) => e.industry === ind) ||
-      FICTIONAL_ENTERPRISES[0];
+    const ent = resolveExplicitOrUniqueEnterprise(scenarioCtx?.enterpriseId, ind);
     const now = nowTimestamp();
     const draftId = `DFT-${String(Date.now()).slice(-6)}`;
+
+    if (preserveExistingToShelf && activeDraft) {
+      setSavedDrafts((prev) => [
+        activeDraft,
+        ...prev.filter((d) => d.id !== activeDraft.id),
+      ]);
+    }
 
     const defaultItem: DraftItem = {
       tempId: `tmp-${Date.now()}`,
@@ -581,28 +664,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               ? `按专业场景登记（${scenarioCtx.specialtyName}）`
               : '疑似问题现场登记'
             : '辅助排查录入',
-      ownerName: ent.contact,
+      ownerName: ent?.contact || '',
       rectificationRequirement: '',
       dueDate: '2026-12-16',
       recheckMode: ind === 'coal' || ind === 'chemical' ? 'record_audit' : 'photo_field',
       evidenceLinks: [],
     };
 
+    // P0-04 FIX: Keep specialtyName and physical areaOrUnit strictly separated!
     const defaultArea =
-      scenarioCtx?.specialtyName ||
-      (ind === 'coal'
-        ? '生产调度核查窗口'
-        : ind === 'chemical'
-          ? '合成装置与公用工程区'
-          : ind === 'power'
-            ? '110kV 配电室与继保屏'
-            : ind === 'construction'
-              ? `施工现场（${scenarioCtx?.constructionStage || '主体结构阶段'}）`
-              : '2号车间');
+      ind === 'construction' && scenarioCtx?.constructionStage
+        ? `${scenarioCtx.constructionStage}施工区域（待明确楼栋/区段）`
+        : '';
 
     setActiveDraft({
       id: draftId,
       clientDraftId: `CID-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      dataOrigin: runtimeSettings.mode,
       createdAt: now,
       updatedAt: now,
       entryMode: mode,
@@ -611,48 +689,143 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       subSectorLabel: scenarioCtx?.subSectorLabel,
       specialtyName: scenarioCtx?.specialtyName,
       constructionStage: scenarioCtx?.constructionStage,
-      enterpriseId: ent.id,
-      enterpriseName: ent.name,
+      enterpriseId: ent?.id || '',
+      enterpriseName: ent?.name || '',
       areaOrUnit: defaultArea,
-      locationNote: ent.address,
+      locationNote: ent?.address || '',
       inspectorName: '陈志明（巡查员）',
-      responsibleContact: ent.contact,
-      generateNotice: false, // Default off unless user opts in
+      responsibleContact: ent?.contact || '',
+      generateNotice: false,
       evidencePool: [],
       items: [defaultItem],
+      patchHistory: [],
     });
     setReturnToDraftAfterQuery(false);
     if (platform === 'mobile') setMobileRoute('intake');
     else setPcRoute('intake');
   };
 
-  /** Explicit user-triggered conversion from Query -> Intake Draft (NEVER automatic!) */
+  /** P0-03 FIX: Appends items/evidences into activeDraft with same-enterprise check & undoable patch tracking! */
+  const appendDraftPatch: AppContextValue['appendDraftPatch'] = ({
+    sourceLabel,
+    diffSummary,
+    targetEnterpriseId,
+    newItems,
+    newEvidences = [],
+  }) => {
+    if (!activeDraft) {
+      return { ok: false, error: '当前没有正在编辑的草稿单，请先创建或选择草稿。' };
+    }
+    // Cross-enterprise merge guard!
+    if (
+      targetEnterpriseId &&
+      activeDraft.enterpriseId &&
+      targetEnterpriseId !== activeDraft.enterpriseId
+    ) {
+      const msg = '当前草稿归属另一家企业，不同企业禁止合并补录，请使用「另存新单」。';
+      showToast(msg);
+      return { ok: false, error: msg };
+    }
+
+    const patchId = `PAT-${Date.now()}-${Math.floor(Math.random() * 900 + 100)}`;
+    const now = nowTimestamp();
+    const taggedItems: DraftItem[] = newItems.map((it) => ({
+      ...it,
+      patchId,
+      patchSourceLabel: sourceLabel,
+      manuallyEditedAfterPatch: false,
+    }));
+
+    const existingEvIds = new Set(activeDraft.evidencePool.map((e) => e.id));
+    const freshEvidences = newEvidences.filter((e) => !existingEvIds.has(e.id));
+
+    const patchRec: DraftPatchRecord = {
+      id: patchId,
+      createdAt: now,
+      sourceLabel,
+      diffSummary,
+      addedItemTempIds: taggedItems.map((i) => i.tempId),
+      addedEvidenceIds: freshEvidences.map((e) => e.id),
+      undone: false,
+    };
+
+    setActiveDraft((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        updatedAt: now,
+        evidencePool: [...prev.evidencePool, ...freshEvidences],
+        items: [...prev.items, ...taggedItems],
+        patchHistory: [patchRec, ...(prev.patchHistory || [])],
+      };
+    });
+    showToast(`已补入当前草稿 ${activeDraft.id}（原分项与照片完整保留，可随时撤销）`);
+    return { ok: true, patchId };
+  };
+
+  /** P0-03 FIX: Undo ONLY unedited items/evidence added by a specific patch — NEVER undoes subsequent manual edits! */
+  const undoDraftPatch = (patchId: string) => {
+    if (!activeDraft) return;
+    const patch = (activeDraft.patchHistory || []).find((p) => p.id === patchId);
+    if (!patch || patch.undone) return;
+
+    let skippedManualEditCount = 0;
+    setActiveDraft((prev) => {
+      if (!prev) return prev;
+      const nextItems = prev.items.filter((it) => {
+        if (!patch.addedItemTempIds.includes(it.tempId)) return true;
+        if (it.manuallyEditedAfterPatch) {
+          skippedManualEditCount += 1;
+          return true; // Preserve manually edited item!
+        }
+        return false;
+      });
+      const stillReferencedEvIds = new Set(
+        nextItems.flatMap((i) => i.evidenceLinks.map((l) => l.evidenceId)),
+      );
+      const nextEvidencePool = prev.evidencePool.filter(
+        (ev) => !patch.addedEvidenceIds.includes(ev.id) || stillReferencedEvIds.has(ev.id),
+      );
+      return {
+        ...prev,
+        updatedAt: nowTimestamp(),
+        items: nextItems,
+        evidencePool: nextEvidencePool,
+        patchHistory: (prev.patchHistory || []).map((p) =>
+          p.id === patchId ? { ...p, undone: true } : p,
+        ),
+      };
+    });
+
+    if (skippedManualEditCount > 0) {
+      showToast(`已撤销助手回填（已保留你后续人工编辑过的 ${skippedManualEditCount} 条记录）`);
+    } else {
+      showToast('已撤销本次助手回填，原分项与原照片不受影响');
+    }
+  };
+
+  /** Explicit user-triggered conversion from Query -> Intake Draft (P0-03 & P0-04 FIX!) */
   const convertConsultationToDraft = (
     consultation: ConsultationRecord,
     selectedCandidateIds: string[],
-  ) => {
+    targetMode: 'merge_into_active' | 'create_new_preserve_old' = 'create_new_preserve_old',
+  ): boolean => {
     const selectedCands = consultation.candidateFindings.filter((c) =>
       selectedCandidateIds.includes(c.id),
     );
-    const ent =
-      (consultation.enterpriseId
-        ? FICTIONAL_ENTERPRISES.find((e) => e.id === consultation.enterpriseId)
-        : null) ||
-      FICTIONAL_ENTERPRISES.find((e) => e.industry === consultation.industry) ||
-      FICTIONAL_ENTERPRISES[0];
-
+    const ent = resolveExplicitOrUniqueEnterprise(consultation.enterpriseId, consultation.industry);
     const now = nowTimestamp();
     const draftId = `DFT-${String(Date.now()).slice(-6)}`;
 
+    // Build draft items strictly separating verified_fact/visible_fact from user_hypothesis/user_prompt!
     const draftItems: DraftItem[] =
       selectedCands.length > 0
-        ? selectedCands.map((cand) => ({
-            tempId: `tmp-${cand.id}-${Date.now()}`,
+        ? selectedCands.map((cand, idx) => ({
+            tempId: `tmp-${cand.id}-${Date.now()}-${idx}`,
             title: cand.title,
             description: `${consultation.queryText} — ${cand.visibleFacts.join('；')}`,
             entryMode: 'assisted',
             adopted: true,
-            // CRITICAL: AI / system hints NEVER auto-become confirmed facts!
             initialVerificationStatus: 'pending_verification',
             proposedSeverity: 'undetermined',
             verifiedFacts: [...cand.visibleFacts],
@@ -673,7 +846,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             manualBasisText: '',
             confirmerName: '',
             findingSource: `由咨询 ${consultation.id} 显式转入（待核实）`,
-            ownerName: ent.contact,
+            ownerName: ent?.contact || activeDraft?.responsibleContact || '',
             rectificationRequirement: cand.rectificationHint,
             dueDate: '2026-12-16',
             recheckMode: cand.recheckMode,
@@ -690,11 +863,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               adopted: true,
               initialVerificationStatus: 'pending_verification',
               proposedSeverity: 'undetermined',
+              // P0-03 FIX: ONLY real verified_fact / visible_fact enter verifiedFacts (NEVER user_hypothesis / user_prompt!)
               verifiedFacts: consultation.knownFacts
                 .filter((f) => f.kind === 'verified_fact' || f.kind === 'visible_fact')
                 .map((f) => f.text),
               inferredHints: consultation.knownFacts
-                .filter((f) => f.kind === 'system_inference')
+                .filter((f) => f.kind === 'system_inference' || f.kind === 'user_hypothesis')
                 .map((f) => f.text),
               missingConditions: [...consultation.missingConditions],
               lawRef: consultation.citations[0]
@@ -709,10 +883,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               manualBasisText: '',
               confirmerName: '',
               findingSource: `由咨询 ${consultation.id} 显式转入`,
-              ownerName: ent.contact,
+              ownerName: ent?.contact || activeDraft?.responsibleContact || '',
               rectificationRequirement: consultation.rectificationAndRecheckAdvice[0] || '',
               dueDate: '2026-12-16',
-              recheckMode: consultation.industry === 'coal' ? 'record_audit' : 'photo_field',
+              recheckMode: consultation.industry === 'coal' || consultation.industry === 'chemical' ? 'record_audit' : 'photo_field',
               evidenceLinks: consultation.evidenceRefs[0]
                 ? [
                     {
@@ -724,31 +898,74 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             },
           ];
 
+    // P0-03: Merge into existing activeDraft when requested and same enterprise!
+    if (targetMode === 'merge_into_active' && activeDraft) {
+      const mergeRes = appendDraftPatch({
+        sourceLabel: `咨询 ${consultation.id} 补入`,
+        diffSummary: `新增 ${draftItems.length} 条待核线索${
+          consultation.evidenceRefs.length > 0 ? `及 ${consultation.evidenceRefs.length} 份证据` : ''
+        }`,
+        targetEnterpriseId: ent?.id || consultation.enterpriseId || undefined,
+        newItems: draftItems,
+        newEvidences: consultation.evidenceRefs,
+      });
+      if (!mergeRes.ok) return false;
+      setReturnToDraftAfterQuery(false);
+      if (platform === 'mobile') setMobileRoute('intake');
+      else setPcRoute('intake');
+      return true;
+    }
+
+    // Create new draft while preserving previous activeDraft onto savedDrafts shelf (NEVER destroy existing draft!)
+    if (activeDraft) {
+      setSavedDrafts((prev) => [
+        activeDraft,
+        ...prev.filter((d) => d.id !== activeDraft.id),
+      ]);
+    }
+
+    // P0-04 FIX: Never hardcode '2号机加工车间' for chemical/power/etc.; preserve specialtyName separately!
+    const areaDefault =
+      consultation.industry === 'coal' && consultation.sampleId === 'sample_coal_window'
+        ? '2026年8—10月产量核查窗口'
+        : consultation.sampleId === 'sample_exit_photo'
+          ? '2号机加工车间 · 东侧安全出口'
+          : '';
+
     setActiveDraft({
       id: draftId,
       clientDraftId: `CID-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      dataOrigin: consultation.dataOrigin || runtimeSettings.mode,
       createdAt: now,
       updatedAt: now,
       entryMode: selectedCands.length > 0 ? 'assisted' : 'suspected',
       subjectMode,
       industry: consultation.industry,
-      enterpriseId: ent.id,
-      enterpriseName: ent.name,
-      areaOrUnit:
-        consultation.industry === 'coal' ? '2026年8—10月产量核查窗口' : '2号机加工车间',
-      locationNote: ent.address,
+      subSectorLabel: consultation.subSectorLabel || activeScenarioContext?.subSectorLabel,
+      specialtyName: consultation.specialtyName || activeScenarioContext?.specialtyName,
+      constructionStage: consultation.constructionStage || activeScenarioContext?.constructionStage,
+      enterpriseId: ent?.id || '',
+      enterpriseName: ent?.name || '',
+      areaOrUnit: areaDefault,
+      locationNote: ent?.address || '',
       inspectorName: '陈志明（巡查员）',
-      responsibleContact: ent.contact,
+      responsibleContact: ent?.contact || '',
       generateNotice: false,
       sourceConsultationId: consultation.id,
       originalQueryText: consultation.queryText,
       evidencePool: [...consultation.evidenceRefs],
       items: draftItems,
+      patchHistory: [],
     });
     setReturnToDraftAfterQuery(false);
     if (platform === 'mobile') setMobileRoute('intake');
     else setPcRoute('intake');
-    showToast(`已由咨询 ${consultation.id} 创建草稿 ${draftId}`);
+    showToast(
+      activeDraft
+        ? `已另存新草稿 ${draftId}（原草稿 ${activeDraft.id} 已保留在暂存栏）`
+        : `已由咨询 ${consultation.id} 创建草稿 ${draftId}`,
+    );
+    return true;
   };
 
   /** Internal helper to commit a validated IntakeDraft into a formal InspectionCase (with idempotency check) */
@@ -815,6 +1032,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         dueDate: dItem.dueDate || '2026-12-16',
         notifiedAt: isConfirmed ? now : undefined,
         recheckMode: dItem.recheckMode,
+        zoneId: dItem.zoneId || draft.zoneId,
+        specialtyName: draft.specialtyName,
         judgmentHistory: [],
         dispositionLog: [
           {
@@ -840,6 +1059,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     const newCase: InspectionCase = {
       id: caseId,
+      dataOrigin: draft.dataOrigin || runtimeSettings.mode,
       sourceClientDraftId: draft.clientDraftId,
       sourceConsultationId: draft.sourceConsultationId,
       entryMode: draft.entryMode,
@@ -851,7 +1071,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       constructionStage: draft.constructionStage,
       enterpriseId: draft.enterpriseId,
       enterpriseName: draft.enterpriseName,
-      areaOrUnit: draft.areaOrUnit,
+      areaOrUnit: draft.areaOrUnit || '待明确区域',
+      zoneId: draft.zoneId,
       locationNote: draft.locationNote,
       inspectorName: draft.inspectorName,
       responsibleContact: draft.responsibleContact,
@@ -868,41 +1089,49 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return newCase;
   };
 
+  /** P1-06 FIX: Shared validation prevents 0-item empty submissions & switches workbench directly to the new case! */
   const submitActiveDraft = (): InspectionCase | null => {
     if (!activeDraft) return null;
-    const validItems = activeDraft.items.filter(
-      (it) => it.title.trim() || !it.adopted,
-    );
-    if (validItems.length === 0) {
-      showToast('请至少填写 1 条检查分项标题后再提交');
+    const check = validateDraftForSubmission(activeDraft);
+    if (!check.ok) {
+      showToast(check.error || '请完善草稿必填信息后再提交');
       return null;
     }
 
-    // Weak-network offline queueing: preserves EXACT enterprise, ALL items, timestamps, and evidence!
+    const sanitizedDraft: IntakeDraft = {
+      ...activeDraft,
+      items: check.submittableItems,
+    };
+
     if (offlineMode) {
       const alreadyQueued = offlineQueue.some(
-        (q) => q.clientDraftId === activeDraft.clientDraftId,
+        (q) => q.clientDraftId === sanitizedDraft.clientDraftId,
       );
       if (!alreadyQueued) {
         setOfflineQueue((prev) => [
           {
-            clientDraftId: activeDraft.clientDraftId,
+            clientDraftId: sanitizedDraft.clientDraftId,
             queuedAt: nowTimestamp(),
-            draft: activeDraft,
+            draft: sanitizedDraft,
           },
           ...prev,
         ]);
       }
       setActiveDraft(null);
       setReturnToDraftAfterQuery(false);
-      showToast('当前离线，已暂存至本地待同步队列');
+      showToast('当前离线，已校验并暂存至本地待同步队列');
       if (platform === 'mobile') setMobileRoute('profile');
       return null;
     }
 
-    const created = commitDraftToCase(activeDraft);
+    const created = commitDraftToCase(sanitizedDraft);
     setActiveDraft(null);
     setReturnToDraftAfterQuery(false);
+    // P1-06 FIX: ALWAYS clear stale error & land directly on the newly submitted case (never stay on an old pro scene!)
+    setCaseLinkError(null);
+    setReturnToMapAfterDrilldown(false);
+    setSelectedCaseId(created.id);
+    setWorkbenchViewMode('cases');
     showToast(`已提交检查单 ${created.id}（共 ${created.items.length} 项）`);
     if (platform === 'mobile') setMobileRoute('case_detail');
     else setPcRoute('workbench');
@@ -915,7 +1144,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast('已放弃草稿（未创建检查单）');
   };
 
-  /** Idempotent offline sync: preserves exact original payload, never duplicates, never swaps to fake room! */
+  /** P1-06 FIX: Offline sync runs the EXACT same draft validation as online submission! */
   const syncOfflineQueuedDraft = (clientDraftId: string) => {
     const entry = offlineQueue.find((q) => q.clientDraftId === clientDraftId);
     if (!entry) return;
@@ -923,12 +1152,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       showToast('该离线记录已完成同步，无需重复提交');
       return;
     }
-    const created = commitDraftToCase(entry.draft);
+    const check = validateDraftForSubmission(entry.draft);
+    if (!check.ok) {
+      showToast(`离线记录校验未通过：${check.error}`);
+      return;
+    }
+    const created = commitDraftToCase({ ...entry.draft, items: check.submittableItems });
     setOfflineQueue((prev) =>
       prev.map((q) =>
         q.clientDraftId === clientDraftId ? { ...q, syncedCaseId: created.id } : q,
       ),
     );
+    setCaseLinkError(null);
+    setSelectedCaseId(created.id);
+    setWorkbenchViewMode('cases');
     showToast(`离线记录已同步，生成检查单 ${created.id}`);
   };
 
@@ -1570,7 +1807,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setPcRoute('ledger');
   };
 
-  /** Package B: Continuous Agent Task Runner (context-snapshot safe, non-overwriting follow-ups) */
+  /** Package B + P1-09 FIX: Locks full task context (enterprise, case, item, scene, conditionVersion, inputRefs)! */
   const startAgentTask: AppContextValue['startAgentTask'] = async (params) => {
     const taskId = `TSK-${String(Date.now()).slice(-6)}`;
     const runId = `RUN-${Math.floor(Math.random() * 9000 + 1000)}`;
@@ -1579,19 +1816,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const targetEnt = targetEntId
       ? FICTIONAL_ENTERPRISES.find((e) => e.id === targetEntId)
       : undefined;
-    const sceneCond = conditionVersions[activeSceneId]?.versionLabel || 'v1';
+
+    // P1-09 FIX: NEVER silently read an unrelated screen's activeSceneId!
+    // Use explicit contextVersion from parent task if provided; otherwise look up ONLY the task's own sceneId!
+    const boundSceneId = params.sceneId;
+    const lockedContextVersion =
+      params.contextVersion ||
+      (boundSceneId ? conditionVersions[boundSceneId]?.versionLabel : undefined) ||
+      'v1';
 
     const envelope: TaskEnvelope = {
       sessionId: sessionIdRef.current,
       taskId,
       runId,
+      parentTaskId: params.parentTaskId,
       enterpriseId: targetEntId,
       enterpriseName: targetEnt?.name,
       industry: params.industry || queryIndustry,
       specialtyName: params.specialtyName || activeScenarioContext?.specialtyName,
+      sceneId: boundSceneId,
       caseId: params.caseId,
       itemId: params.itemId,
-      contextVersion: sceneCond,
+      contextVersion: lockedContextVersion,
       userRequest: params.userRequest.trim(),
       inputRefs: params.inputRefs || [],
       createdAt: nowTimestamp(),
@@ -1631,6 +1877,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  /** P1-10: Retry a failed or cancelled task preserving its exact original envelope context */
+  const retryAgentTask = async (taskId: string) => {
+    const prevRun = agentTasks.find((t) => t.envelope.taskId === taskId);
+    if (!prevRun) return;
+    await startAgentTask({
+      userRequest: prevRun.envelope.userRequest,
+      industry: prevRun.envelope.industry,
+      enterpriseId: prevRun.envelope.enterpriseId,
+      specialtyName: prevRun.envelope.specialtyName,
+      sceneId: prevRun.envelope.sceneId,
+      caseId: prevRun.envelope.caseId,
+      itemId: prevRun.envelope.itemId,
+      contextVersion: prevRun.envelope.contextVersion,
+      parentTaskId: prevRun.envelope.parentTaskId || prevRun.envelope.taskId,
+      inputRefs: prevRun.envelope.inputRefs,
+    });
+  };
+
   const cancelAgentTask = (taskId: string) => {
     const controller = agentAbortMapRef.current.get(taskId);
     if (controller) {
@@ -1660,6 +1924,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setQueryLoading(false);
     setReturnToDraftAfterQuery(false);
     setActiveDraft(null);
+    setSavedDrafts([]);
     setOfflineQueue([]);
     setCases(fresh.cases);
     setSelectedCaseId(fresh.cases[0].id);
@@ -1668,6 +1933,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setSelectedEnterpriseId(FICTIONAL_ENTERPRISES[0].id);
     setKnowledgeModal(null);
     setPreviewNoticeCaseId(null);
+    setStorageBanner(null);
+    setWorkspacePerspective('process');
+    setCopilotInputText('');
     setDemoRole('safety_officer');
     setQueryViewMode('ask');
     setWorkbenchViewMode('cases');
@@ -1734,8 +2002,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         returnToActiveDraft,
         activeDraft,
         setActiveDraft,
+        savedDrafts,
+        restoreSavedDraft,
         startDirectDraft,
         convertConsultationToDraft,
+        appendDraftPatch,
+        undoDraftPatch,
         submitActiveDraft,
         discardActiveDraft,
         offlineQueue,
@@ -1808,12 +2080,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setRuntimeSettings,
         settingsModalOpen,
         setSettingsModalOpen,
+        storageBanner,
+        dismissStorageBanner,
+        workspacePerspective,
+        setWorkspacePerspective,
+        copilotInputText,
+        setCopilotInputText,
         agentDrawerOpen,
         setAgentDrawerOpen,
         agentTasks,
         activeTaskId,
         setActiveTaskId,
         startAgentTask,
+        retryAgentTask,
         cancelAgentTask,
         toast,
         showToast,

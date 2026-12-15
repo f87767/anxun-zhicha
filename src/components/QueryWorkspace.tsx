@@ -84,6 +84,7 @@ export const QueryWorkspace: React.FC<Props> = ({ compact = false }) => {
     startAgentTask,
     agentTasks,
     setAgentDrawerOpen,
+    setSettingsModalOpen,
   } = useApp();
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -718,7 +719,37 @@ export const QueryWorkspace: React.FC<Props> = ({ compact = false }) => {
             </p>
             <div className={compact ? 'text-[12.5px] text-[#71717A]' : 'text-[14px] text-[#71717A]'}>
               适用范围：{activeConsultation.applicableScopeAndPeriod}
+              {activeConsultation.specialtyName ? ` · 专业：${activeConsultation.specialtyName}` : ''}
+              {activeConsultation.dataOrigin === 'live' ? ' · 真实知识服务返回' : ''}
             </div>
+
+            {/* P0-02 FIX: Explicit Live Service Error Banner (NEVER silently fall back to demo data!) */}
+            {activeConsultation.liveServiceError && (
+              <div className="rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-3.5 py-2.5 flex items-start justify-between gap-2.5 text-[13px] text-[#B91C1C]">
+                <div className="flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <div>
+                    <strong>真实服务模式 · 依据未取得：</strong>
+                    {activeConsultation.liveServiceError}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSettingsModalOpen(true)}
+                  className="shrink-0 px-2.5 py-1 rounded-lg border border-[#FECACA] bg-white hover:bg-[#FFF4F0] text-[12px] font-medium text-[#B91C1C] cursor-pointer"
+                >
+                  检查连接设置
+                </button>
+              </div>
+            )}
+
+            {/* P0-03 FIX: Explicit Hypothetical Prompt Notice so hypothetical "假如..." is visibly separated from field facts */}
+            {activeConsultation.knownFacts.some((f) => f.kind === 'user_hypothesis') && (
+              <div className="rounded-xl border border-[#E5E5E3] bg-[#F7F7F5] px-3.5 py-2 text-[13px] text-[#52525B]">
+                <strong className="text-[#18181B]">假设情景推演：</strong>
+                本次提问含条件假设，仅用于辅助分析，不计入企业现场已核实事实，也不会自动改动任何草稿或台账。
+              </div>
+            )}
 
             {/* Enterprise Archive Alert — shown ONLY when relevant (matched / not_found / conflict) */}
             {showEnterpriseLookupAlert && (
@@ -1395,18 +1426,24 @@ export const QueryWorkspace: React.FC<Props> = ({ compact = false }) => {
                             className={`inline-block px-2 py-0.5 rounded text-[12px] font-medium ${
                               f.kind === 'system_inference'
                                 ? 'bg-[#FFF4F0] text-[#DF5A2B]'
-                                : f.kind === 'enterprise_policy'
-                                  ? 'bg-[#F3F3F1] text-[#71717A]'
-                                  : 'bg-[#ECFDF5] text-[#16A34A]'
+                                : f.kind === 'user_hypothesis'
+                                  ? 'bg-[#EFF6FF] text-[#1D4ED8]'
+                                  : f.kind === 'user_prompt' || f.kind === 'enterprise_policy'
+                                    ? 'bg-[#F3F3F1] text-[#52525B]'
+                                    : 'bg-[#ECFDF5] text-[#16A34A]'
                             }`}
                           >
                             {f.kind === 'system_inference'
                               ? '辅助推测（非已确认事实）'
-                              : f.kind === 'enterprise_policy'
-                                ? '企业制度'
-                                : f.kind === 'visible_fact'
-                                  ? '画面可见'
-                                  : '已知事实'}
+                              : f.kind === 'user_hypothesis'
+                                ? '用户假设推演（非现场事实）'
+                                : f.kind === 'user_prompt'
+                                  ? '用户提问输入（待核实）'
+                                  : f.kind === 'enterprise_policy'
+                                    ? '企业制度'
+                                    : f.kind === 'visible_fact'
+                                      ? '画面可见'
+                                      : '已知事实'}
                           </span>
                           <div className="text-[#18181B] leading-relaxed">{f.text}</div>
                         </div>
@@ -1552,34 +1589,93 @@ export const QueryWorkspace: React.FC<Props> = ({ compact = false }) => {
                       全选候选（{activeConsultation.candidateFindings.length}）
                     </button>
                   )}
-                <button
-                  type="button"
-                  disabled={
-                    activeConsultation.candidateFindings.length > 0 &&
-                    selectedCandidateIds.length === 0
+                {(() => {
+                  const hasCandidates = activeConsultation.candidateFindings.length > 0;
+                  const disabledSelection = hasCandidates && selectedCandidateIds.length === 0;
+                  const sameEnterpriseAsActiveDraft = Boolean(
+                    activeDraft &&
+                      (!activeDraft.enterpriseId ||
+                        !activeConsultation.enterpriseId ||
+                        activeDraft.enterpriseId === activeConsultation.enterpriseId),
+                  );
+                  if (activeDraft) {
+                    return (
+                      <>
+                        {sameEnterpriseAsActiveDraft ? (
+                          <button
+                            type="button"
+                            disabled={disabledSelection}
+                            onClick={() => {
+                              if (disabledSelection) return;
+                              convertConsultationToDraft(
+                                activeConsultation,
+                                selectedCandidateIds,
+                                'merge_into_active',
+                              );
+                            }}
+                            className={`px-4 rounded-xl bg-[#DF5A2B] hover:bg-[#C94B20] disabled:bg-[#D4D4D2] disabled:cursor-not-allowed text-white font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                              compact ? 'w-full h-11 text-[13.5px]' : 'h-10 text-[13.5px]'
+                            }`}
+                          >
+                            <span>
+                              {disabledSelection
+                                ? '请至少勾选 1 条线索'
+                                : `补到当前草稿（${activeDraft.id}）`}
+                            </span>
+                            <ArrowRight className="w-4 h-4" />
+                          </button>
+                        ) : (
+                          <span className="text-[12px] text-[#71717A]">
+                            当前草稿属「{activeDraft.enterpriseName || '其他企业'}」，禁止跨企业合并
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          disabled={disabledSelection}
+                          onClick={() => {
+                            if (disabledSelection) return;
+                            convertConsultationToDraft(
+                              activeConsultation,
+                              selectedCandidateIds,
+                              'create_new_preserve_old',
+                            );
+                          }}
+                          className={`px-3.5 rounded-xl border border-[#18181B] bg-white hover:bg-[#F7F7F5] disabled:opacity-40 disabled:cursor-not-allowed text-[#18181B] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                            compact ? 'w-full h-10 text-[13px]' : 'h-10 text-[13.5px]'
+                          }`}
+                        >
+                          另存新草稿（保留原草稿）
+                        </button>
+                      </>
+                    );
                   }
-                  onClick={() => {
-                    if (
-                      activeConsultation.candidateFindings.length > 0 &&
-                      selectedCandidateIds.length === 0
-                    ) {
-                      return;
-                    }
-                    convertConsultationToDraft(activeConsultation, selectedCandidateIds);
-                  }}
-                  className={`px-4 rounded-xl bg-[#DF5A2B] hover:bg-[#C94B20] disabled:bg-[#D4D4D2] disabled:cursor-not-allowed text-white font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer ${
-                    compact ? 'w-full h-11 text-[14px]' : 'h-10 text-[14px]'
-                  }`}
-                >
-                  <span>
-                    {activeConsultation.candidateFindings.length > 0
-                      ? selectedCandidateIds.length > 0
-                        ? `将已选线索转为检查事项（${selectedCandidateIds.length}项）`
-                        : '请至少勾选 1 条线索后再转入'
-                      : '按本次咨询新建待核草稿'}
-                  </span>
-                  <ArrowRight className="w-4 h-4" />
-                </button>
+                  return (
+                    <button
+                      type="button"
+                      disabled={disabledSelection}
+                      onClick={() => {
+                        if (disabledSelection) return;
+                        convertConsultationToDraft(
+                          activeConsultation,
+                          selectedCandidateIds,
+                          'create_new_preserve_old',
+                        );
+                      }}
+                      className={`px-4 rounded-xl bg-[#DF5A2B] hover:bg-[#C94B20] disabled:bg-[#D4D4D2] disabled:cursor-not-allowed text-white font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                        compact ? 'w-full h-11 text-[14px]' : 'h-10 text-[14px]'
+                      }`}
+                    >
+                      <span>
+                        {hasCandidates
+                          ? selectedCandidateIds.length > 0
+                            ? `将已选线索转为检查事项（${selectedCandidateIds.length}项）`
+                            : '请至少勾选 1 条线索后再转入'
+                          : '按本次咨询新建待核草稿'}
+                      </span>
+                      <ArrowRight className="w-4 h-4" />
+                    </button>
+                  );
+                })()}
               </div>
             </div>
           </div>

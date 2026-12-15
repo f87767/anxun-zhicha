@@ -34,6 +34,7 @@ export const IndustryCatalogExplorer: React.FC = () => {
     setQueryViewMode,
     setQueryCategory,
     setQueryIndustry,
+    queryEnterpriseId,
     setQueryEnterpriseId,
     setActiveScenarioContext,
     runQuery,
@@ -95,7 +96,26 @@ export const IndustryCatalogExplorer: React.FC = () => {
 
   const buildScenarioContext = (sc: (typeof activeSubSector.scenarios)[number]): ActiveScenarioContext => {
     const sp = activeSubSector.specialties.find((x) => x.id === sc.specialtyId);
-    const matchingEnt = FICTIONAL_ENTERPRISES.find((e) => e.industry === domainId);
+    // P0-04 FIX: Resolve enterprise deterministically:
+    // 1) Deep demo scenario binds its exact enterprise (e.g. R-101 -> 恒安化工, NOT 恒信化工仓储)
+    // 2) Else reuse currently selected queryEnterpriseId if it belongs to this domain
+    // 3) Else bind ONLY when exactly 1 enterprise exists in this domain; NEVER guess Huasheng or first item!
+    const deepScene = sc.deepScenarioId
+      ? DEEP_SCENE_WORKBENCHES.find((d) => d.id === sc.deepScenarioId)
+      : undefined;
+    let resolvedEnterpriseId: string | undefined = deepScene?.enterpriseId;
+    if (!resolvedEnterpriseId && queryEnterpriseId) {
+      const currentEnt = FICTIONAL_ENTERPRISES.find(
+        (e) => e.id === queryEnterpriseId && e.industry === domainId,
+      );
+      if (currentEnt) resolvedEnterpriseId = currentEnt.id;
+    }
+    if (!resolvedEnterpriseId) {
+      const domainMatches = FICTIONAL_ENTERPRISES.filter((e) => e.industry === domainId);
+      if (domainMatches.length === 1) {
+        resolvedEnterpriseId = domainMatches[0].id;
+      }
+    }
     return {
       domainId,
       domainLabel: activeDomain.label,
@@ -106,7 +126,7 @@ export const IndustryCatalogExplorer: React.FC = () => {
       scenarioId: sc.id,
       scenarioTitle: sc.title,
       constructionStage: domainId === 'construction' ? constructionStage : undefined,
-      enterpriseId: matchingEnt?.id,
+      enterpriseId: resolvedEnterpriseId,
       isDemoScenario: Boolean(sc.deepScenarioId),
     };
   };
@@ -422,7 +442,7 @@ export const IndustryCatalogExplorer: React.FC = () => {
                               : 'method';
                           setActiveScenarioContext(ctx);
                           setQueryIndustry(domainId);
-                          if (ctx.enterpriseId) setQueryEnterpriseId(ctx.enterpriseId);
+                          setQueryEnterpriseId(ctx.enterpriseId ?? null);
                           setQueryCategory(nextCat);
                           setQueryViewMode('ask');
                           void runQuery({

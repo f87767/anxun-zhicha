@@ -43,6 +43,10 @@ import {
   buildLotoSheetArtifact,
   downloadArtifactFile,
 } from '../services/artifactClient';
+import {
+  resolveSceneBowtieControls,
+  type ResolvedBowtieControlNode,
+} from '../services/mapSelectors';
 
 const SOURCE_STYLE: Record<JudgmentSourceType, { label: string; cls: string }> = {
   system_rule: { label: '系统计算', cls: 'bg-[#F3F3F1] text-[#18181B] border border-[#E5E5E3]' },
@@ -156,8 +160,13 @@ export const ProSceneWorkbenchPanel: React.FC = () => {
     }
     setSelectedControlId(scene.bowtie?.controls[0]?.id || null);
 
-    const savedBowtie = sceneAnalyses.find((r) => r.toolKey === 'bowtie');
-    setBowtieOverrides(savedBowtie?.bowtieControlOverrides || {});
+    const freshBowtie = sceneAnalyses.find(
+      (r) =>
+        r.toolKey === 'bowtie' &&
+        !r.staleByConditionChange &&
+        r.conditionVersion === condVersionLabel,
+    );
+    setBowtieOverrides(freshBowtie?.bowtieControlOverrides || {});
 
     const savedJsa = sceneAnalyses.find((r) => r.toolKey === 'jsa');
     setJsaDraftSteps(savedJsa?.jsaSteps ? structuredClone(savedJsa.jsaSteps) : structuredClone(scene.jsaSteps || []));
@@ -188,7 +197,12 @@ export const ProSceneWorkbenchPanel: React.FC = () => {
     } else {
       setAdoptNote('');
     }
-  }, [scene.id, analysisRecords.length]);
+  }, [scene.id, analysisRecords.length, condVersionLabel]);
+
+  const resolvedBowtieControls: ResolvedBowtieControlNode[] = useMemo(
+    () => resolveSceneBowtieControls(scene.id, analysisRecords, conditionVersions),
+    [scene.id, analysisRecords, conditionVersions],
+  );
 
   const toggleJudgmentExpand = (id: string) => {
     setExpandedJudgmentIds((prev) =>
@@ -196,19 +210,35 @@ export const ProSceneWorkbenchPanel: React.FC = () => {
     );
   };
 
-  const getControlStatus = (ctrl: BowtieControlNode): BowtieControlNode['status'] =>
+  const getControlStatus = (ctrl: ResolvedBowtieControlNode): BowtieControlNode['status'] =>
     bowtieOverrides[ctrl.id]?.status ?? ctrl.status;
 
   const visibleToolKeys = showAllTools ? scene.allApplicableTools : scene.recommendedTools;
   const activeBowtieControl =
-    scene.bowtie?.controls.find((c) => c.id === selectedControlId) ||
-    scene.bowtie?.controls[0] ||
+    resolvedBowtieControls.find((c) => c.id === selectedControlId) ||
+    resolvedBowtieControls[0] ||
     null;
 
   const activeToolSaved = latestByTool(activeToolKey);
 
-  // ---- Save & Real Export Handlers (F07/F08) ----
+  // ---- Save & Real Export Handlers (F07/F08 + P0-05) ----
   const handleSaveBowtie = () => {
+    const mergedOverrides: NonNullable<
+      Parameters<typeof saveAnalysisRecord>[0]['bowtieControlOverrides']
+    > = {};
+    const ts = new Date().toISOString().slice(0, 16).replace('T', ' ');
+    for (const ctrl of resolvedBowtieControls) {
+      if (bowtieOverrides[ctrl.id]) {
+        mergedOverrides[ctrl.id] = bowtieOverrides[ctrl.id];
+      } else {
+        mergedOverrides[ctrl.id] = {
+          status: ctrl.status,
+          verifier: verifierName.trim() || roleProfile.label,
+          verifiedAt: ts,
+          evidenceNote: ctrl.evidenceSummary,
+        };
+      }
+    }
     saveAnalysisRecord({
       sceneId: scene.id,
       enterpriseId: scene.enterpriseId,
@@ -217,14 +247,14 @@ export const ProSceneWorkbenchPanel: React.FC = () => {
       title: `${scene.enterpriseName} · Bowtie 关键控制核验`,
       conditionVersion: condVersionLabel,
       savedBy: verifierName.trim() || roleProfile.label,
-      summaryNote: `已保存 ${Object.keys(bowtieOverrides).length} 项控制屏障核验状态，同步至企业隐患地图控制图层。`,
-      bowtieControlOverrides: { ...bowtieOverrides },
+      summaryNote: `已在工况 ${condVersionLabel} 下保存 ${Object.keys(mergedOverrides).length} 项控制屏障核验状态，同步至企业隐患地图控制图层。`,
+      bowtieControlOverrides: mergedOverrides,
     });
   };
 
   const handleExportBowtie = () => {
     if (!scene.bowtie) return;
-    const mergedControls = scene.bowtie.controls.map((c) => {
+    const mergedControls = resolvedBowtieControls.map((c) => {
       const ov = bowtieOverrides[c.id];
       return ov
         ? { ...c, status: ov.status, evidenceSummary: `${ov.evidenceNote || c.evidenceSummary}（${ov.verifier}）` }
@@ -472,7 +502,9 @@ export const ProSceneWorkbenchPanel: React.FC = () => {
                   industry: scene.domainId,
                   enterpriseId: scene.enterpriseId,
                   specialtyName: scene.subSectorLabel,
+                  sceneId: scene.id,
                   caseId: scene.linkedCaseId,
+                  contextVersion: condVersionLabel,
                 })
               }
               className="h-8 px-2.5 rounded-lg border border-[#F5D0C5] bg-[#FFF4F0] hover:bg-[#FDE8E0] text-[#DF5A2B] text-[12.5px] font-medium inline-flex items-center gap-1 cursor-pointer"
@@ -755,12 +787,15 @@ export const ProSceneWorkbenchPanel: React.FC = () => {
                         左侧：致因威胁 → 预防控制屏障
                       </div>
                       <div className="space-y-2">
-                        {scene.bowtie.controls
+                        {resolvedBowtieControls
                           .filter((c) => c.side === 'prevention')
                           .map((ctrl) => {
                             const st = getControlStatus(ctrl);
                             const style = CONTROL_STATUS_STYLE[st];
                             const selected = activeBowtieControl?.id === ctrl.id;
+                            const suspended = Boolean(
+                              ctrl.suspendedByConditionChange && !bowtieOverrides[ctrl.id],
+                            );
                             return (
                               <button
                                 key={ctrl.id}
@@ -769,13 +804,15 @@ export const ProSceneWorkbenchPanel: React.FC = () => {
                                 className={`w-full text-left rounded-xl border p-3 bg-white transition-all cursor-pointer space-y-1 ${
                                   selected
                                     ? 'border-[#18181B] ring-1 ring-[#18181B]'
-                                    : `${style.border} hover:border-[#18181B]`
+                                    : suspended
+                                      ? 'border-dashed border-[#B91C1C]'
+                                      : `${style.border} hover:border-[#18181B]`
                                 }`}
                               >
                                 <div className="flex items-center justify-between gap-2">
                                   <span className="text-[11.5px] text-[#71717A]">{ctrl.branchTitle}</span>
                                   <span className={`px-2 py-0.5 rounded text-[11px] font-medium ${style.cls}`}>
-                                    {style.label}
+                                    {suspended ? '待复核（原有效已暂停）' : style.label}
                                   </span>
                                 </div>
                                 <div className="text-[13.5px] font-semibold text-[#18181B]">
@@ -812,12 +849,15 @@ export const ProSceneWorkbenchPanel: React.FC = () => {
                         右侧：减缓控制屏障 → 潜在后果
                       </div>
                       <div className="space-y-2">
-                        {scene.bowtie.controls
+                        {resolvedBowtieControls
                           .filter((c) => c.side === 'mitigation')
                           .map((ctrl) => {
                             const st = getControlStatus(ctrl);
                             const style = CONTROL_STATUS_STYLE[st];
                             const selected = activeBowtieControl?.id === ctrl.id;
+                            const suspended = Boolean(
+                              ctrl.suspendedByConditionChange && !bowtieOverrides[ctrl.id],
+                            );
                             return (
                               <button
                                 key={ctrl.id}
@@ -826,13 +866,15 @@ export const ProSceneWorkbenchPanel: React.FC = () => {
                                 className={`w-full text-left rounded-xl border p-3 bg-white transition-all cursor-pointer space-y-1 ${
                                   selected
                                     ? 'border-[#18181B] ring-1 ring-[#18181B]'
-                                    : `${style.border} hover:border-[#18181B]`
+                                    : suspended
+                                      ? 'border-dashed border-[#B91C1C]'
+                                      : `${style.border} hover:border-[#18181B]`
                                 }`}
                               >
                                 <div className="flex items-center justify-between gap-2">
                                   <span className="text-[11.5px] text-[#71717A]">{ctrl.branchTitle}</span>
                                   <span className={`px-2 py-0.5 rounded text-[11px] font-medium ${style.cls}`}>
-                                    {style.label}
+                                    {suspended ? '待复核（原有效已暂停）' : style.label}
                                   </span>
                                 </div>
                                 <div className="text-[13.5px] font-semibold text-[#18181B]">
@@ -863,6 +905,11 @@ export const ProSceneWorkbenchPanel: React.FC = () => {
                           <div className="text-[#71717A] mt-0.5">
                             当前证据：{bowtieOverrides[activeBowtieControl.id]?.evidenceNote || activeBowtieControl.evidenceSummary}
                           </div>
+                          {activeBowtieControl.priorVersionNote && !bowtieOverrides[activeBowtieControl.id] && (
+                            <div className="text-[12px] text-[#B91C1C] mt-1 font-medium">
+                              {activeBowtieControl.priorVersionNote}
+                            </div>
+                          )}
                         </div>
 
                         <div className="flex items-center gap-1.5 flex-wrap">
@@ -1466,9 +1513,13 @@ export const ProSceneWorkbenchPanel: React.FC = () => {
                     type="button"
                     onClick={() =>
                       void startAgentTask({
-                        userRequest: `针对 ${scene.enterpriseName}（${scene.objectPath}）开展 ${TOOL_META[activeToolKey].title}（${TOOL_META[activeToolKey].subtitle}）并生成可下载核查表`,
+                        userRequest: `针对 ${scene.enterpriseName}（${scene.objectPath}，工况 ${condVersionLabel}）开展 ${TOOL_META[activeToolKey].title}（${TOOL_META[activeToolKey].subtitle}）并生成可下载核查表`,
                         industry: scene.domainId,
                         enterpriseId: scene.enterpriseId,
+                        specialtyName: scene.subSectorLabel,
+                        sceneId: scene.id,
+                        caseId: scene.linkedCaseId,
+                        contextVersion: condVersionLabel,
                       })
                     }
                     className="h-9 px-3.5 rounded-xl bg-[#DF5A2B] text-white text-[13px] font-medium cursor-pointer"

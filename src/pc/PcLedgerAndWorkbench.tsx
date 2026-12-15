@@ -21,6 +21,7 @@ import {
 } from '../services/metricsEngine';
 import { exportCasesToCsv } from '../services/mockDomainService';
 import { CaseItemReviewPanel } from '../components/CaseItemReviewPanel';
+import { DualPerspectiveWorkspace } from '../components/DualPerspectiveWorkspace';
 import { EnterpriseHazardMap } from '../components/EnterpriseHazardMap';
 import { EnterpriseProgramPanel } from '../components/EnterpriseProgramPanel';
 import { ProSceneWorkbenchPanel } from '../components/ProAnalysisTools';
@@ -576,40 +577,44 @@ export const PcWorkbenchScreen: React.FC = () => {
             </div>
           </div>
 
-          {/* Right Full Per-Item Review & Recheck Workspace */}
-          <div className="flex-1 overflow-y-auto bg-[#F7F7F5] p-5">
+          {/* Right Full Per-Item Review & Recheck Workspace (with Dual-Perspective Toggle!) */}
+          <div className="flex-1 min-w-0 overflow-hidden bg-[#F7F7F5]">
             {caseLinkError || (selectedCaseId && !matchedCase) ? (
-              <div className="max-w-[680px] mx-auto my-12 rounded-2xl border border-[#FECACA] bg-white p-6 space-y-3 text-center">
-                <div className="text-[16px] font-semibold text-[#B91C1C]">
-                  关联检查单不可用或不存在
+              <div className="h-full overflow-y-auto p-5">
+                <div className="max-w-[680px] mx-auto my-12 rounded-2xl border border-[#FECACA] bg-white p-6 space-y-3 text-center">
+                  <div className="text-[16px] font-semibold text-[#B91C1C]">
+                    关联检查单不可用或不存在
+                  </div>
+                  <p className="text-[13.5px] text-[#52525B] leading-relaxed">
+                    {caseLinkError ||
+                      `未能匹配检查单编号 ${selectedCaseId}。为防止误改其他企业记录，系统已阻止自动回落至首条检查单。`}
+                  </p>
+                  {cases[0] && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        clearCaseLinkError();
+                        setSelectedCaseId(cases[0].id);
+                      }}
+                      className="h-9.5 px-4 rounded-xl bg-[#18181B] text-white text-[13.5px] font-medium cursor-pointer"
+                    >
+                      手动查看全部检查单首项（{cases[0].id}）
+                    </button>
+                  )}
                 </div>
-                <p className="text-[13.5px] text-[#52525B] leading-relaxed">
-                  {caseLinkError ||
-                    `未能匹配检查单编号 ${selectedCaseId}。为防止误改其他企业记录，系统已阻止自动回落至首条检查单。`}
-                </p>
-                {cases[0] && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      clearCaseLinkError();
-                      setSelectedCaseId(cases[0].id);
-                    }}
-                    className="h-9.5 px-4 rounded-xl bg-[#18181B] text-white text-[13.5px] font-medium cursor-pointer"
-                  >
-                    手动查看全部检查单首项（{cases[0].id}）
-                  </button>
-                )}
               </div>
             ) : !activeCase ? (
               <div className="text-center text-[15px] text-[#71717A] py-20">暂无可核查的检查单</div>
             ) : (
-              <div className="max-w-[1160px] mx-auto">
-                <CaseItemReviewPanel
-                  key={activeCase.id}
-                  targetCase={activeCase}
-                  actorName="张工（专业复核员）"
-                />
-              </div>
+              <DualPerspectiveWorkspace mode="case" targetCase={activeCase}>
+                <div className="p-5 max-w-[1060px] mx-auto">
+                  <CaseItemReviewPanel
+                    key={activeCase.id}
+                    targetCase={activeCase}
+                    actorName="张工（专业复核员）"
+                  />
+                </div>
+              </DualPerspectiveWorkspace>
             )}
           </div>
         </div>

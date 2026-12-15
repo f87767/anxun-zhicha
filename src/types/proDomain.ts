@@ -358,6 +358,8 @@ export interface EnterpriseInsightItem {
   analysisVersion: string;
   linkedSceneId?: string;
   linkedProgramId?: string;
+  /** Exact traceable item IDs for this specific insight (P1-08: never grab unrelated items!) */
+  traceableItemIds?: string[];
   isD02Related?: boolean;
 }
 
@@ -465,6 +467,7 @@ export interface CommonCauseDecisionRecord {
 
 export interface SavedAnalysisRecord {
   id: string;
+  dataOrigin?: 'demo' | 'live';
   sceneId: string;
   enterpriseId: string;
   caseId?: string;
@@ -511,6 +514,7 @@ export interface SavedAnalysisRecord {
 
 export interface GeneratedArtifactRecord {
   id: string;
+  dataOrigin?: 'demo' | 'live';
   fileName: string;
   format: 'csv' | 'md' | 'json' | 'txt' | 'xlsx' | 'docx';
   mimeType: string;

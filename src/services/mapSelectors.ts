@@ -4,12 +4,19 @@ import type {
   CommonCauseDecisionRecord,
   ConditionVersionRecord,
   EnterpriseGovernanceProgram,
+  EnterpriseInsightItem,
   EnterpriseMapProfile,
   SavedAnalysisRecord,
   SpatialZoneNode,
 } from '../types/proDomain';
 import { DEEP_SCENE_WORKBENCHES } from '../data/enterpriseMapDemoData.ts';
 import { isItemOverdue } from './metricsEngine.ts';
+
+export interface ResolvedBowtieControlNode extends BowtieControlNode {
+  /** True when prior effective status was suspended due to an operating condition upgrade (P0-05) */
+  suspendedByConditionChange?: boolean;
+  priorVersionNote?: string;
+}
 
 export interface DerivedZoneMetrics {
   zone: SpatialZoneNode;
@@ -23,7 +30,12 @@ export interface DerivedZoneMetrics {
   failedControlCount: number;
   pendingVerifyControlCount: number;
   effectiveControlCount: number;
-  controlStatusSummary: 'failed' | 'pending_verify' | 'verified_effective' | 'no_record';
+  controlStatusSummary:
+    | 'failed'
+    | 'pending_recheck_condition'
+    | 'pending_verify'
+    | 'verified_effective'
+    | 'no_record';
   hasStaleAnalysisByCondition: boolean;
 }
 
@@ -39,6 +51,8 @@ export interface DerivedEnterpriseMapSnapshot {
   unrecordedControlZoneCount: number;
   uncoveredZoneCount: number;
   zones: DerivedZoneMetrics[];
+  /** P1-07 FIX: Enterprise items not yet bound to any spatial zone — ensures zones + unlocatedItems === uniqueItemIds! */
+  unlocatedItems: InspectionItem[];
   isConditionChanged: boolean;
   staleAnalysisCount: number;
 }
@@ -59,45 +73,102 @@ export interface ResolvedProgramItemView {
 }
 
 /**
- * Pure selector: resolves live control statuses for a scene by merging baseline Bowtie controls
- * with any persisted SavedAnalysisRecord verification overrides.
+ * Pure selector (P0-05 FIX): resolves live control statuses for a scene by merging baseline Bowtie controls
+ * with persisted SavedAnalysisRecord verification overrides AND active ConditionVersionRecord!
+ *
+ * CRITICAL RULE (P0-05):
+ * - When a scene's condition has changed from baseline (e.g. v1 -> v2), ANY prior saved record whose
+ *   `staleByConditionChange === true` OR `conditionVersion !== currentVersion` is historical-only.
+ * - Previously 'effective' controls MUST exit 'effective' status and downgrade to 'pending_verify'
+ *   with `suspendedByConditionChange: true` until re-verified under the CURRENT condition version!
  */
 export function resolveSceneBowtieControls(
   sceneId: string,
   analysisRecords: SavedAnalysisRecord[],
-): BowtieControlNode[] {
+  conditionVersions?: Record<string, ConditionVersionRecord>,
+): ResolvedBowtieControlNode[] {
   const scene = DEEP_SCENE_WORKBENCHES.find((s) => s.id === sceneId);
   if (!scene?.bowtie) return [];
 
-  const latestBowtie = analysisRecords
+  const condRecord = conditionVersions?.[sceneId];
+  const currentVersion = condRecord?.versionLabel || 'v1';
+  const conditionChanged = Boolean(condRecord?.isChangedFromBaseline);
+
+  const sceneBowties = analysisRecords
     .filter((r) => r.sceneId === sceneId && r.toolKey === 'bowtie')
-    .sort((a, b) => b.savedAt.localeCompare(a.savedAt))[0];
+    .sort((a, b) => b.savedAt.localeCompare(a.savedAt));
 
-  if (!latestBowtie?.bowtieControlOverrides) {
-    return scene.bowtie.controls;
-  }
+  // Prefer a non-stale record matching current condition version; otherwise fall back to latest historical for reference only
+  const currentVersionRecord = sceneBowties.find(
+    (r) => !r.staleByConditionChange && r.conditionVersion === currentVersion,
+  );
+  const latestAnyRecord = sceneBowties[0];
 
-  return scene.bowtie.controls.map((ctrl) => {
-    const override = latestBowtie.bowtieControlOverrides?.[ctrl.id];
-    if (!override) return ctrl;
-    return {
-      ...ctrl,
-      status: override.status,
-      evidenceSummary: override.evidenceNote
-        ? `${override.evidenceNote}（${override.verifier} · ${override.verifiedAt}）`
-        : ctrl.evidenceSummary,
-    };
+  const merged: ResolvedBowtieControlNode[] = scene.bowtie.controls.map((ctrl) => {
+    // 1. If we have a fresh verified record under the CURRENT condition version, honor it!
+    if (currentVersionRecord?.bowtieControlOverrides?.[ctrl.id]) {
+      const ov = currentVersionRecord.bowtieControlOverrides[ctrl.id];
+      return {
+        ...ctrl,
+        status: ov.status,
+        evidenceSummary: ov.evidenceNote
+          ? `${ov.evidenceNote}（${ov.verifier} · ${ov.verifiedAt} · 工况 ${currentVersionRecord.conditionVersion}）`
+          : ctrl.evidenceSummary,
+        suspendedByConditionChange: false,
+      };
+    }
+
+    // 2. If condition has changed and NO re-verification exists for the current version:
+    if (conditionChanged) {
+      const priorOv = latestAnyRecord?.bowtieControlOverrides?.[ctrl.id];
+      const priorStatus = priorOv?.status ?? ctrl.status;
+      if (priorStatus === 'effective') {
+        return {
+          ...ctrl,
+          status: 'pending_verify',
+          suspendedByConditionChange: true,
+          priorVersionNote: `历史工况 ${latestAnyRecord?.conditionVersion || 'v1'} 曾记有效，现因工况变更为 ${currentVersion} 暂停有效状态，待新证据复核`,
+          evidenceSummary: `【工况变更待复核】原 ${latestAnyRecord?.conditionVersion || 'v1'} 有效结论仅供历史比对，需在 ${currentVersion} 下补证复核`,
+        };
+      }
+      return {
+        ...ctrl,
+        status: priorStatus,
+        suspendedByConditionChange: priorStatus === 'pending_verify',
+        priorVersionNote: priorOv
+          ? `历史记录（${latestAnyRecord?.conditionVersion}）：${priorOv.evidenceNote}`
+          : undefined,
+      };
+    }
+
+    // 3. Baseline condition (no change): apply latest non-stale override if any
+    if (latestAnyRecord && !latestAnyRecord.staleByConditionChange && latestAnyRecord.bowtieControlOverrides?.[ctrl.id]) {
+      const ov = latestAnyRecord.bowtieControlOverrides[ctrl.id];
+      return {
+        ...ctrl,
+        status: ov.status,
+        evidenceSummary: ov.evidenceNote
+          ? `${ov.evidenceNote}（${ov.verifier} · ${ov.verifiedAt}）`
+          : ctrl.evidenceSummary,
+      };
+    }
+
+    return { ...ctrl };
   });
+
+  return merged;
 }
 
 /**
- * Pure selector: computes Enterprise Hazard Map metrics and per-zone states LIVE from `cases`,
- * `analysisRecords`, and `conditionVersions`.
+ * Pure selector (F06 + P0-05 + P1-07 FIX): computes Enterprise Hazard Map metrics and per-zone states LIVE
+ * from `cases`, `analysisRecords`, and `conditionVersions`.
  *
- * Guarantees (Section 8.3):
- * 1. Deduplicated globally by stable `item.id` across zones and views.
- * 2. Modifying/confirming/excluding/rechecking any item in Ledger or Workbench IMMEDIATELY updates the Map.
- * 3. A zone with 0 control issues and NO control verification record is marked `'no_record'` (NEVER green "已核控制正常").
+ * Guarantees:
+ * 1. Deduplicated globally by stable `item.id` across zones, unlocatedItems, and views.
+ * 2. Unaffected zones are NOT reset when another zone/scene undergoes an operating condition change.
+ * 3. Affected zones whose controls are suspended by condition change show `'pending_recheck_condition'`
+ *    (NEVER simultaneously showing "已核控制有效" and "工况变更待复核"!).
+ * 4. Items without a matching zoneId appear in `unlocatedItems`, so `zones ∪ unlocatedItems === uniqueItemIds`.
  */
 export function computeEnterpriseMapSnapshot(
   profile: EnterpriseMapProfile,
@@ -124,13 +195,28 @@ export function computeEnterpriseMapSnapshot(
     (a) => a.enterpriseId === profile.enterpriseId && a.staleByConditionChange,
   );
 
-  // Resolve scene-level controls for this enterprise
+  // Resolve scene-level controls using P0-05 condition-aware resolver
   const enterpriseScenes = DEEP_SCENE_WORKBENCHES.filter(
     (s) => s.enterpriseId === profile.enterpriseId,
   );
-  const controlsByScene = new Map<string, BowtieControlNode[]>();
+  const controlsByScene = new Map<string, ResolvedBowtieControlNode[]>();
+  const sceneStillPendingRecheck = new Map<string, boolean>();
   for (const sc of enterpriseScenes) {
-    controlsByScene.set(sc.id, resolveSceneBowtieControls(sc.id, analysisRecords));
+    const resolved = resolveSceneBowtieControls(sc.id, analysisRecords, conditionVersions);
+    controlsByScene.set(sc.id, resolved);
+    const cond = conditionVersions[sc.id];
+    const hasFreshCurrentRec = analysisRecords.some(
+      (r) =>
+        r.sceneId === sc.id &&
+        r.toolKey === 'bowtie' &&
+        !r.staleByConditionChange &&
+        r.conditionVersion === (cond?.versionLabel || 'v1'),
+    );
+    const anySuspended = resolved.some((c) => c.suspendedByConditionChange);
+    sceneStillPendingRecheck.set(
+      sc.id,
+      Boolean((cond?.isChangedFromBaseline && !hasFreshCurrentRec) || anySuspended),
+    );
   }
 
   const visibleZones = profile.spatialZones.filter((z) => {
@@ -138,13 +224,13 @@ export function computeEnterpriseMapSnapshot(
     return z.stageFilter.includes(visibleStage);
   });
 
+  const locatedItemIds = new Set<string>();
   const seenGlobalItemIds = new Map<string, InspectionItem>();
   let totalFailedControls = 0;
   let totalPendingControls = 0;
   let unrecordedZoneCount = 0;
 
   const derivedZones: DerivedZoneMetrics[] = visibleZones.map((zone) => {
-    // Match items belonging to this zone either by explicit zoneId OR by explicit static linkedItemIds (for backward compatibility)
     const matchedEntries = allEnterpriseItems.filter(({ item, parentCase }) => {
       if (item.zoneId === zone.id) return true;
       if (!item.zoneId && parentCase.zoneId === zone.id) return true;
@@ -152,17 +238,16 @@ export function computeEnterpriseMapSnapshot(
       return false;
     });
 
-    // Deduplicate within zone by item.id
     const uniqueZoneItemsMap = new Map<string, InspectionItem>();
     const uniqueZoneCaseIds = new Set<string>();
     for (const { item, parentCase } of matchedEntries) {
       uniqueZoneItemsMap.set(item.id, item);
       uniqueZoneCaseIds.add(parentCase.id);
+      locatedItemIds.add(item.id);
       seenGlobalItemIds.set(item.id, item);
     }
     const zoneItems = Array.from(uniqueZoneItemsMap.values());
 
-    // Active confirmed hazards (not yet closed? Or all confirmed items — keep consistent with metricsEngine: count confirmed items, track active vs closed!)
     const confirmedItems = zoneItems.filter((i) => i.verificationStatus === 'confirmed');
     const activeConfirmedItems = confirmedItems.filter(
       (i) => i.governanceStatus !== 'recheck_passed',
@@ -175,8 +260,11 @@ export function computeEnterpriseMapSnapshot(
     );
     const overdueItems = zoneItems.filter((i) => isItemOverdue(i, asOfDate));
 
-    // Resolve controls for this zone
     const sceneControls = zone.linkedSceneId ? controlsByScene.get(zone.linkedSceneId) || [] : [];
+    const zonePendingConditionRecheck = Boolean(
+      zone.linkedSceneId && sceneStillPendingRecheck.get(zone.linkedSceneId),
+    );
+
     let failedControlCount = 0;
     let pendingVerifyControlCount = 0;
     let effectiveControlCount = 0;
@@ -196,6 +284,9 @@ export function computeEnterpriseMapSnapshot(
       controlStatusSummary = 'no_record';
     } else if (failedControlCount > 0) {
       controlStatusSummary = 'failed';
+    } else if (zonePendingConditionRecheck) {
+      // P0-05 FIX: Never return 'verified_effective' while the zone's condition change is pending recheck!
+      controlStatusSummary = 'pending_recheck_condition';
     } else if (pendingVerifyControlCount > 0) {
       controlStatusSummary = 'pending_verify';
     } else if (effectiveControlCount > 0 && zone.hasControlVerificationRecord) {
@@ -209,8 +300,8 @@ export function computeEnterpriseMapSnapshot(
     totalPendingControls += pendingVerifyControlCount;
 
     const hasStaleAnalysisByCondition =
-      Boolean(zone.affectedByConditionChange && isConditionChanged) ||
-      staleAnalyses.some((a) => a.sceneId === zone.linkedSceneId);
+      zonePendingConditionRecheck ||
+      Boolean(zone.affectedByConditionChange && isConditionChanged && zonePendingConditionRecheck);
 
     return {
       zone,
@@ -228,9 +319,13 @@ export function computeEnterpriseMapSnapshot(
     };
   });
 
-  // Also include any enterprise items not bound to a specific zone so enterprise totals ALWAYS reconcile with Ledger!
+  // P1-07 FIX: Collect every enterprise item NOT matched to any spatial zone so totals reconcile 100%!
+  const unlocatedItems: InspectionItem[] = [];
   for (const { item } of allEnterpriseItems) {
     seenGlobalItemIds.set(item.id, item);
+    if (!locatedItemIds.has(item.id)) {
+      unlocatedItems.push(item);
+    }
   }
 
   const uniqueItems = Array.from(seenGlobalItemIds.values());
@@ -245,7 +340,6 @@ export function computeEnterpriseMapSnapshot(
   );
   const overdueUnique = uniqueItems.filter((i) => isItemOverdue(i, asOfDate));
 
-  // Deduplicate scene-level control counts at enterprise level (don't double-count shared scene across 2 zones)
   let entFailedCtrl = 0;
   let entPendingCtrl = 0;
   for (const ctrls of controlsByScene.values()) {
@@ -271,14 +365,54 @@ export function computeEnterpriseMapSnapshot(
     unrecordedControlZoneCount: unrecordedZoneCount,
     uncoveredZoneCount: visibleZones.filter((z) => z.isUncovered).length,
     zones: derivedZones,
+    unlocatedItems,
     isConditionChanged,
     staleAnalysisCount: staleAnalyses.length,
   };
 }
 
 /**
+ * Pure selector (P1-08 FIX): resolves ONLY strictly traceable inspection items for an EnterpriseInsightItem.
+ * NEVER falls back to arbitrary `uniqueItemIds.slice(0, 3)`!
+ * If no items trace to the insight (e.g. an uncovered-zone blindness gap), returns `[]` ("待关联").
+ */
+export function resolveInsightTraceableItems(
+  insight: EnterpriseInsightItem,
+  profile: EnterpriseMapProfile,
+  cases: InspectionCase[],
+): InspectionItem[] {
+  const entCases = cases.filter((c) => c.enterpriseId === profile.enterpriseId);
+  const allEntItems = entCases.flatMap((c) => c.items);
+
+  // 1. Explicit traceableItemIds on the insight (if configured)
+  if (insight.traceableItemIds && insight.traceableItemIds.length > 0) {
+    return allEntItems.filter((it) => insight.traceableItemIds!.includes(it.id));
+  }
+
+  // 2. Coverage gap insights inherently indicate missing inspections -> NEVER attach unrelated items!
+  if (insight.category === 'coverage_gap') {
+    return [];
+  }
+
+  // 3. D-02 common cause / shared system: trace strictly to items matching insight's specialties or linked scene
+  const matched = allEntItems.filter((it) => {
+    if (insight.isD02Related) {
+      return it.systemNodeId?.startsWith('tn-ws') || it.zoneId === 'zn-hs-d02' || it.specialtyName === '粉尘涉爆';
+    }
+    if (insight.specialties.length > 0 && it.specialtyName) {
+      return insight.specialties.some((sp) => it.specialtyName!.includes(sp) || sp.includes(it.specialtyName!));
+    }
+    return false;
+  });
+
+  // Deduplicate by item.id
+  const map = new Map<string, InspectionItem>();
+  for (const it of matched) map.set(it.id, it);
+  return Array.from(map.values());
+}
+
+/**
  * Pure selector (F04 FIX): derives linked item views for any EnterpriseGovernanceProgram LIVE from `cases`.
- * Guarantees identical IDs always display identical titles, areas, verification & recheck statuses across all views.
  */
 export function resolveProgramLinkedItems(
   program: EnterpriseGovernanceProgram,
@@ -355,7 +489,6 @@ export function resolveProgramLinkedItems(
 
 /**
  * Pure guard (F03 FIX): validates case lookup strictly within optional enterprise scope.
- * Never silently returns another enterprise's cases[0]!
  */
 export function resolveValidatedCase(
   cases: InspectionCase[],
@@ -381,9 +514,6 @@ export function resolveValidatedCase(
   return { targetCase: found };
 }
 
-/**
- * Helper: resolves common-cause decision record for a given relation key.
- */
 export function getRelationDecision(
   decisions: Record<string, CommonCauseDecisionRecord>,
   relationKey: string,

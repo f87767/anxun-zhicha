@@ -20,13 +20,18 @@ import {
 import { ENTERPRISE_MAP_PROFILES } from '../data/enterpriseMapDemoData';
 import type {
   CoverageMatrixCell,
+  EnterpriseInsightItem,
   JudgmentSourceType,
   MapLayerKey,
   MapSubView,
   MatrixCellStatus,
 } from '../types/proDomain';
 import { useApp } from '../store/AppContext';
-import { computeEnterpriseMapSnapshot, type DerivedZoneMetrics } from '../services/mapSelectors';
+import {
+  computeEnterpriseMapSnapshot,
+  resolveInsightTraceableItems,
+  type DerivedZoneMetrics,
+} from '../services/mapSelectors';
 import { DEMO_TODAY } from '../services/metricsEngine';
 
 const LAYER_OPTIONS: { key: MapLayerKey; label: string }[] = [
@@ -83,6 +88,13 @@ export const EnterpriseHazardMap: React.FC = () => {
 
   const [drawerOpen, setDrawerOpen] = useState<boolean>(true);
   const [expandedInsightIds, setExpandedInsightIds] = useState<string[]>([]);
+  // P1-08 FIX: Interactive preview/confirm panel for creating governance program with strictly traceable items!
+  const [pendingProgramDraft, setPendingProgramDraft] = useState<{
+    insight: EnterpriseInsightItem;
+    title: string;
+    traceableItems: ReturnType<typeof resolveInsightTraceableItems>;
+    selectedItemIds: string[];
+  } | null>(null);
 
   // F10 FIX: Explicit operator + evidence form for confirming/rejecting D-02 common cause (NO hardcoded fake engineer!)
   const [ccActorName, setCcActorName] = useState<string>('张工');
@@ -197,6 +209,13 @@ export const EnterpriseHazardMap: React.FC = () => {
         return {
           bg: 'bg-[#FEF2F2] border-2 border-[#B91C1C]',
           badge: `控制失效 ${dz.failedControlCount} · 待验 ${dz.pendingVerifyControlCount}`,
+          badgeCls: 'bg-[#B91C1C] text-white',
+        };
+      }
+      if (dz.controlStatusSummary === 'pending_recheck_condition') {
+        return {
+          bg: 'bg-[#FFF4F0] border-2 border-dashed border-[#B91C1C]',
+          badge: '工况变更待复核 · 旧有效已暂停',
           badgeCls: 'bg-[#B91C1C] text-white',
         };
       }
@@ -462,11 +481,15 @@ export const EnterpriseHazardMap: React.FC = () => {
                         >
                           {vis.badge}
                         </span>
-                        {dz.hasStaleAnalysisByCondition && (
-                          <span className="px-1.5 py-0.5 rounded bg-[#B91C1C] text-white text-[10.5px] font-medium">
-                            工况变更待复核
-                          </span>
-                        )}
+                        {dz.hasStaleAnalysisByCondition &&
+                          !(
+                            mapLayer === 'key_controls' &&
+                            dz.controlStatusSummary === 'pending_recheck_condition'
+                          ) && (
+                            <span className="px-1.5 py-0.5 rounded bg-[#B91C1C] text-white text-[10.5px] font-medium shrink-0">
+                              工况变更待复核
+                            </span>
+                          )}
                       </div>
                       <div className="text-[13.5px] font-semibold text-[#18181B] leading-snug">
                         {z.name}
@@ -485,7 +508,56 @@ export const EnterpriseHazardMap: React.FC = () => {
               })}
             </div>
 
-            <div className="text-[12px] text-[#A1A1AA]">{profile.coordinateDisclaimer}</div>
+            <div className="text-[12px] text-[#A1A1AA] flex items-center justify-between gap-2 flex-wrap">
+              <span>{profile.coordinateDisclaimer}</span>
+              <span className="tabular-nums text-[#71717A]">
+                地图对账：唯一分项 {mapSnapshot.uniqueItemIds.length} 项（已定位{' '}
+                {mapSnapshot.uniqueItemIds.length - mapSnapshot.unlocatedItems.length} · 未定位{' '}
+                {mapSnapshot.unlocatedItems.length}）
+              </span>
+            </div>
+
+            {/* P1-07 FIX: Unlocated Enterprise Items Panel (Guarantees 100% reconciliation with total uniqueItemIds!) */}
+            {mapSnapshot.unlocatedItems.length > 0 && (
+              <div className="rounded-xl border border-dashed border-[#DF5A2B] bg-[#FFFBF9] p-4 space-y-2.5">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="text-[13.5px] font-semibold text-[#18181B]">
+                    未定位空间分区的检查分项（{mapSnapshot.unlocatedItems.length} 项 · 已计入本企业汇总总数）
+                  </div>
+                  <span className="text-[12px] text-[#71717A]">
+                    新建草稿未选空间分区时归于此处，便于与各分区总数逐项对账
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                  {mapSnapshot.unlocatedItems.map((it) => (
+                    <button
+                      key={it.id}
+                      type="button"
+                      onClick={() => openValidatedCase(it.caseId, profile.enterpriseId)}
+                      className="rounded-lg border border-[#F5D0C5] bg-white hover:border-[#DF5A2B] px-3 py-2 text-left flex items-center justify-between gap-2 cursor-pointer"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-mono text-[11.5px] text-[#71717A]">
+                          {it.id} · {it.caseId}
+                        </div>
+                        <div className="text-[13px] font-medium text-[#18181B] truncate">
+                          {it.title}
+                        </div>
+                      </div>
+                      <span className="text-[11.5px] px-2 py-0.5 rounded bg-[#FFF4F0] text-[#DF5A2B] shrink-0">
+                        {it.verificationStatus === 'confirmed'
+                          ? it.governanceStatus === 'recheck_passed'
+                            ? '已闭环'
+                            : '确认隐患'
+                          : it.verificationStatus === 'excluded'
+                            ? '已排除'
+                            : '待核查'}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {/* Selected Zone Detail & Live Linked Items Strip */}
             {activeZoneDerived && (
@@ -1038,6 +1110,100 @@ export const EnterpriseHazardMap: React.FC = () => {
             </p>
           </div>
 
+          {/* P1-08 FIX: Traceable Item Confirmation Card before creating Governance Program */}
+          {pendingProgramDraft && (
+            <div className="rounded-xl border-2 border-[#DF5A2B] bg-[#FFFBF9] p-3.5 space-y-2.5 text-[12.5px]">
+              <div className="font-semibold text-[#18181B]">
+                确认创建专项治理（核对可追溯原分项）
+              </div>
+              <input
+                value={pendingProgramDraft.title}
+                onChange={(e) =>
+                  setPendingProgramDraft((prev) =>
+                    prev ? { ...prev, title: e.target.value } : null,
+                  )
+                }
+                className="w-full h-8.5 px-2.5 rounded-lg border border-[#E5E5E3] bg-white text-[12.5px] text-[#18181B]"
+              />
+              {pendingProgramDraft.traceableItems.length === 0 ? (
+                <div className="rounded-lg bg-white border border-dashed border-[#D4D4D2] p-2.5 text-[#52525B] leading-relaxed">
+                  当前研判（{pendingProgramDraft.insight.categoryLabel}）无直接可追溯的既有检查分项，将创建为<strong>「待关联专项」</strong>，不会误挂其他区域隐患。
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  <div className="text-[#71717A]">
+                    勾选与本研判直接相关的既有分项（共 {pendingProgramDraft.traceableItems.length} 项）：
+                  </div>
+                  {pendingProgramDraft.traceableItems.map((it) => {
+                    const checked = pendingProgramDraft.selectedItemIds.includes(it.id);
+                    return (
+                      <label
+                        key={it.id}
+                        className="flex items-start gap-2 rounded-lg bg-white border border-[#E5E5E3] p-2 cursor-pointer"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() =>
+                            setPendingProgramDraft((prev) =>
+                              prev
+                                ? {
+                                    ...prev,
+                                    selectedItemIds: checked
+                                      ? prev.selectedItemIds.filter((id) => id !== it.id)
+                                      : [...prev.selectedItemIds, it.id],
+                                  }
+                                : null,
+                            )
+                          }
+                          className="mt-0.5 accent-[#DF5A2B]"
+                        />
+                        <div className="min-w-0">
+                          <div className="font-mono text-[11px] text-[#71717A]">{it.id}</div>
+                          <div className="text-[#18181B] leading-snug">{it.title}</div>
+                        </div>
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setPendingProgramDraft(null)}
+                  className="h-8 px-3 rounded-lg border border-[#E5E5E3] bg-white text-[#52525B] cursor-pointer"
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const { insight: ins, title, selectedItemIds } = pendingProgramDraft;
+                    createGovernanceProgram({
+                      enterpriseId: profile.enterpriseId,
+                      enterpriseMapId: profile.id,
+                      enterpriseName: profile.enterpriseName,
+                      linkedSceneId: ins.linkedSceneId,
+                      title: title.trim() || `${profile.enterpriseName}专项治理`,
+                      triggerType:
+                        ins.category === 'shared_system'
+                          ? '共用系统缺陷'
+                          : ins.category === 'repeat_issue'
+                            ? '反复发生问题'
+                            : '跨部门专项治理',
+                      triggerBasis: `${ins.title}（${ins.facts.join('；')}）`,
+                      linkedOriginalItemIds: selectedItemIds,
+                    });
+                    setPendingProgramDraft(null);
+                  }}
+                  className="h-8 px-3 rounded-lg bg-[#DF5A2B] hover:bg-[#C94B20] text-white font-medium cursor-pointer"
+                >
+                  确认创建专项（关联 {pendingProgramDraft.selectedItemIds.length} 项）
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="space-y-3">
             {profile.insights.map((ins) => {
               const expanded = expandedInsightIds.includes(ins.id);
@@ -1101,23 +1267,15 @@ export const EnterpriseHazardMap: React.FC = () => {
                       ) : (
                         <button
                           type="button"
-                          onClick={() =>
-                            createGovernanceProgram({
-                              enterpriseId: profile.enterpriseId,
-                              enterpriseMapId: profile.id,
-                              enterpriseName: profile.enterpriseName,
-                              linkedSceneId: ins.linkedSceneId,
+                          onClick={() => {
+                            const traceable = resolveInsightTraceableItems(ins, profile, cases);
+                            setPendingProgramDraft({
+                              insight: ins,
                               title: `${profile.enterpriseName}：${ins.title.slice(0, 26)}专项治理`,
-                              triggerType:
-                                ins.category === 'shared_system'
-                                  ? '共用系统缺陷'
-                                  : ins.category === 'repeat_issue'
-                                    ? '反复发生问题'
-                                    : '跨部门专项治理',
-                              triggerBasis: `${ins.title}（${ins.facts.join('；')}）`,
-                              linkedOriginalItemIds: mapSnapshot.uniqueItemIds.slice(0, 3),
-                            })
-                          }
+                              traceableItems: traceable,
+                              selectedItemIds: traceable.map((t) => t.id),
+                            });
+                          }}
                           className="text-[12px] font-medium text-[#18181B] hover:text-[#DF5A2B] inline-flex items-center gap-0.5 cursor-pointer"
                         >
                           <Plus className="w-3 h-3" /> 发起专项

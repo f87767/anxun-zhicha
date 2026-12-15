@@ -1,4 +1,4 @@
-import type { BusinessMetrics, InspectionCase, InspectionItem } from '../types';
+import type { BusinessMetrics, DraftItem, InspectionCase, InspectionItem, IntakeDraft } from '../types';
 
 export const DEMO_TODAY = '2026-12-12';
 
@@ -126,4 +126,43 @@ export function computeBusinessMetrics(
     hazardClosureRatePct,
     overdueConfirmedItems,
   };
+}
+
+/**
+ * Shared validator for BOTH online submission and offline queue sync (P1-06 + P0-04 FIX):
+ * - Requires an explicit enterpriseId (never auto-substitutes first enterprise).
+ * - Prevents 0-item empty cases: each submitted item must be either:
+ *   1. adopted with a non-empty title, OR
+ *   2. explicitly excluded WITH a non-empty excludedReason, OR
+ *   3. explicitly merged into an existing item (linkedExistingItemId).
+ */
+export function validateDraftForSubmission(draft: IntakeDraft): {
+  ok: boolean;
+  error?: string;
+  submittableItems: DraftItem[];
+} {
+  if (!draft.enterpriseId || !draft.enterpriseId.trim() || !draft.enterpriseName.trim()) {
+    return {
+      ok: false,
+      error: '请先明确选择或填写检查企业后再提交（系统不会自动套用默认企业）',
+      submittableItems: [],
+    };
+  }
+
+  const submittableItems = draft.items.filter(
+    (it) =>
+      (it.adopted && it.title.trim().length > 0) ||
+      (!it.adopted && Boolean(it.excludedReason?.trim())) ||
+      (!it.adopted && Boolean(it.linkedExistingItemId?.trim())),
+  );
+
+  if (submittableItems.length === 0) {
+    return {
+      ok: false,
+      error: '禁止提交零分项空单：请至少保留 1 条有标题的检查分项，或为取消采纳项填写明确排除/归并理由',
+      submittableItems: [],
+    };
+  }
+
+  return { ok: true, submittableItems };
 }

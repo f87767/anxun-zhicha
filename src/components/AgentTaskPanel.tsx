@@ -8,6 +8,8 @@ import {
   Download,
   FilePlus2,
   Loader2,
+  Lock,
+  RotateCcw,
   Send,
   Settings,
   Sparkles,
@@ -16,6 +18,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../store/AppContext';
 import { downloadArtifactFile } from '../services/artifactClient';
+import type { DraftItem } from '../types';
 
 /**
  * Package B: Expandable Continuous Agent Task & Artifact Drawer.
@@ -31,6 +34,7 @@ export const AgentTaskPanel: React.FC = () => {
     activeTaskId,
     setActiveTaskId,
     startAgentTask,
+    retryAgentTask,
     cancelAgentTask,
     runtimeSettings,
     setSettingsModalOpen,
@@ -40,6 +44,9 @@ export const AgentTaskPanel: React.FC = () => {
     openKnowledgeCitation,
     artifacts,
     confirmArtifactHumanCheck,
+    activeDraft,
+    setActiveDraft,
+    appendDraftPatch,
     startDirectDraft,
     setPcRoute,
     showToast,
@@ -58,11 +65,26 @@ export const AgentTaskPanel: React.FC = () => {
     const trimmed = promptInput.trim();
     if (!trimmed) return;
     setPromptInput('');
+    // P1-09 FIX: Strictly inherit enterprise, case, item, scene, conditionVersion, and input/artifact refs!
+    const inheritedRefs = activeRun
+      ? Array.from(
+          new Set([
+            ...activeRun.envelope.inputRefs,
+            ...activeRun.generatedArtifacts.map((a) => a.id),
+          ]),
+        )
+      : [];
     void startAgentTask({
       userRequest: trimmed,
       industry: activeRun?.envelope.industry || queryIndustry,
-      enterpriseId: activeRun?.envelope.enterpriseId || queryEnterpriseId || undefined,
-      specialtyName: activeRun?.envelope.specialtyName || activeScenarioContext?.specialtyName,
+      enterpriseId: activeRun ? activeRun.envelope.enterpriseId : queryEnterpriseId || undefined,
+      specialtyName: activeRun ? activeRun.envelope.specialtyName : activeScenarioContext?.specialtyName,
+      sceneId: activeRun?.envelope.sceneId,
+      caseId: activeRun?.envelope.caseId,
+      itemId: activeRun?.envelope.itemId,
+      contextVersion: activeRun?.envelope.contextVersion,
+      parentTaskId: activeRun?.envelope.taskId,
+      inputRefs: inheritedRefs,
     });
   };
 
@@ -193,19 +215,48 @@ export const AgentTaskPanel: React.FC = () => {
                 </span>
               </div>
               <div className="font-semibold text-[#18181B]">{activeRun.envelope.userRequest}</div>
-              <div className="text-[11.5px] text-[#71717A]">
-                提交时上下文快照：{activeRun.envelope.enterpriseName || '通用范围（未绑定企业）'} · 工况{' '}
-                {activeRun.envelope.contextVersion}（切换页面企业后不会覆盖本任务归属）
+              <div className="text-[11.5px] text-[#71717A] space-y-0.5">
+                <div className="inline-flex items-center gap-1 text-[#52525B] font-medium">
+                  <Lock className="w-3 h-3 text-[#DF5A2B]" />
+                  锁定上下文：{activeRun.envelope.enterpriseName || '通用范围（未绑定企业）'} · 工况{' '}
+                  {activeRun.envelope.contextVersion}
+                  {activeRun.envelope.caseId ? ` · 单号 ${activeRun.envelope.caseId}` : ''}
+                </div>
+                {activeRun.envelope.parentTaskId && (
+                  <div>
+                    延续自 {activeRun.envelope.parentTaskId} · 继承材料 {activeRun.envelope.inputRefs.length} 份
+                  </div>
+                )}
+                {queryEnterpriseId &&
+                  activeRun.envelope.enterpriseId &&
+                  queryEnterpriseId !== activeRun.envelope.enterpriseId && (
+                    <div className="text-[#DF5A2B]">
+                      页面已切至其他企业，但本任务继续锁定「{activeRun.envelope.enterpriseName}」，不会跨企业串单。
+                    </div>
+                  )}
               </div>
-              {activeRun.state === 'running' && (
-                <button
-                  type="button"
-                  onClick={() => cancelAgentTask(activeRun.envelope.taskId)}
-                  className="mt-1 h-7 px-2.5 rounded-lg border border-[#FECACA] bg-[#FEF2F2] text-[#B91C1C] text-[12px] inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <StopCircle className="w-3.5 h-3.5" /> 停止监听 / 发起取消
-                </button>
-              )}
+              <div className="flex items-center gap-2 flex-wrap pt-0.5">
+                {activeRun.state === 'running' && (
+                  <button
+                    type="button"
+                    onClick={() => cancelAgentTask(activeRun.envelope.taskId)}
+                    className="h-7 px-2.5 rounded-lg border border-[#FECACA] bg-[#FEF2F2] text-[#B91C1C] text-[12px] inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <StopCircle className="w-3.5 h-3.5" /> 停止监听 / 发起取消
+                  </button>
+                )}
+                {(activeRun.state === 'failed' ||
+                  activeRun.state === 'partial' ||
+                  activeRun.state === 'cancel_requested') && (
+                  <button
+                    type="button"
+                    onClick={() => void retryAgentTask(activeRun.envelope.taskId)}
+                    className="h-7 px-2.5 rounded-lg border border-[#18181B] bg-white hover:bg-[#EFEFED] text-[#18181B] text-[12px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5 text-[#DF5A2B]" /> 重试本轮任务
+                  </button>
+                )}
+              </div>
             </div>
 
             {/* Honest Error / Cancel Banner (NEVER silently masked!) */}
@@ -254,6 +305,11 @@ export const AgentTaskPanel: React.FC = () => {
             {/* Result Card */}
             {activeRun.result && (
               <div className="rounded-xl border border-[#E5E5E3] bg-white p-4 space-y-3">
+                {activeRun.result.isHypotheticalAnalysis && (
+                  <div className="rounded-lg bg-[#EFF6FF] border border-[#BFDBFE] px-3 py-1.5 text-[12px] text-[#1D4ED8] font-medium">
+                    假设情景推演：仅用于方案比对与推演，未改动任何现场事实、草稿或台账状态。
+                  </div>
+                )}
                 <div className="text-[#18181B] leading-relaxed">{activeRun.result.summaryText}</div>
 
                 {/* Citations */}
@@ -310,28 +366,99 @@ export const AgentTaskPanel: React.FC = () => {
                   </div>
                 )}
 
-                {activeRun.result.proposedBusinessChanges.map((chg, idx) =>
-                  chg.changeType === 'create_draft_candidate' ? (
-                    <button
-                      key={idx}
-                      type="button"
-                      onClick={() => {
-                        startDirectDraft('suspected', activeRun.envelope.industry, {
-                          domainId: activeRun.envelope.industry,
-                          domainLabel: activeRun.envelope.industry,
-                          specialtyName: activeRun.envelope.specialtyName,
-                          scenarioTitle: chg.title,
-                          enterpriseId: activeRun.envelope.enterpriseId,
-                        });
-                        setAgentDrawerOpen(false);
-                        setPcRoute('intake');
-                      }}
-                      className="w-full h-9 rounded-xl border border-[#DF5A2B] bg-[#FFF4F0] hover:bg-[#FDE8E0] text-[#DF5A2B] text-[12.5px] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                    >
-                      <FilePlus2 className="w-3.5 h-3.5" /> 显式转为待核草稿：{chg.title}
-                    </button>
-                  ) : null,
-                )}
+                {activeRun.result.proposedBusinessChanges.map((chg, idx) => {
+                  if (chg.changeType !== 'create_draft_candidate') return null;
+                  const canMergeActive = Boolean(
+                    activeDraft &&
+                      (!activeDraft.enterpriseId ||
+                        !activeRun.envelope.enterpriseId ||
+                        activeDraft.enterpriseId === activeRun.envelope.enterpriseId),
+                  );
+                  const buildCandidateDraftItem = (): DraftItem => ({
+                    tempId: `tmp-agent-${Date.now()}-${idx}`,
+                    title: chg.title,
+                    description: chg.rationale,
+                    entryMode: 'suspected',
+                    adopted: true,
+                    initialVerificationStatus: 'pending_verification',
+                    proposedSeverity: 'undetermined',
+                    verifiedFacts: [],
+                    inferredHints: [`任务建议（待人工核实 · 来源 ${activeRun.envelope.taskId}）`],
+                    missingConditions:
+                      chg.missingConditions && chg.missingConditions.length > 0
+                        ? chg.missingConditions
+                        : ['需现场核实并补充对应证据后方可定性'],
+                    lawRef: chg.citationRef
+                      ? {
+                          snapshot: chg.citationSnapshot || 'live-or-verified',
+                          ref: chg.citationRef,
+                          code: chg.citationCode || 'REF',
+                          title: chg.citationTitle || chg.citationRef,
+                          versionLabel: chg.citationVersionLabel || '现行有效',
+                        }
+                      : null,
+                    manualBasisText: chg.citationRef ? '' : chg.citationTitle || '',
+                    confirmerName: '',
+                    findingSource: `任务建议转入（${activeRun.envelope.taskId}）`,
+                    ownerName: activeDraft?.responsibleContact || '',
+                    rectificationRequirement: '核实成立后明确整改要求与期限',
+                    dueDate: '2026-12-20',
+                    recheckMode: activeRun.envelope.industry === 'coal' ? 'record_audit' : 'photo_field',
+                    evidenceLinks: [],
+                    zoneId: chg.zoneId,
+                  });
+                  return (
+                    <div key={idx} className="space-y-1.5 pt-1">
+                      {canMergeActive && activeDraft && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const res = appendDraftPatch({
+                              sourceLabel: `任务建议（${activeRun.envelope.taskId}）`,
+                              diffSummary: `新增待核查分项：${chg.title}`,
+                              targetEnterpriseId: activeRun.envelope.enterpriseId,
+                              newItems: [buildCandidateDraftItem()],
+                            });
+                            if (res.ok) {
+                              setAgentDrawerOpen(false);
+                              setPcRoute('intake');
+                            }
+                          }}
+                          className="w-full h-9 rounded-xl bg-[#DF5A2B] hover:bg-[#C94B20] text-white text-[12.5px] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <FilePlus2 className="w-3.5 h-3.5" /> 补到当前草稿（{activeDraft.id}）：{chg.title}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          startDirectDraft(
+                            'suspected',
+                            activeRun.envelope.industry,
+                            {
+                              domainId: activeRun.envelope.industry,
+                              domainLabel: activeRun.envelope.industry,
+                              specialtyName: activeRun.envelope.specialtyName,
+                              scenarioTitle: chg.title,
+                              enterpriseId: activeRun.envelope.enterpriseId,
+                            },
+                            true,
+                          );
+                          const enriched = buildCandidateDraftItem();
+                          setActiveDraft((prev) =>
+                            prev ? { ...prev, items: [enriched] } : prev,
+                          );
+                          setAgentDrawerOpen(false);
+                          setPcRoute('intake');
+                        }}
+                        className="w-full h-9 rounded-xl border border-[#DF5A2B] bg-[#FFF4F0] hover:bg-[#FDE8E0] text-[#DF5A2B] text-[12.5px] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <FilePlus2 className="w-3.5 h-3.5" />
+                        {activeDraft ? '另存新待核草稿（保留原草稿）' : `显式转为待核草稿：${chg.title}`}
+                      </button>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </>

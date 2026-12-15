@@ -10,6 +10,8 @@ import type {
 export interface KnowledgeServiceConfig {
   mode: RuntimeServiceMode;
   apiBase?: string;
+  timeoutMs?: number;
+  fetchImpl?: typeof fetch;
 }
 
 const CURRENT_MOCK_SNAPSHOT = 'snap-2026-12-12-v2';
@@ -319,19 +321,36 @@ const KNOWLEDGE_DB: KnowledgeDetailResponse[] = [
 const ENV_API_BASE =
   (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_KNOWLEDGE_API_BASE || '';
 
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number,
+  fetchImpl: typeof fetch,
+): Promise<Response> {
+  const ctrl = new AbortController();
+  const timer = globalThis.setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    return await fetchImpl(url, { ...init, signal: ctrl.signal });
+  } finally {
+    globalThis.clearTimeout(timer);
+  }
+}
+
 /**
  * Read-only Knowledge Search API: POST /api/v1/search { query, limit }
  * Strictly respects runtime service mode:
- * - In 'live' mode: calls configured real endpoint; returns explicit error on failure (NEVER silently falls back to mock success!)
+ * - In 'live' mode: calls configured real endpoint; returns explicit error on missing URL, timeout, HTTP error, or empty payload (NEVER silently falls back to mock success!)
  * - In 'demo' mode: queries local demonstration dataset and marks isSimulated = true.
  */
 export async function searchKnowledge(
   req: KnowledgeSearchRequest,
   config?: KnowledgeServiceConfig,
-): Promise<KnowledgeSearchResponse & { errorMessage?: string }> {
+): Promise<KnowledgeSearchResponse & { errorMessage?: string; errorKind?: 'missing_config' | 'timeout' | 'network' | 'http' | 'empty' }> {
   const limit = req.limit ?? 10;
   const mode: RuntimeServiceMode = config?.mode || (ENV_API_BASE ? 'live' : 'demo');
-  const apiBase = (config?.apiBase || ENV_API_BASE || '').trim();
+  const apiBase = (config?.apiBase ?? ENV_API_BASE ?? '').trim();
+  const timeoutMs = config?.timeoutMs ?? 8000;
+  const fetchFn = config?.fetchImpl ?? globalThis.fetch;
 
   if (mode === 'live') {
     if (!apiBase) {
@@ -340,38 +359,60 @@ export async function searchKnowledge(
         issuedAt: new Date().toISOString(),
         isSimulated: false,
         candidates: [],
-        errorMessage: '当前处于真实服务模式，但尚未配置知识引擎地址（请前往顶部「运行设置」填写或切回本地演示模式）。',
+        errorKind: 'missing_config',
+        errorMessage: '当前处于真实服务模式，但尚未配置知识引擎地址（请前往「运行设置」填写或切回演示模式）。未返回演示依据。',
       };
     }
     try {
-      const res = await fetch(`${apiBase.replace(/\/$/, '')}/api/v1/search`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query: req.query, limit }),
-      });
+      const res = await fetchWithTimeout(
+        `${apiBase.replace(/\/$/, '')}/api/v1/search`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ query: req.query, limit }),
+        },
+        timeoutMs,
+        fetchFn,
+      );
       if (!res.ok) {
         return {
           snapshot: '',
           issuedAt: new Date().toISOString(),
           isSimulated: false,
           candidates: [],
-          errorMessage: `知识库服务返回异常（HTTP ${res.status}），未自动切换为本地演示数据。`,
+          errorKind: 'http',
+          errorMessage: `真实知识库服务返回异常（HTTP ${res.status}），依据未取得，未自动切换为本地演示数据。`,
         };
       }
       const data = await res.json();
+      const candidates = Array.isArray(data?.candidates) ? data.candidates.slice(0, limit) : [];
+      if (candidates.length === 0) {
+        return {
+          snapshot: data?.snapshot || '',
+          issuedAt: data?.issuedAt || new Date().toISOString(),
+          isSimulated: false,
+          candidates: [],
+          errorKind: 'empty',
+          errorMessage: '真实知识库服务返回空结果，未匹配到可用依据，未回落演示库。',
+        };
+      }
       return {
         snapshot: data.snapshot || '',
         issuedAt: data.issuedAt || new Date().toISOString(),
         isSimulated: false,
-        candidates: Array.isArray(data.candidates) ? data.candidates.slice(0, limit) : [],
+        candidates,
       };
     } catch (err) {
+      const isTimeout = err instanceof DOMException && err.name === 'AbortError';
       return {
         snapshot: '',
         issuedAt: new Date().toISOString(),
         isSimulated: false,
         candidates: [],
-        errorMessage: `无法连接真实知识服务（${apiBase}）：${err instanceof Error ? err.message : '网络中断'}。已保留真实失败状态，未静默回落至演示库。`,
+        errorKind: isTimeout ? 'timeout' : 'network',
+        errorMessage: isTimeout
+          ? `连接真实知识服务超时（>${timeoutMs}ms，${apiBase}），依据未取得，未回落演示库。`
+          : `无法连接真实知识服务（${apiBase}）：${err instanceof Error ? err.message : '网络中断'}。依据未取得，未回落演示库。`,
       };
     }
   }
@@ -456,23 +497,29 @@ export async function getKnowledgeDetail(
   errorMessage?: string;
 }> {
   const mode: RuntimeServiceMode = config?.mode || (ENV_API_BASE ? 'live' : 'demo');
-  const apiBase = (config?.apiBase || ENV_API_BASE || '').trim();
+  const apiBase = (config?.apiBase ?? ENV_API_BASE ?? '').trim();
+  const timeoutMs = config?.timeoutMs ?? 8000;
+  const fetchFn = config?.fetchImpl ?? globalThis.fetch;
 
   if (mode === 'live') {
     if (!apiBase) {
       return {
         detail: null,
-        errorMessage: '真实服务模式下未配置知识库服务地址，无法拉取原文详情。',
+        errorMessage: '真实服务模式下未配置知识库服务地址，依据未取得。',
       };
     }
     try {
-      const res = await fetch(`${apiBase.replace(/\/$/, '')}/api/v1/search/detail`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ snapshot: req.snapshot, ref: req.ref }),
-      });
+      const res = await fetchWithTimeout(
+        `${apiBase.replace(/\/$/, '')}/api/v1/search/detail`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ snapshot: req.snapshot, ref: req.ref }),
+        },
+        timeoutMs,
+        fetchFn,
+      );
       if (res.status === 409 || res.status === 410) {
-        // Snapshot expired -> re-search ONLY for exact matching ref (NEVER fall back to candidates[0]!)
         const refreshed = await searchKnowledge({ query: fallbackQuery || req.ref, limit: 10 }, config);
         const exactMatch = refreshed.candidates.find((c) => c.ref === req.ref);
         if (!exactMatch) {
@@ -481,11 +528,16 @@ export async function getKnowledgeDetail(
             errorMessage: `原引用快照（${req.snapshot}）已过期，且在最新快照中未找到相同条文标识（${req.ref}）。系统未自动替换为其他条文，请人工重新检索并核对适用版本。`,
           };
         }
-        const retryRes = await fetch(`${apiBase.replace(/\/$/, '')}/api/v1/search/detail`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ snapshot: refreshed.snapshot, ref: exactMatch.ref }),
-        });
+        const retryRes = await fetchWithTimeout(
+          `${apiBase.replace(/\/$/, '')}/api/v1/search/detail`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ snapshot: refreshed.snapshot, ref: exactMatch.ref }),
+          },
+          timeoutMs,
+          fetchFn,
+        );
         if (retryRes.ok) {
           return {
             detail: await retryRes.json(),
@@ -499,16 +551,26 @@ export async function getKnowledgeDetail(
         };
       }
       if (res.ok) {
-        return { detail: await res.json() };
+        const body = await res.json();
+        if (!body || typeof body !== 'object' || !body.ref) {
+          return {
+            detail: null,
+            errorMessage: '真实知识库详情接口返回空内容或结构不完整，来源暂不可用。',
+          };
+        }
+        return { detail: body };
       }
       return {
         detail: null,
         errorMessage: `拉取条文详情失败（HTTP ${res.status}），请确认引用标识 ${req.ref} 是否有效。`,
       };
     } catch (err) {
+      const isTimeout = err instanceof DOMException && err.name === 'AbortError';
       return {
         detail: null,
-        errorMessage: `知识服务请求中断：${err instanceof Error ? err.message : '网络异常'}。来源暂不可用，未静默替换演示库内容。`,
+        errorMessage: isTimeout
+          ? `拉取真实知识库条文详情超时（>${timeoutMs}ms），来源暂不可用。`
+          : `知识服务请求中断：${err instanceof Error ? err.message : '网络异常'}。来源暂不可用，未静默替换演示库内容。`,
       };
     }
   }

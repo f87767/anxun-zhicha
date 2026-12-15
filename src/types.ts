@@ -118,11 +118,17 @@ export interface KnowledgeDetailResponse {
   sourceUrl?: string;
 }
 
-/** Fact vs Inference separation for Query results */
+/** Fact vs Inference vs Hypothesis separation for Query results (P0-03 FIX) */
 export interface FactStatement {
   id: string;
   text: string;
-  kind: 'verified_fact' | 'visible_fact' | 'system_inference' | 'enterprise_policy';
+  kind:
+    | 'verified_fact'
+    | 'visible_fact'
+    | 'system_inference'
+    | 'enterprise_policy'
+    | 'user_prompt'
+    | 'user_hypothesis';
   sourceLabel: string;
 }
 
@@ -207,8 +213,13 @@ export interface DustCriterionEvaluation {
 export interface ConsultationRecord {
   id: string; // QRY-20261212-001
   createdAt: string;
+  dataOrigin?: 'demo' | 'live';
+  liveServiceError?: string;
   category: QueryCategory;
   industry: IndustryKey;
+  subSectorLabel?: string;
+  specialtyName?: string;
+  constructionStage?: string;
   queryText: string;
   queryDate: string;
   useEnterpriseArchive: boolean;
@@ -264,6 +275,12 @@ export interface DraftItem {
   adopted: boolean;
   excludedReason?: string;
   linkedExistingItemId?: string;
+  zoneId?: string;
+  /** Traceability for undoable assistant backfills (P0-03) */
+  patchId?: string;
+  patchSourceLabel?: string;
+  /** Marked true once user manually edits this item so patch undo won't wipe manual edits */
+  manuallyEditedAfterPatch?: boolean;
   /** For confirmed direct entry vs suspected/assisted */
   initialVerificationStatus: 'pending_verification' | 'confirmed';
   proposedSeverity: 'undetermined' | 'general' | 'major';
@@ -287,9 +304,20 @@ export interface DraftItem {
   evidenceLinks: ItemEvidenceLink[];
 }
 
+export interface DraftPatchRecord {
+  id: string;
+  createdAt: string;
+  sourceLabel: string;
+  diffSummary: string;
+  addedItemTempIds: string[];
+  addedEvidenceIds: string[];
+  undone?: boolean;
+}
+
 export interface IntakeDraft {
   id: string; // DFT-xxx
   clientDraftId: string; // Used for idempotent offline sync deduplication
+  dataOrigin?: 'demo' | 'live';
   createdAt: string;
   updatedAt: string;
   entryMode: IntakeEntryMode;
@@ -301,6 +329,7 @@ export interface IntakeDraft {
   enterpriseId: string;
   enterpriseName: string;
   areaOrUnit: string;
+  zoneId?: string;
   locationNote: string;
   inspectorName: string;
   responsibleContact: string;
@@ -309,6 +338,7 @@ export interface IntakeDraft {
   originalQueryText?: string;
   evidencePool: EvidenceRef[];
   items: DraftItem[];
+  patchHistory?: DraftPatchRecord[];
 }
 
 /** Formal Inspection Case & Independent Item Lifecycle */
@@ -408,6 +438,7 @@ export interface InspectionItem {
 
 export interface InspectionCase {
   id: string; // CHK-20261212-001
+  dataOrigin?: 'demo' | 'live';
   sourceClientDraftId?: string;
   sourceConsultationId?: string;
   entryMode: IntakeEntryMode;

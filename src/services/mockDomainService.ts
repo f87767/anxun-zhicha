@@ -1,16 +1,17 @@
-import {
+import type {
   CoalWindowInput,
   ConsultationRecord,
   DustCriterionEvaluation,
   DustCriterionInput,
   EvidenceRef,
+  FactStatement,
   IndustryKey,
   InspectionCase,
   QueryCategory,
 } from '../types';
-import { FICTIONAL_ENTERPRISES } from '../data/mockData';
-import { evaluateCoalProductionWindow } from './coalRuleEngine';
-import { getKnowledgeDetail, searchKnowledge, type KnowledgeServiceConfig } from './knowledgeApi';
+import { FICTIONAL_ENTERPRISES } from '../data/mockData.ts';
+import { evaluateCoalProductionWindow } from './coalRuleEngine.ts';
+import { getKnowledgeDetail, searchKnowledge, type KnowledgeServiceConfig } from './knowledgeApi.ts';
 
 export interface RunConsultationParams {
   category: QueryCategory;
@@ -35,6 +36,29 @@ export interface RunConsultationParams {
   genericSupplementNote?: string;
   existingConsultationId?: string;
   knowledgeConfig?: KnowledgeServiceConfig;
+  skipDelay?: boolean;
+}
+
+/** P0-03 FIX: Strictly separates user questions & hypothetical prompts from verified field facts! */
+export function isHypotheticalPrompt(text: string): boolean {
+  return /假如|如果|假设|万一|设想|倘若|要是/.test(text);
+}
+
+export function classifyUserPromptFact(id: string, text: string): FactStatement {
+  if (isHypotheticalPrompt(text)) {
+    return {
+      id,
+      text: `假设推演情景：${text}`,
+      kind: 'user_hypothesis',
+      sourceLabel: '假设推演（非现场事实）',
+    };
+  }
+  return {
+    id,
+    text: `提问描述：${text}`,
+    kind: 'user_prompt',
+    sourceLabel: '用户提问输入（待现场核实）',
+  };
 }
 
 function evaluateDustCriterion(input: DustCriterionInput): DustCriterionEvaluation {
@@ -130,8 +154,9 @@ function evaluateDustCriterion(input: DustCriterionInput): DustCriterionEvaluati
 export async function runSimulatedConsultation(
   params: RunConsultationParams,
 ): Promise<ConsultationRecord> {
-  // Small simulated async delay so race-condition guards can also be exercised cleanly
-  await new Promise((r) => window.setTimeout(r, 120));
+  if (!params.skipDelay) {
+    await new Promise((r) => globalThis.setTimeout(r, 100));
+  }
 
   const now = new Date();
   const hhmm = now.toTimeString().slice(0, 5);
@@ -139,15 +164,20 @@ export async function runSimulatedConsultation(
     params.existingConsultationId ||
     `QRY-${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}-${String(Math.floor(Math.random() * 900) + 100)}`;
 
+  const kConfig: KnowledgeServiceConfig = params.knowledgeConfig || { mode: 'demo' };
+  const isLiveMode = kConfig.mode === 'live';
+
   // Enterprise archive lookup (strictly respects ON/OFF toggle and reports missing/conflict honestly)
   const matchedEnt =
-    params.useEnterpriseArchive && params.enterpriseId
+    !isLiveMode && params.useEnterpriseArchive && params.enterpriseId
       ? FICTIONAL_ENTERPRISES.find((e) => e.id === params.enterpriseId) || null
       : null;
 
   let enterpriseLookupStatus: ConsultationRecord['enterpriseLookupStatus'] = 'disabled';
-  let enterpriseLookupNote = '未开启企业档案联查，仅按通用法规与当前描述作答。';
-  if (params.useEnterpriseArchive) {
+  let enterpriseLookupNote = isLiveMode
+    ? '真实服务模式：已隔离本地演示企业档案，未混入虚构示例数据。'
+    : '未开启企业档案联查，仅按通用法规与当前描述作答。';
+  if (!isLiveMode && params.useEnterpriseArchive) {
     if (!params.enterpriseId) {
       enterpriseLookupStatus = 'not_found';
       enterpriseLookupNote = '未选择具体企业，按通用法规口径作答。';
@@ -163,6 +193,151 @@ export async function runSimulatedConsultation(
     }
   }
 
+  // ---- P0-02 STRICT LIVE MODE ISOLATION GATE ----
+  // In 'live' mode, ALL query categories (law/method/photo/enterprise_fact/generic) MUST query ONLY the live knowledge service.
+  // If unreachable, missing, timed out, or empty -> NEVER return snap-2026-12-12-v2 or pre-canned demo answers!
+  if (isLiveMode) {
+    const liveQuery = (params.queryText || '').trim() || '安全生产';
+    const liveSearch = await searchKnowledge({ query: liveQuery, limit: 5 }, kConfig);
+
+    if (liveSearch.errorMessage || liveSearch.candidates.length === 0) {
+      const reason = liveSearch.errorMessage || '真实知识服务返回空结果，未检索到可用条文依据。';
+      return {
+        id,
+        createdAt: `今天 ${hhmm}`,
+        dataOrigin: 'live',
+        liveServiceError: reason,
+        category: params.category,
+        industry: params.industry,
+        subSectorLabel: params.subSectorLabel,
+        specialtyName: params.specialtyName,
+        constructionStage: params.constructionStage,
+        queryText: params.queryText,
+        queryDate: params.queryDate,
+        useEnterpriseArchive: params.useEnterpriseArchive,
+        enterpriseId: params.enterpriseId,
+        enterpriseLookupStatus,
+        enterpriseLookupNote,
+        sampleId: 'custom',
+        evidenceRefs: params.customPhotoUrl
+          ? [
+              {
+                id: `ev-live-photo-${Date.now()}`,
+                type: 'photo',
+                label: '现场上传照片',
+                url: params.customPhotoUrl,
+                capturedAt: `今天 ${hhmm}`,
+                isDemoSample: false,
+                isCustomUpload: true,
+                sourceNote: '现场上传证据',
+              },
+            ]
+          : [],
+        conciseAnswer: `【真实服务模式 · 依据未取得】${reason} 系统未带出本地演示依据，也未把预置话术当作已查证结果。`,
+        applicableScopeAndPeriod: '依据未取得（请检查真实知识服务状态）',
+        citations: [],
+        knownFacts: [classifyUserPromptFact('kf-live-1', params.queryText || '未填写问题')],
+        missingConditions: [
+          '真实知识库依据未取得（请核查服务地址、网络状态或改由人工查阅官方正式文本）',
+        ],
+        inspectionMethods: [],
+        pitfalls: [],
+        illustrativeCases: [],
+        rectificationAndRecheckAdvice: ['在取得可靠法规依据前，不生成自动判定或整改结论。'],
+        preCheckList: [],
+        candidateFindings: [],
+      };
+    }
+
+    const firstCand = liveSearch.candidates[0];
+    const detailRes = await getKnowledgeDetail(
+      { snapshot: liveSearch.snapshot, ref: firstCand.ref },
+      liveQuery,
+      kConfig,
+    );
+    const liveDetail = detailRes.detail;
+
+    if (!liveDetail) {
+      const errMsg = detailRes.errorMessage || `已检索到候选 ${firstCand.ref}，但拉取原文详情失败，依据未取得。`;
+      return {
+        id,
+        createdAt: `今天 ${hhmm}`,
+        dataOrigin: 'live',
+        liveServiceError: errMsg,
+        category: params.category,
+        industry: params.industry,
+        subSectorLabel: params.subSectorLabel,
+        specialtyName: params.specialtyName,
+        constructionStage: params.constructionStage,
+        queryText: params.queryText,
+        queryDate: params.queryDate,
+        useEnterpriseArchive: params.useEnterpriseArchive,
+        enterpriseId: params.enterpriseId,
+        enterpriseLookupStatus,
+        enterpriseLookupNote,
+        sampleId: 'custom',
+        evidenceRefs: [],
+        conciseAnswer: `【真实服务模式 · 原文未取得】${errMsg}`,
+        applicableScopeAndPeriod: '原文详情未取得',
+        citations: [],
+        knownFacts: [classifyUserPromptFact('kf-live-detail-1', params.queryText || '未填写问题')],
+        missingConditions: ['未能从真实知识服务读取条文原文，请重试或核对官方文本'],
+        inspectionMethods: [],
+        pitfalls: [],
+        illustrativeCases: [],
+        rectificationAndRecheckAdvice: ['原文未取得前不形成结论。'],
+        preCheckList: [],
+        candidateFindings: [],
+      };
+    }
+
+    return {
+      id,
+      createdAt: `今天 ${hhmm}`,
+      dataOrigin: 'live',
+      category: params.category,
+      industry: params.industry,
+      subSectorLabel: params.subSectorLabel,
+      specialtyName: params.specialtyName,
+      constructionStage: params.constructionStage,
+      queryText: params.queryText,
+      queryDate: params.queryDate,
+      useEnterpriseArchive: params.useEnterpriseArchive,
+      enterpriseId: params.enterpriseId,
+      enterpriseLookupStatus,
+      enterpriseLookupNote,
+      sampleId: 'custom',
+      evidenceRefs: [],
+      conciseAnswer: `已从真实知识服务（快照 ${liveDetail.snapshot}）检索到《${liveDetail.title}》，请结合原文适用条件与现场实测事实核对。`,
+      applicableScopeAndPeriod: `${liveDetail.applicableScope} · ${liveDetail.versionLabel}`,
+      citations: [
+        {
+          snapshot: liveDetail.snapshot,
+          ref: liveDetail.ref,
+          code: liveDetail.code,
+          title: liveDetail.title,
+          kind: liveDetail.kind,
+          originalLocation: liveDetail.originalLocation,
+          versionLabel: liveDetail.versionLabel,
+        },
+      ],
+      knownFacts: [classifyUserPromptFact('kf-live-ok-1', params.queryText)],
+      missingConditions: ['仍须结合现场实测记录与原始台账凭证由专业人员确认'],
+      inspectionMethods: liveDetail.inspectionMethods || [],
+      pitfalls: liveDetail.pitfalls || [],
+      illustrativeCases: (liveDetail.illustrativeCases || []).map((c) => ({
+        title: c.title,
+        note: `${c.note}（${c.disclaimer}）`,
+      })),
+      rectificationAndRecheckAdvice: [
+        liveDetail.rectificationGuidance,
+        liveDetail.recheckGuidance,
+      ].filter(Boolean),
+      preCheckList: [],
+      candidateFindings: [],
+    };
+  }
+
   // ---- 1. Query Type 1: 查法规 ("安全出口前堆放纸箱涉及哪些规定？") ----
   if (
     params.category === 'law' &&
@@ -171,17 +346,22 @@ export async function runSimulatedConsultation(
       params.queryText.includes('纸箱') ||
       params.queryText.includes('疏散通道'))
   ) {
-    const searchRes = await searchKnowledge({ query: '安全出口 纸箱 疏散通道', limit: 3 });
+    const searchRes = await searchKnowledge({ query: '安全出口 纸箱 疏散通道', limit: 3 }, kConfig);
     const { detail } = await getKnowledgeDetail(
       { snapshot: searchRes.snapshot, ref: 'ref/law-safe-42-2' },
       '安全出口',
+      kConfig,
     );
 
     return {
       id,
       createdAt: `今天 ${hhmm}`,
+      dataOrigin: 'demo',
       category: 'law',
       industry: params.industry,
+      subSectorLabel: params.subSectorLabel,
+      specialtyName: params.specialtyName,
+      constructionStage: params.constructionStage,
       queryText: params.queryText,
       queryDate: params.queryDate,
       useEnterpriseArchive: params.useEnterpriseArchive,
@@ -190,8 +370,9 @@ export async function runSimulatedConsultation(
       enterpriseLookupNote,
       sampleId: 'sample_exit_law',
       evidenceRefs: [],
-      conciseAnswer:
-        '安全出口前堆放纸箱涉及《中华人民共和国安全生产法》第四十二条第二款（禁止占用、锁闭、封堵生产经营场所或者员工宿舍的出口、疏散通道）。特别注意：不应直接套用《工贸企业重大事故隐患判定标准》第十一条（该条针对存在粉尘爆炸危险的工贸企业）；是否构成重大事故隐患，须结合场所类型与对应现行重大标准及现场事实单独核对。',
+      conciseAnswer: isHypotheticalPrompt(params.queryText)
+        ? '【假设情景分析 · 非现场事实】若现场出现安全出口前堆放纸箱情形，涉及《中华人民共和国安全生产法》第四十二条第二款（禁止占用、锁闭、封堵出口和疏散通道）；但不应直接套用《工贸企业重大事故隐患判定标准》第十一条（仅针对粉尘爆炸危险场所）。本分析仅作推演参考，不会计入现场已核事实。'
+        : '安全出口前堆放纸箱涉及《中华人民共和国安全生产法》第四十二条第二款（禁止占用、锁闭、封堵生产经营场所或者员工宿舍的出口、疏散通道）。特别注意：不应直接套用《工贸企业重大事故隐患判定标准》第十一条（该条针对存在粉尘爆炸危险的工贸企业）；是否构成重大事故隐患，须结合场所类型与对应现行重大标准及现场事实单独核对。',
       applicableScopeAndPeriod: `${detail?.applicableScope || '生产经营场所及员工宿舍'} · ${detail?.versionLabel || '现行有效'}（查询日期 ${params.queryDate}）`,
       citations: detail
         ? [
@@ -207,12 +388,7 @@ export async function runSimulatedConsultation(
           ]
         : [],
       knownFacts: [
-        {
-          id: 'kf-law-1',
-          text: `咨询情景：${params.queryText}`,
-          kind: 'verified_fact',
-          sourceLabel: '用户提问输入',
-        },
+        classifyUserPromptFact('kf-law-1', params.queryText),
         ...(matchedEnt
           ? matchedEnt.enterprisePolicies.map((p, i) => ({
               id: `kf-pol-${i}`,
@@ -327,8 +503,12 @@ export async function runSimulatedConsultation(
       return {
         id,
         createdAt: `今天 ${hhmm}`,
+        dataOrigin: 'demo',
         category: 'method',
         industry: params.industry,
+        subSectorLabel: params.subSectorLabel,
+        specialtyName: params.specialtyName,
+        constructionStage: params.constructionStage,
         queryText: params.queryText,
         queryDate: params.queryDate,
         useEnterpriseArchive: params.useEnterpriseArchive,
@@ -357,12 +537,10 @@ export async function runSimulatedConsultation(
             ]
           : [],
         knownFacts: [
-          {
-            id: 'kf-m-ind-1',
-            text: `排查主题：${params.queryText}${contextLabel ? `（专业范围：${contextLabel}）` : ''}`,
-            kind: 'verified_fact',
-            sourceLabel: '场景上下文与用户输入',
-          },
+          classifyUserPromptFact(
+            'kf-m-ind-1',
+            `${params.queryText}${contextLabel ? `（专业范围：${contextLabel}）` : ''}`,
+          ),
           ...(matchedEnt
             ? matchedEnt.enterprisePolicies.map((p, i) => ({
                 id: `kf-mp-ind-${i}`,
@@ -414,8 +592,11 @@ export async function runSimulatedConsultation(
     return {
       id,
       createdAt: `今天 ${hhmm}`,
+      dataOrigin: 'demo',
       category: 'method',
       industry: 'industrial',
+      subSectorLabel: params.subSectorLabel,
+      specialtyName: params.specialtyName,
       queryText: params.queryText,
       queryDate: params.queryDate,
       useEnterpriseArchive: params.useEnterpriseArchive,
@@ -441,12 +622,7 @@ export async function runSimulatedConsultation(
           ]
         : [],
       knownFacts: [
-        {
-          id: 'kf-m-1',
-          text: `拟检查对象类型：金属抛光企业（查询问题：${params.queryText}）`,
-          kind: 'verified_fact',
-          sourceLabel: '用户提问输入',
-        },
+        classifyUserPromptFact('kf-m-1', `拟检查金属抛光企业：${params.queryText}`),
         ...(matchedEnt
           ? matchedEnt.enterprisePolicies.map((p, i) => ({
               id: `kf-mp-${i}`,
@@ -536,9 +712,9 @@ export async function runSimulatedConsultation(
     }
 
     // Built-in Demo Sample Photo A (Case A)
-    const searchRes = await searchKnowledge({ query: '安全出口 灭火器', limit: 4 });
-    const exitDetail = (await getKnowledgeDetail({ snapshot: searchRes.snapshot, ref: 'ref/law-safe-42-2' })).detail;
-    const fireDetail = (await getKnowledgeDetail({ snapshot: searchRes.snapshot, ref: 'ref/law-fire-16-1' })).detail;
+    const searchRes = await searchKnowledge({ query: '安全出口 灭火器', limit: 4 }, kConfig);
+    const exitDetail = (await getKnowledgeDetail({ snapshot: searchRes.snapshot, ref: 'ref/law-safe-42-2' }, '安全出口', kConfig)).detail;
+    const fireDetail = (await getKnowledgeDetail({ snapshot: searchRes.snapshot, ref: 'ref/law-fire-16-1' }, '灭火器', kConfig)).detail;
 
     const sampleEv: EvidenceRef = {
       id: 'ev-sample-exit-photo',
@@ -713,13 +889,16 @@ export async function runSimulatedConsultation(
       };
 
       const evaluation = evaluateCoalProductionWindow(coalInput);
-      const searchRes = await searchKnowledge({
-        query: evaluation.applicableRuleVersion === 'order_4_2020' ? '煤矿 4号令 2020' : '煤矿 21号令 30% 季度',
-        limit: 3,
-      });
+      const searchRes = await searchKnowledge(
+        {
+          query: evaluation.applicableRuleVersion === 'order_4_2020' ? '煤矿 4号令 2020' : '煤矿 21号令 30% 季度',
+          limit: 3,
+        },
+        kConfig,
+      );
       const targetRef =
         evaluation.applicableRuleVersion === 'order_4_2020' ? 'ref/rule-coal-04-04' : 'ref/rule-coal-21-04';
-      const ruleDetail = (await getKnowledgeDetail({ snapshot: searchRes.snapshot, ref: targetRef })).detail;
+      const ruleDetail = (await getKnowledgeDetail({ snapshot: searchRes.snapshot, ref: targetRef }, targetRef, kConfig)).detail;
 
       const coalEv: EvidenceRef = {
         id: `ev-coal-window-${Date.now()}`,
@@ -843,14 +1022,17 @@ export async function runSimulatedConsultation(
       };
 
       const dustEval = evaluateDustCriterion(dustInput);
-      const searchRes = await searchKnowledge({ query: '粉尘 涉爆 工贸 第十一条', limit: 3 });
-      const ruleDetail = (await getKnowledgeDetail({ snapshot: searchRes.snapshot, ref: 'ref/rule-ind-10-11' })).detail;
+      const searchRes = await searchKnowledge({ query: '粉尘 涉爆 工贸 第十一条', limit: 3 }, kConfig);
+      const ruleDetail = (await getKnowledgeDetail({ snapshot: searchRes.snapshot, ref: 'ref/rule-ind-10-11' }, '粉尘', kConfig)).detail;
 
       return {
         id,
         createdAt: `今天 ${hhmm}`,
+        dataOrigin: 'demo',
         category: 'enterprise_fact',
         industry: 'industrial',
+        subSectorLabel: params.subSectorLabel,
+        specialtyName: params.specialtyName,
         queryText: qText || '金属抛光车间使用干式除尘器，构成重大事故隐患吗？',
         queryDate: params.queryDate || '2026-10-15',
         useEnterpriseArchive: params.useEnterpriseArchive,
@@ -877,12 +1059,7 @@ export async function runSimulatedConsultation(
             ]
           : [],
         knownFacts: [
-          {
-            id: 'kf-dust-1',
-            text: `用户描述：${qText || '金属抛光车间使用干式除尘器'}`,
-            kind: 'verified_fact',
-            sourceLabel: '用户提问输入',
-          },
+          classifyUserPromptFact('kf-dust-1', qText || '金属抛光车间使用干式除尘器'),
           ...(matchedEnt && matchedEnt.enterprisePolicies.length > 0
             ? [
                 {
@@ -939,18 +1116,22 @@ export async function runSimulatedConsultation(
     }
 
     // Generic enterprise situation analysis (NO hardcoded coal form!)
-    const genSearch = await searchKnowledge({ query: qText || '重大事故隐患', limit: 3 });
+    const genSearch = await searchKnowledge({ query: qText || '重大事故隐患', limit: 3 }, kConfig);
     const firstCand = genSearch.candidates[0];
     const firstDetail = firstCand
-      ? (await getKnowledgeDetail({ snapshot: genSearch.snapshot, ref: firstCand.ref })).detail
+      ? (await getKnowledgeDetail({ snapshot: genSearch.snapshot, ref: firstCand.ref }, qText, kConfig)).detail
       : null;
     const supp = (params.genericSupplementNote || '').trim();
 
     return {
       id,
       createdAt: `今天 ${hhmm}`,
+      dataOrigin: 'demo',
       category: 'enterprise_fact',
       industry: params.industry,
+      subSectorLabel: params.subSectorLabel,
+      specialtyName: params.specialtyName,
+      constructionStage: params.constructionStage,
       queryText: qText,
       queryDate: params.queryDate,
       useEnterpriseArchive: params.useEnterpriseArchive,
@@ -981,19 +1162,14 @@ export async function runSimulatedConsultation(
           ]
         : [],
       knownFacts: [
-        {
-          id: 'kf-ef-gen-1',
-          text: `提问描述：${qText}`,
-          kind: 'verified_fact',
-          sourceLabel: '用户提问输入',
-        },
+        classifyUserPromptFact('kf-ef-gen-1', qText),
         ...(supp
           ? [
               {
                 id: 'kf-ef-gen-2',
                 text: `补充核对事实：${supp}`,
-                kind: 'verified_fact' as const,
-                sourceLabel: '补充条件表单',
+                kind: 'user_prompt' as const,
+                sourceLabel: '补充条件表单（待现场核实）',
               },
             ]
           : []),
@@ -1017,17 +1193,21 @@ export async function runSimulatedConsultation(
   }
 
   // ---- Generic fallback (No fabricated laws or fake records!) ----
-  const searchRes = await searchKnowledge({ query: params.queryText, limit: 3 });
+  const searchRes = await searchKnowledge({ query: params.queryText, limit: 3 }, kConfig);
   const firstCand = searchRes.candidates[0];
   const firstDetail = firstCand
-    ? (await getKnowledgeDetail({ snapshot: searchRes.snapshot, ref: firstCand.ref })).detail
+    ? (await getKnowledgeDetail({ snapshot: searchRes.snapshot, ref: firstCand.ref }, params.queryText, kConfig)).detail
     : null;
 
   return {
     id,
     createdAt: `今天 ${hhmm}`,
+    dataOrigin: 'demo',
     category: params.category,
     industry: params.industry,
+    subSectorLabel: params.subSectorLabel,
+    specialtyName: params.specialtyName,
+    constructionStage: params.constructionStage,
     queryText: params.queryText,
     queryDate: params.queryDate,
     useEnterpriseArchive: params.useEnterpriseArchive,
@@ -1055,14 +1235,7 @@ export async function runSimulatedConsultation(
           },
         ]
       : [],
-    knownFacts: [
-      {
-        id: 'kf-gen-1',
-        text: `用户输入问题：${params.queryText}`,
-        kind: 'verified_fact',
-        sourceLabel: '用户提问输入',
-      },
-    ],
+    knownFacts: [classifyUserPromptFact('kf-gen-1', params.queryText)],
     missingConditions: firstDetail
       ? ['需补充现场实测事实、所属具体行业与核查时间窗口']
       : ['当前样例知识库缺少对应条文依据，需由专业人员查阅现行正式法规原文'],

@@ -1,10 +1,14 @@
 import React, { useRef } from 'react';
 import {
+  AlertCircle,
   BookOpen,
   CheckCircle2,
   FilePlus2,
   HelpCircle,
+  History,
+  MapPin,
   Plus,
+  RotateCcw,
   Search,
   Sparkles,
   Trash2,
@@ -12,19 +16,25 @@ import {
 } from 'lucide-react';
 import { useApp } from '../store/AppContext';
 import { FICTIONAL_ENTERPRISES } from '../data/mockData';
+import { ENTERPRISE_MAP_PROFILES } from '../data/enterpriseMapDemoData';
+import { validateDraftForSubmission } from '../services/metricsEngine';
 import { DraftItem, EvidenceRef, IntakeEntryMode } from '../types';
 
 interface Props {
   compact?: boolean;
+  embedded?: boolean;
 }
 
-export const IntakeDraftPanel: React.FC<Props> = ({ compact = false }) => {
+export const IntakeDraftPanel: React.FC<Props> = ({ compact = false, embedded = false }) => {
   const {
     subjectMode,
     setSubjectMode,
     offlineMode,
     activeDraft,
     setActiveDraft,
+    savedDrafts,
+    restoreSavedDraft,
+    undoDraftPatch,
     startDirectDraft,
     submitActiveDraft,
     discardActiveDraft,
@@ -35,13 +45,32 @@ export const IntakeDraftPanel: React.FC<Props> = ({ compact = false }) => {
 
   const fileRef = useRef<HTMLInputElement | null>(null);
   const allExistingItems = cases.flatMap((c) => c.items);
+  const activeMapProfile = activeDraft?.enterpriseId
+    ? ENTERPRISE_MAP_PROFILES.find((m) => m.enterpriseId === activeDraft.enterpriseId) || null
+    : null;
+  const submissionCheck = activeDraft ? validateDraftForSubmission(activeDraft) : null;
 
   const updateDraftItem = (tempId: string, patch: Partial<DraftItem>) => {
+    const marksManualEdit =
+      patch.title !== undefined ||
+      patch.description !== undefined ||
+      patch.manualBasisText !== undefined ||
+      patch.rectificationRequirement !== undefined ||
+      patch.verifiedFacts !== undefined;
     setActiveDraft((prev) =>
       prev
         ? {
             ...prev,
-            items: prev.items.map((it) => (it.tempId === tempId ? { ...it, ...patch } : it)),
+            items: prev.items.map((it) =>
+              it.tempId === tempId
+                ? {
+                    ...it,
+                    ...patch,
+                    manuallyEditedAfterPatch:
+                      it.patchId && marksManualEdit ? true : it.manuallyEditedAfterPatch,
+                  }
+                : it,
+            ),
           }
         : null,
     );
@@ -176,7 +205,37 @@ export const IntakeDraftPanel: React.FC<Props> = ({ compact = false }) => {
   };
 
   return (
-    <div className={compact ? 'px-3.5 py-3.5 pb-24 space-y-3.5' : 'max-w-[1280px] mx-auto px-7 py-6 space-y-5'}>
+    <div
+      className={
+        compact
+          ? 'px-3.5 py-3.5 pb-24 space-y-3.5'
+          : embedded
+            ? 'p-5 space-y-4'
+            : 'max-w-[1280px] mx-auto px-7 py-6 space-y-5'
+      }
+    >
+      {/* Saved Drafts Shelf (P0-03 FIX: Preserved drafts never silently lost!) */}
+      {savedDrafts.length > 0 && (
+        <div className="rounded-xl border border-[#E5E5E3] bg-white px-4 py-2.5 flex items-center justify-between gap-2.5 flex-wrap">
+          <div className="flex items-center gap-2 text-[13px] text-[#52525B]">
+            <History className="w-4 h-4 text-[#DF5A2B] shrink-0" />
+            <span className="font-medium text-[#18181B]">暂存草稿箱（{savedDrafts.length} 份已保留）</span>
+          </div>
+          <div className="flex items-center gap-2 flex-wrap">
+            {savedDrafts.map((sd) => (
+              <button
+                key={sd.id}
+                type="button"
+                onClick={() => restoreSavedDraft(sd.id)}
+                className="px-2.5 py-1 rounded-lg border border-[#E5E5E3] bg-[#FAFAFA] hover:border-[#DF5A2B] hover:bg-[#FFF4F0] text-[12.5px] text-[#18181B] cursor-pointer"
+              >
+                切回 {sd.id} · {sd.enterpriseName || '待选企业'}（{sd.items.length}项）
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Single Clean Header (Mode Toggle tucked neatly on the right — no redundant hint card!) */}
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <div>
@@ -311,15 +370,27 @@ export const IntakeDraftPanel: React.FC<Props> = ({ compact = false }) => {
             </div>
           </div>
 
-          {/* Essential Case Target (Only Enterprise + Area upfront; Inspector & Contact neatly collapsed!) */}
+          {/* Essential Case Target (P0-04 + P1-07 FIX: Explicit Enterprise Required + Separated Specialty + Optional Spatial Zone!) */}
           <div className={compact ? 'p-4 space-y-3' : 'p-6 space-y-3.5'}>
             <div className={`${compact ? 'grid-cols-1 text-[13.5px]' : 'grid-cols-2 text-[14.5px]'} grid gap-3.5`}>
               <label className="space-y-1.5">
-                <span className={`text-[#71717A] block ${compact ? 'text-[12.5px]' : 'text-[13.5px]'}`}>检查对象</span>
+                <span className={`block ${compact ? 'text-[12.5px]' : 'text-[13.5px]'} ${!activeDraft.enterpriseId ? 'text-[#B91C1C] font-medium' : 'text-[#71717A]'}`}>
+                  检查对象（必填）
+                </span>
                 <select
                   value={activeDraft.enterpriseId}
                   onChange={(e) => {
-                    const ent = FICTIONAL_ENTERPRISES.find((x) => x.id === e.target.value);
+                    const val = e.target.value;
+                    if (!val) {
+                      setActiveDraft({
+                        ...activeDraft,
+                        enterpriseId: '',
+                        enterpriseName: '',
+                        zoneId: undefined,
+                      });
+                      return;
+                    }
+                    const ent = FICTIONAL_ENTERPRISES.find((x) => x.id === val);
                     if (!ent) return;
                     setActiveDraft({
                       ...activeDraft,
@@ -328,25 +399,79 @@ export const IntakeDraftPanel: React.FC<Props> = ({ compact = false }) => {
                       industry: ent.industry,
                       locationNote: ent.address,
                       responsibleContact: ent.contact,
+                      zoneId: undefined,
                     });
                   }}
-                  className={`w-full px-3 rounded-lg border border-[#E5E5E3] bg-white text-[#18181B] ${compact ? 'h-9 text-[13.5px]' : 'h-10 text-[14.5px]'}`}
+                  className={`w-full px-3 rounded-lg border bg-white text-[#18181B] ${
+                    !activeDraft.enterpriseId ? 'border-[#DF5A2B] ring-1 ring-[#DF5A2B]/30' : 'border-[#E5E5E3]'
+                  } ${compact ? 'h-9 text-[13.5px]' : 'h-10 text-[14.5px]'}`}
                 >
+                  <option value="">— 请明确选择检查企业（不自动归属示范企业）—</option>
                   {FICTIONAL_ENTERPRISES.map((e) => (
                     <option key={e.id} value={e.id}>
                       {e.name}（{e.industryLabel}）
                     </option>
                   ))}
                 </select>
+                {!activeDraft.enterpriseId && (
+                  <span className="block text-[12px] text-[#B91C1C]">
+                    当前场景未绑定唯一归档企业，请手动选择后再提交。
+                  </span>
+                )}
               </label>
 
               <label className="space-y-1.5">
-                <span className={`text-[#71717A] block ${compact ? 'text-[12.5px]' : 'text-[13.5px]'}`}>检查区域 / 单元</span>
+                <span className={`text-[#71717A] block ${compact ? 'text-[12.5px]' : 'text-[13.5px]'}`}>检查区域 / 物理单元</span>
                 <input
                   value={activeDraft.areaOrUnit}
                   onChange={(e) => setActiveDraft({ ...activeDraft, areaOrUnit: e.target.value })}
+                  placeholder="例：2号车间（铝镁抛光区）"
                   className={`w-full px-3 rounded-lg border border-[#E5E5E3] bg-white text-[#18181B] ${compact ? 'h-9 text-[13.5px]' : 'h-10 text-[14.5px]'}`}
                 />
+              </label>
+            </div>
+
+            {/* P0-04 + P1-07: Separate Specialty Name + Optional Enterprise Map Spatial Zone Selector */}
+            <div className={`${compact ? 'grid-cols-1 text-[13px]' : 'grid-cols-2 text-[14px]'} grid gap-3.5`}>
+              <label className="space-y-1">
+                <span className="text-[#71717A] block text-[12.5px]">涉及专业分类（与物理区域分开记录）</span>
+                <input
+                  value={activeDraft.specialtyName || ''}
+                  onChange={(e) => setActiveDraft({ ...activeDraft, specialtyName: e.target.value || undefined })}
+                  placeholder="例：粉尘涉爆 / 工艺安全 / 电气防爆（选填）"
+                  className={`w-full px-3 rounded-lg border border-[#E5E5E3] bg-white text-[#18181B] ${compact ? 'h-9 text-[13px]' : 'h-9.5 text-[13.5px]'}`}
+                />
+              </label>
+
+              <label className="space-y-1">
+                <span className="text-[#71717A] block text-[12.5px] inline-flex items-center gap-1">
+                  <MapPin className="w-3.5 h-3.5 text-[#DF5A2B]" />
+                  企业地图空间分区（提交后实时上屏对账）
+                </span>
+                <select
+                  disabled={!activeMapProfile}
+                  value={activeDraft.zoneId || ''}
+                  onChange={(e) =>
+                    setActiveDraft({
+                      ...activeDraft,
+                      zoneId: e.target.value || undefined,
+                    })
+                  }
+                  className={`w-full px-3 rounded-lg border border-[#E5E5E3] bg-white text-[#18181B] disabled:bg-[#FAFAFA] disabled:text-[#A1A1AA] ${compact ? 'h-9 text-[13px]' : 'h-9.5 text-[13.5px]'}`}
+                >
+                  <option value="">
+                    {activeMapProfile
+                      ? '未指定分区（提交后列于地图「未定位分项」）'
+                      : '该企业暂未配置平面分区（提交后计入台账）'}
+                  </option>
+                  {activeMapProfile?.spatialZones
+                    .filter((z) => !z.isUncovered)
+                    .map((z) => (
+                      <option key={z.id} value={z.id}>
+                        {z.name}
+                      </option>
+                    ))}
+                </select>
               </label>
             </div>
 
@@ -447,6 +572,39 @@ export const IntakeDraftPanel: React.FC<Props> = ({ compact = false }) => {
 
           {/* Independent Findings / Items List */}
           <div className={`${compact ? 'p-4' : 'p-6'} space-y-4`}>
+            {/* P0-03 Patch History & Undo Strip (Undo never wipes manual edits!) */}
+            {activeDraft.patchHistory && activeDraft.patchHistory.length > 0 && (
+              <div className="rounded-xl border border-[#F5D0C5] bg-[#FFFBF9] p-3 space-y-2">
+                <div className="text-[12.5px] font-semibold text-[#18181B]">
+                  本单结构化补充记录（可按次撤销，且保留您手工编辑的内容）
+                </div>
+                <div className="space-y-1.5">
+                  {activeDraft.patchHistory.map((p) => (
+                    <div
+                      key={p.id}
+                      className="flex items-center justify-between gap-2 flex-wrap rounded-lg bg-white border border-[#E5E5E3] px-3 py-2 text-[12.5px]"
+                    >
+                      <div className="min-w-0">
+                        <span className="px-1.5 py-0.5 rounded bg-[#FFF4F0] text-[#DF5A2B] font-medium mr-1.5">
+                          {p.sourceLabel}
+                        </span>
+                        <span className="text-[#18181B]">{p.diffSummary}</span>
+                        <span className="text-[#A1A1AA] ml-2 tabular-nums">{p.createdAt}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => undoDraftPatch(p.id)}
+                        className="shrink-0 px-2.5 py-1 rounded-lg border border-[#E5E5E3] bg-[#FAFAFA] hover:bg-[#FEF2F2] hover:text-[#B91C1C] text-[#52525B] font-medium inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        撤销本次回填
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div className="flex items-center justify-between">
               <div className={compact ? 'text-[14px] font-semibold text-[#18181B]' : 'text-[15.5px] font-semibold text-[#18181B]'}>
                 检查发现（共 {activeDraft.items.length} 项）
@@ -477,6 +635,12 @@ export const IntakeDraftPanel: React.FC<Props> = ({ compact = false }) => {
                     <span className={`font-mono font-semibold text-[#18181B] ${compact ? 'text-[12.5px]' : 'text-[13.5px]'}`}>
                       #{idx + 1}
                     </span>
+                    {item.patchSourceLabel && (
+                      <span className="px-2 py-0.5 rounded bg-[#FFF4F0] border border-[#F5D0C5] text-[#DF5A2B] text-[11.5px] font-medium">
+                        来源：{item.patchSourceLabel}
+                        {item.manuallyEditedAfterPatch ? ' · 已手工修改' : ''}
+                      </span>
+                    )}
                     <button
                       type="button"
                       onClick={() => updateDraftItem(item.tempId, { adopted: !item.adopted })}
@@ -705,6 +869,14 @@ export const IntakeDraftPanel: React.FC<Props> = ({ compact = false }) => {
                 className="w-4.5 h-4.5 accent-[#DF5A2B]"
               />
             </label>
+
+            {/* P1-06 FIX: Inline submission readiness check */}
+            {submissionCheck && !submissionCheck.ok && (
+              <div className="rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-3.5 py-2 text-[13px] text-[#B91C1C] flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{submissionCheck.error}</span>
+              </div>
+            )}
 
             <button
               type="button"

@@ -16,6 +16,7 @@ import { PcRoute } from '../types';
 import { QueryWorkspace } from '../components/QueryWorkspace';
 import { IndustryCatalogExplorer } from '../components/IndustryCatalogExplorer';
 import { IntakeDraftPanel } from '../components/IntakeDraftPanel';
+import { DualPerspectiveWorkspace } from '../components/DualPerspectiveWorkspace';
 import { PcLedgerScreen, PcWorkbenchScreen } from './PcLedgerAndWorkbench';
 import { PcEnterpriseScreen, PcKnowledgeScreen } from './PcEnterpriseAndKnowledge';
 import { computeBusinessMetrics, DEMO_TODAY } from '../services/metricsEngine';
@@ -84,9 +85,9 @@ export const PcShell: React.FC = () => {
         );
       case 'intake':
         return (
-          <div className="h-full overflow-y-auto bg-[#F7F7F5]">
-            <IntakeDraftPanel />
-          </div>
+          <DualPerspectiveWorkspace mode="draft" draft={activeDraft}>
+            <IntakeDraftPanel embedded={Boolean(activeDraft)} />
+          </DualPerspectiveWorkspace>
         );
       case 'workbench':
         return <PcWorkbenchScreen />;
