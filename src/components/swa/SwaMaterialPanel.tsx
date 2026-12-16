@@ -1,0 +1,1003 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  AlertTriangle,
+  BookOpen,
+  CheckCircle2,
+  ClipboardCheck,
+  Download,
+  FilePlus2,
+  FileText,
+  History,
+  Loader2,
+  Paperclip,
+  RotateCcw,
+  Save,
+  ShieldAlert,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import {
+  SWA_CATEGORIES,
+  SWA_FIELD_META,
+  SWA_FIELDS,
+  type Category,
+  type Field,
+  type Ref,
+} from '../../types/swaProtocol';
+import { useSwa } from '../../store/SwaContext';
+
+export type MaterialTabKey = 'evidence' | 'draft' | 'attachments' | 'exports';
+
+interface Props {
+  activeTab: MaterialTabKey;
+  onTabChange: (tab: MaterialTabKey) => void;
+  entryKind: 'query' | 'inspection';
+  /** Optional explicit callback to bring verified items into local V3 draft (explicit diff-reviewed only!) */
+  onBackfillToLocalDraft?: () => void;
+  /** Optional V3 legacy content rendered when activeTask is null or inside Process-First entry */
+  emptyStateSlot?: React.ReactNode;
+}
+
+const GRADE_STYLE: Record<Ref['grade'], { label: string; cls: string }> = {
+  full: { label: '本次材料可完整回读', cls: 'bg-[#ECFDF5] text-[#15803D] border border-[#BBF7D0]' },
+  excerpt: { label: '节选材料（非全文）', cls: 'bg-[#FFF4F0] text-[#DF5A2B] border border-[#F5D0C5]' },
+  clue: { label: '参考线索', cls: 'bg-[#F3F3F1] text-[#52525B] border border-[#E5E5E3]' },
+  unavailable: { label: '已失效 / 不可用', cls: 'bg-[#FEF2F2] text-[#B91C1C] border border-[#FECACA]' },
+};
+
+/**
+ * Contextual Material, Evidence Comparison, Draft Diff Approval, Attachment Parts & Word Export Panel.
+ * - Mounted ONCE across both "流程为主 (72% left)" and "助手为主 (60% right)" so unsaved edits,
+ *   selected attachment parts, and scroll state survive perspective flips untouched!
+ */
+export const SwaMaterialPanel: React.FC<Props> = ({
+  activeTab,
+  onTabChange,
+  entryKind,
+  onBackfillToLocalDraft,
+  emptyStateSlot,
+}) => {
+  const {
+    isLiveBuild,
+    connection,
+    activeTask,
+    library,
+    focusedRefCode,
+    setFocusedRefCode,
+    dirtyDraft,
+    setDirtyDraftField,
+    clearDirtyDraft,
+    hasDirtyDraft,
+    savingDraft,
+    exportingWord,
+    saveDirtyDraft,
+    decideProposals,
+    restoreVersion,
+    uploadFiles,
+    pasteMaterial,
+    fetchAttachmentParts,
+    removeAttachment,
+    triggerManualExport,
+    downloadExport,
+    seedFixtureDrillFiles,
+  } = useSwa();
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [selectedProposalFields, setSelectedProposalFields] = useState<Field[]>([]);
+  const [confirmRestoreNum, setConfirmRestoreNum] = useState<number | null>(null);
+  const [confirmRemoveAttId, setConfirmRemoveAttId] = useState<string | null>(null);
+  const [partsModalData, setPartsModalData] = useState<{
+    attId: string;
+    attName: string;
+    parts: { part: string; text: string }[];
+  } | null>(null);
+  const [loadingPartsId, setLoadingPartsId] = useState<string | null>(null);
+
+  // Attachment upload / paste controls
+  const [attCategory, setAttCategory] = useState<Category>('现场记录');
+  const [attVersion, setAttVersion] = useState('V1.0');
+  const [showPasteForm, setShowPasteForm] = useState(false);
+  const [pasteName, setPasteName] = useState('');
+  const [pasteText, setPasteText] = useState('');
+
+  const caps = connection.capabilities;
+  const features = caps?.features;
+  const isInspection = (activeTask ? activeTask.context.kind : entryKind) === 'inspection';
+
+  const proposalFields = useMemo(
+    () =>
+      activeTask
+        ? SWA_FIELDS.filter(
+            (f) => activeTask.proposals[f] !== undefined && activeTask.proposals[f] !== '',
+          )
+        : [],
+    [activeTask],
+  );
+
+  // Sync selectedProposalFields when proposals arrive
+  useEffect(() => {
+    setSelectedProposalFields(proposalFields);
+  }, [activeTask?.id, activeTask?.rev, proposalFields.join(',')]);
+
+  const latestAssistantMsg = useMemo(() => {
+    if (!activeTask) return null;
+    return [...activeTask.messages].reverse().find((m) => m.role === 'assistant') || null;
+  }, [activeTask]);
+
+  const isCompareMode = useMemo(() => {
+    if (!activeTask) return false;
+    if (latestAssistantMsg?.result?.kind === 'compare') return true;
+    const validVersions = new Set(
+      activeTask.refs.filter((r) => r.valid && r.version).map((r) => r.version),
+    );
+    return validVersions.size >= 2 && activeTask.refs.length >= 2;
+  }, [activeTask, latestAssistantMsg]);
+
+  const hasInvalidatedRefs = Boolean(activeTask?.refs.some((r) => !r.valid));
+
+  if (!activeTask) {
+    return (
+      <div className="flex-1 min-h-0 overflow-y-auto p-5 bg-[#F7F7F5]">
+        {emptyStateSlot || (
+          <div className="max-w-[780px] mx-auto bg-white border border-[#E5E5E3] rounded-2xl p-6 space-y-3">
+            <h2 className="text-[18px] font-semibold text-[#18181B]">
+              {entryKind === 'query' ? '隐患与法规查询（只读）' : '隐患录入与核查工作区'}
+            </h2>
+            <p className="text-[13.5px] text-[#52525B] leading-relaxed">
+              {entryKind === 'query'
+                ? '直接在右侧或左侧对话栏输入问题，或选择左侧已有任务继续查询。查询默认只读，不会自动创建检查单或台账。'
+                : '选择左侧已有核查任务，或新建核查任务后上传资料、编辑底稿并按轮授权助手协助梳理。'}
+            </p>
+            {library && (
+              <div className="rounded-xl bg-[#FAFAFA] border border-[#E5E5E3] px-3.5 py-2.5 text-[12.5px] text-[#52525B]">
+                本机资料库状态：共登记 <strong>{library.total}</strong> 份条目，其中{' '}
+                <strong>{library.readable}</strong> 份具备可检索副本（含多版本与附件，不等同独立现行法规数量，效力以具体条文和适用期间为准）。
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  const tabs: { key: MaterialTabKey; label: string; count?: number; show: boolean }[] = [
+    {
+      key: 'evidence',
+      label: isCompareMode ? '版本对比与原文' : '原文与证据定位',
+      count: activeTask.refs.length,
+      show: true,
+    },
+    {
+      key: 'draft',
+      label: '核查底稿与建议',
+      count: proposalFields.length > 0 ? proposalFields.length : undefined,
+      show: Boolean(features?.draft ?? true) && (isInspection || proposalFields.length > 0),
+    },
+    {
+      key: 'attachments',
+      label: '任务资料附件',
+      count: activeTask.attachments.length,
+      show: Boolean(features?.attachments ?? true),
+    },
+    {
+      key: 'exports',
+      label: 'Word 版本与下载',
+      count: activeTask.exports.length,
+      show: Boolean(features?.word ?? true) && (isInspection || activeTask.exports.length > 0),
+    },
+  ];
+
+  const visibleTabs = tabs.filter((t) => t.show);
+  const effectiveTab: MaterialTabKey = visibleTabs.some((t) => t.key === activeTab)
+    ? activeTab
+    : 'evidence';
+
+  const handleOpenParts = async (attId: string, attName: string) => {
+    setLoadingPartsId(attId);
+    const res = await fetchAttachmentParts(attId);
+    setLoadingPartsId(null);
+    if (res) {
+      setPartsModalData({ attId, attName, parts: res.parts });
+    }
+  };
+
+  const affectedRefsForRemoval = confirmRemoveAttId
+    ? activeTask.refs.filter((r) => {
+        const att = activeTask.attachments.find((a) => a.id === confirmRemoveAttId);
+        return (
+          r.source_id === confirmRemoveAttId ||
+          (att && r.title === att.name)
+        );
+      })
+    : [];
+
+  return (
+    <div className="flex flex-col h-full min-h-0 bg-[#F7F7F5] overflow-hidden">
+      {/* Material Sub-Tabs Strip */}
+      <div className="px-4 py-2 border-b border-[#E5E5E3] bg-white flex items-center justify-between gap-2 flex-wrap shrink-0">
+        <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+          {visibleTabs.map((t) => {
+            const active = effectiveTab === t.key;
+            return (
+              <button
+                key={t.key}
+                type="button"
+                onClick={() => onTabChange(t.key)}
+                className={`px-3 py-1.5 rounded-lg text-[13px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
+                  active
+                    ? 'bg-[#FFF4F0] text-[#DF5A2B]'
+                    : 'text-[#52525B] hover:bg-[#F7F7F5] hover:text-[#18181B]'
+                }`}
+              >
+                <span>{t.label}</span>
+                {t.count !== undefined && t.count > 0 && (
+                  <span
+                    className={`px-1.5 py-0.2 rounded text-[11px] tabular-nums ${
+                      active
+                        ? 'bg-[#DF5A2B] text-white'
+                        : 'bg-[#F3F3F1] text-[#52525B]'
+                    }`}
+                  >
+                    {t.count}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        {library && (
+          <span
+            className="text-[11.5px] text-[#71717A] tabular-nums hidden xl:inline"
+            title="登记资料总数包含同一法规的不同版本与演练附件，不代表独立现行法规数量"
+          >
+            资料库登记 {library.total} 份 · 可读副本 {library.readable} 份
+          </span>
+        )}
+      </div>
+
+      {/* Persistent Independent Task Warnings Strip (NEVER auto-cleared by flip/export!) */}
+      {activeTask.warnings.length > 0 && (
+        <div className="mx-4 mt-3 rounded-xl border border-[#F5D0C5] bg-[#FFFBF9] px-3.5 py-2.5 space-y-1 text-[12.5px] text-[#B91C1C] shrink-0">
+          <div className="font-semibold inline-flex items-center gap-1.5">
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+            当前任务未解决事项与风险提示（共 {activeTask.warnings.length} 条 · 独立于底稿字段）
+          </div>
+          {activeTask.warnings.map((w, i) => (
+            <div key={i} className="leading-snug pl-5">
+              {i + 1}. {w}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Scrollable Main Content */}
+      <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-4">
+        {/* ==================== TAB 1: 原文与版本比对 ==================== */}
+        {effectiveTab === 'evidence' && (
+          <div className="space-y-4">
+            {/* Missing Material Explicit Card */}
+            {latestAssistantMsg?.result?.kind === 'missing' && (
+              <div className="rounded-2xl border border-[#FECACA] bg-white p-4 space-y-2">
+                <div className="flex items-center gap-2 text-[#B91C1C] font-semibold text-[14px]">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  所查版本缺少可核对正文（未用其他版本顶替）
+                </div>
+                <p className="text-[13px] text-[#52525B] leading-relaxed">
+                  {latestAssistantMsg.text}
+                </p>
+                <div className="text-[12px] text-[#71717A] bg-[#FAFAFA] border border-[#E5E5E3] rounded-lg px-3 py-2">
+                  下一步建议：如需核对该版本具体条款，请上传对应版本的 TXT/DOCX/PDF 原件，或在对话中明确改查已有全文副本的其他版本。
+                </div>
+              </div>
+            )}
+
+            {/* Side-by-Side Comparison Panel when compare */}
+            {isCompareMode && activeTask.refs.length >= 2 && (
+              <div className="bg-white border border-[#E5E5E3] rounded-2xl p-4 space-y-3">
+                <div className="flex items-start justify-between gap-2 flex-wrap">
+                  <div>
+                    <h3 className="text-[14.5px] font-semibold text-[#18181B]">
+                      并排原文与版本比对
+                    </h3>
+                    <p className="text-[12px] text-[#71717A] mt-0.5">
+                      仅展示本次服务端返回的已核对位置，未提及的条文不代表已比对完成。
+                    </p>
+                  </div>
+                  {activeTask.refs.some((r) => r.grade !== 'full') && (
+                    <span className="px-2 py-0.5 rounded bg-[#FFF4F0] border border-[#F5D0C5] text-[#DF5A2B] text-[11.5px] font-medium">
+                      含节选材料 · 非全文比对
+                    </span>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {activeTask.refs.map((r) => {
+                    const gs = GRADE_STYLE[r.valid ? r.grade : 'unavailable'];
+                    return (
+                      <div
+                        key={r.ref}
+                        className={`rounded-xl border p-3.5 space-y-2 ${
+                          !r.valid
+                            ? 'border-[#FECACA] bg-[#FEF2F2]/40'
+                            : focusedRefCode === r.ref
+                              ? 'border-[#DF5A2B] bg-[#FFFBF9]'
+                              : 'border-[#E5E5E3] bg-[#FAFAFA]'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <span className="px-2 py-0.5 rounded bg-[#18181B] text-white text-[11.5px] font-semibold">
+                            [{r.ref}] {r.version}
+                          </span>
+                          <span className={`px-2 py-0.5 rounded text-[11px] font-medium ${gs.cls}`}>
+                            {gs.label}
+                          </span>
+                        </div>
+                        <div className="text-[13px] font-semibold text-[#18181B]">{r.title}</div>
+                        <div className="text-[12px] text-[#71717A]">
+                          定位：{r.location} ｜ 分类：{r.category}
+                        </div>
+                        <div className="rounded-lg bg-white border border-[#E5E5E3] p-3 text-[13px] text-[#18181B] leading-relaxed whitespace-pre-wrap">
+                          {r.quote || '（无原文引文）'}
+                        </div>
+                        {r.restriction && (
+                          <div className="text-[12px] text-[#B91C1C]">{r.restriction}</div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Full Reference Evidence Cards */}
+            <div className="bg-white border border-[#E5E5E3] rounded-2xl p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <h3 className="text-[14.5px] font-semibold text-[#18181B] inline-flex items-center gap-1.5">
+                  <BookOpen className="w-4 h-4 text-[#DF5A2B]" />
+                  本任务已绑定证据与原件定位（{activeTask.refs.length}）
+                </h3>
+                <span className="text-[12px] text-[#71717A]">
+                  逐字展示服务端返回 quote；缺可打开 PDF 时显示可核页码/副本行号，不虚造链接
+                </span>
+              </div>
+
+              {activeTask.refs.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-[#D4D4D2] bg-[#FAFAFA] p-6 text-center text-[13px] text-[#71717A]">
+                  本任务暂无已绑定的原件引用。在对话中查具体条款或基于已上传资料提问后，服务端核验的引文将显示在此处。
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {activeTask.refs.map((r) => {
+                    const gs = GRADE_STYLE[r.valid ? r.grade : 'unavailable'];
+                    const focused = focusedRefCode === r.ref;
+                    return (
+                      <div
+                        key={r.ref}
+                        onClick={() => setFocusedRefCode(r.ref)}
+                        className={`rounded-xl border p-3.5 space-y-2 transition-colors cursor-pointer ${
+                          !r.valid
+                            ? 'border-[#FECACA] bg-[#FEF2F2]/50'
+                            : focused
+                              ? 'border-[#DF5A2B] bg-[#FFFBF9]'
+                              : 'border-[#E5E5E3] bg-[#FAFAFA] hover:border-[#18181B]'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2 flex-wrap">
+                          <div className="space-y-0.5 min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="font-mono text-[12px] font-semibold px-1.5 py-0.5 rounded bg-[#18181B] text-white">
+                                {r.ref}
+                              </span>
+                              <span
+                                className={`text-[14px] font-semibold ${
+                                  r.valid ? 'text-[#18181B]' : 'text-[#B91C1C] line-through'
+                                }`}
+                              >
+                                {r.title}
+                              </span>
+                              <span className="px-2 py-0.5 rounded bg-white border border-[#E5E5E3] text-[12px] text-[#52525B]">
+                                {r.version || '版本待核'}
+                              </span>
+                            </div>
+                            <div className="text-[12px] text-[#71717A]">
+                              可核定位：{r.location} ｜ 类别：{r.category}
+                              {r.sha256 ? ` ｜ SHA256: ${r.sha256.slice(0, 12)}…` : ''}
+                            </div>
+                          </div>
+                          <span className={`px-2 py-0.5 rounded text-[11.5px] font-medium shrink-0 ${gs.cls}`}>
+                            {gs.label}
+                          </span>
+                        </div>
+
+                        <div className="rounded-lg bg-white border border-[#E5E5E3] p-3 text-[13px] text-[#18181B] leading-relaxed whitespace-pre-wrap">
+                          {r.quote}
+                        </div>
+
+                        {!r.valid && (
+                          <div className="text-[12px] text-[#B91C1C] font-medium">
+                            {r.restriction || '该引用已失效，禁止继续作为有效原件使用或用于导出。'}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* ==================== TAB 2: 核查底稿与建议差异审批 ==================== */}
+        {effectiveTab === 'draft' && (
+          <div className="space-y-4">
+            {/* Pending Assistant Proposals Diff & Approval Card */}
+            {proposalFields.length > 0 && (
+              <div className="rounded-2xl border-2 border-[#DF5A2B] bg-white p-4 space-y-3">
+                <div className="flex items-start justify-between gap-2 flex-wrap">
+                  <div>
+                    <h3 className="text-[14.5px] font-semibold text-[#18181B] inline-flex items-center gap-1.5">
+                      <ClipboardCheck className="w-4 h-4 text-[#DF5A2B]" />
+                      待人工决定的助手修改建议（{proposalFields.length} 个字段）
+                    </h3>
+                    <p className="text-[12px] text-[#71717A] mt-0.5">
+                      采纳所选字段后，未勾选的其余建议将被清除并保留原值；选择“全部保留原值”则清空本次全部建议。
+                    </p>
+                  </div>
+                </div>
+
+                <div className="space-y-2.5">
+                  {proposalFields.map((f) => {
+                    const checked = selectedProposalFields.includes(f);
+                    const originalVal = activeTask.draft[f];
+                    const proposedVal = activeTask.proposals[f] || '';
+                    const isConfirmed = activeTask.confirmed.includes(f);
+                    return (
+                      <div
+                        key={f}
+                        className="rounded-xl border border-[#E5E5E3] bg-[#FAFAFA] p-3 space-y-2 text-[13px]"
+                      >
+                        <label className="flex items-center justify-between gap-2 cursor-pointer">
+                          <span className="inline-flex items-center gap-2 font-semibold text-[#18181B]">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() =>
+                                setSelectedProposalFields((prev) =>
+                                  checked ? prev.filter((x) => x !== f) : [...prev, f],
+                                )
+                              }
+                              className="w-4 h-4 accent-[#DF5A2B]"
+                            />
+                            {SWA_FIELD_META[f].label}
+                            {isConfirmed && (
+                              <span className="px-1.5 py-0.2 rounded bg-[#ECFDF5] text-[#15803D] text-[11px] font-medium">
+                                原值已人工确认
+                              </span>
+                            )}
+                          </span>
+                          <span className="text-[11.5px] text-[#DF5A2B]">
+                            {checked ? '将采纳此建议' : '将保留原值'}
+                          </span>
+                        </label>
+
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-[12.5px]">
+                          <div className="rounded-lg border border-[#E5E5E3] bg-white p-2.5 space-y-1">
+                            <div className="text-[11px] font-semibold text-[#71717A]">当前原值</div>
+                            <div className="text-[#52525B] whitespace-pre-wrap">
+                              {originalVal || '（空白）'}
+                            </div>
+                          </div>
+                          <div className="rounded-lg border border-[#F5D0C5] bg-[#FFFBF9] p-2.5 space-y-1">
+                            <div className="text-[11px] font-semibold text-[#DF5A2B]">助手建议值</div>
+                            <div className="text-[#18181B] whitespace-pre-wrap">{proposedVal}</div>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="flex items-center justify-end gap-2 flex-wrap pt-1">
+                  <button
+                    type="button"
+                    onClick={() => void decideProposals([])}
+                    className="h-9 px-3.5 rounded-xl border border-[#E5E5E3] bg-white hover:bg-[#EFEFED] text-[13px] font-medium text-[#18181B] cursor-pointer"
+                  >
+                    全部保留原值
+                  </button>
+                  <button
+                    type="button"
+                    disabled={selectedProposalFields.length === 0}
+                    onClick={() => void decideProposals(selectedProposalFields)}
+                    className="h-9 px-4 rounded-xl bg-[#DF5A2B] hover:bg-[#C94B20] disabled:bg-[#D4D4D2] text-white text-[13px] font-medium cursor-pointer"
+                  >
+                    采纳所选建议（{selectedProposalFields.length} 项）
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* 7 Editable SWA-4.1 Fields (Delta Save Only!) */}
+            <div className="bg-white border border-[#E5E5E3] rounded-2xl p-4 space-y-3.5">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div>
+                  <h3 className="text-[15px] font-semibold text-[#18181B]">
+                    核查底稿字段（手工保存仅提交改动字段）
+                  </h3>
+                  <p className="text-[12px] text-[#71717A] mt-0.5">
+                    手工保存的字段会自动标记为「人工已确认」，后续助手建议不会直接覆盖您的确认值。
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  {onBackfillToLocalDraft && (
+                    <button
+                      type="button"
+                      onClick={onBackfillToLocalDraft}
+                      className="h-9 px-3 rounded-xl border border-[#E5E5E3] bg-[#FAFAFA] hover:bg-[#EFEFED] text-[12.5px] font-medium text-[#18181B] inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <FilePlus2 className="w-3.5 h-3.5 text-[#DF5A2B]" />
+                      回填至本地检查草稿
+                    </button>
+                  )}
+                  {hasDirtyDraft && (
+                    <button
+                      type="button"
+                      onClick={clearDirtyDraft}
+                      className="h-9 px-3 rounded-xl border border-[#E5E5E3] bg-white text-[12.5px] text-[#71717A] cursor-pointer"
+                    >
+                      放弃未保存改动
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={!hasDirtyDraft || savingDraft || activeTask.busy}
+                    onClick={() => void saveDirtyDraft()}
+                    className="h-9 px-4 rounded-xl bg-[#18181B] hover:bg-[#27272A] disabled:bg-[#D4D4D2] text-white text-[13px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    {savingDraft ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Save className="w-3.5 h-3.5" />
+                    )}
+                    仅保存已修改字段
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3">
+                {SWA_FIELDS.map((f) => {
+                  const serverVal = activeTask.draft[f] || '';
+                  const currentVal = dirtyDraft[f] !== undefined ? dirtyDraft[f]! : serverVal;
+                  const isDirty = dirtyDraft[f] !== undefined && dirtyDraft[f] !== serverVal;
+                  const isConfirmed = activeTask.confirmed.includes(f);
+                  const hasProposal = Boolean(activeTask.proposals[f]);
+                  return (
+                    <label
+                      key={f}
+                      className={`block rounded-xl border p-3 space-y-1.5 ${
+                        isDirty
+                          ? 'border-[#DF5A2B] bg-[#FFFBF9]'
+                          : 'border-[#E5E5E3] bg-[#FAFAFA]/60'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <span className="text-[13px] font-semibold text-[#18181B]">
+                          {SWA_FIELD_META[f].label}
+                        </span>
+                        <div className="flex items-center gap-1.5 text-[11px]">
+                          {isConfirmed && (
+                            <span className="px-1.5 py-0.2 rounded bg-[#ECFDF5] text-[#15803D] font-medium inline-flex items-center gap-0.5">
+                              <CheckCircle2 className="w-3 h-3" /> 人工已确认
+                            </span>
+                          )}
+                          {hasProposal && (
+                            <span className="px-1.5 py-0.2 rounded bg-[#FFF4F0] text-[#DF5A2B] font-medium">
+                              有待审建议
+                            </span>
+                          )}
+                          {isDirty && (
+                            <span className="px-1.5 py-0.2 rounded bg-[#18181B] text-white font-medium">
+                              未保存修改
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <textarea
+                        rows={f === 'location' || f === 'origin' ? 1 : 2}
+                        value={currentVal}
+                        onChange={(e) => setDirtyDraftField(f, e.target.value)}
+                        placeholder={SWA_FIELD_META[f].placeholder}
+                        className="w-full px-3 py-2 rounded-lg border border-[#E5E5E3] bg-white focus:border-[#18181B] focus:outline-none text-[13px] text-[#18181B] leading-relaxed"
+                      />
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Historical Draft Versions & Protected Restore */}
+            {activeTask.versions.length > 0 && (
+              <div className="bg-white border border-[#E5E5E3] rounded-2xl p-4 space-y-2.5">
+                <div className="text-[14px] font-semibold text-[#18181B] inline-flex items-center gap-1.5">
+                  <History className="w-4 h-4 text-[#DF5A2B]" />
+                  历史稿件版本（{activeTask.versions.length}）
+                </div>
+                <div className="space-y-2">
+                  {[...activeTask.versions].reverse().map((v) => (
+                    <div
+                      key={v.number}
+                      className="rounded-xl border border-[#E5E5E3] bg-[#FAFAFA] px-3.5 py-2.5 flex items-center justify-between gap-2 flex-wrap text-[12.5px]"
+                    >
+                      <div>
+                        <span className="font-mono font-semibold text-[#18181B] mr-2">
+                          v{v.number}
+                        </span>
+                        <span className="text-[#18181B]">{v.label}</span>
+                        <span className="text-[#A1A1AA] ml-2 tabular-nums">{v.created.slice(0, 16)}</span>
+                      </div>
+                      {confirmRestoreNum === v.number ? (
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[#B91C1C]">
+                            {hasDirtyDraft ? '存在未保存改动，确认覆盖恢复？' : '确认恢复到此版？'}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setConfirmRestoreNum(null);
+                              void restoreVersion(v.number);
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-[#B91C1C] text-white text-[12px] font-medium cursor-pointer"
+                          >
+                            确认恢复
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmRestoreNum(null)}
+                            className="px-2 py-1 rounded-lg border border-[#E5E5E3] bg-white text-[12px] cursor-pointer"
+                          >
+                            取消
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmRestoreNum(v.number)}
+                          className="px-2.5 py-1 rounded-lg border border-[#E5E5E3] bg-white hover:border-[#DF5A2B] text-[#52525B] inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <RotateCcw className="w-3 h-3" /> 恢复此版
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ==================== TAB 3: 任务资料附件（TXT/DOCX/PDF + 粘贴 + 原文片段 + 影响预警移除） ==================== */}
+        {effectiveTab === 'attachments' && (
+          <div className="space-y-4">
+            <div className="bg-white border border-[#E5E5E3] rounded-2xl p-4 space-y-3">
+              <div className="flex items-start justify-between gap-3 flex-wrap">
+                <div>
+                  <h3 className="text-[14.5px] font-semibold text-[#18181B] inline-flex items-center gap-1.5">
+                    <Paperclip className="w-4 h-4 text-[#DF5A2B]" />
+                    本任务资料附件（{activeTask.attachments.length} / 30）
+                  </h3>
+                  <p className="text-[12px] text-[#71717A] mt-0.5">
+                    支持 TXT、DOCX、PDF（单次 1–12 件，单件 ≤ 10 MiB，合计 ≤ 32 MiB）。图片、Excel、ZIP 暂不支持上传至助手资料库。
+                  </p>
+                </div>
+
+                {!isLiveBuild && (
+                  <button
+                    type="button"
+                    onClick={() => void seedFixtureDrillFiles()}
+                    className="h-8.5 px-3 rounded-xl border border-[#DF5A2B] bg-[#FFF4F0] hover:bg-[#FDE8E0] text-[#DF5A2B] text-[12.5px] font-medium cursor-pointer shrink-0"
+                  >
+                    载入 3 份企业演练材料
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2 flex-wrap">
+                <select
+                  aria-label="资料类别"
+                  value={attCategory}
+                  onChange={(e) => setAttCategory(e.target.value as Category)}
+                  className="h-9 px-2.5 rounded-xl border border-[#E5E5E3] bg-[#FAFAFA] text-[13px]"
+                >
+                  {SWA_CATEGORIES.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  value={attVersion}
+                  onChange={(e) => setAttVersion(e.target.value)}
+                  placeholder="版本号/标识（如 V1.2 草案）"
+                  className="h-9 w-44 px-3 rounded-xl border border-[#E5E5E3] bg-[#FAFAFA] focus:bg-white text-[13px]"
+                />
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  multiple
+                  accept=".txt,.docx,.pdf"
+                  className="hidden"
+                  onChange={(e) => {
+                    if (e.target.files?.length) {
+                      void uploadFiles({
+                        category: attCategory,
+                        version: attVersion.trim() || '待核版本',
+                        files: Array.from(e.target.files),
+                      });
+                    }
+                    e.target.value = '';
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="h-9 px-3.5 rounded-xl bg-[#DF5A2B] hover:bg-[#C94B20] text-white text-[13px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Upload className="w-3.5 h-3.5" /> 选择文件上传
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowPasteForm((v) => !v)}
+                  className="h-9 px-3 rounded-xl border border-[#E5E5E3] bg-white hover:bg-[#EFEFED] text-[13px] text-[#18181B] cursor-pointer"
+                >
+                  {showPasteForm ? '收起粘贴区' : '粘贴文本资料'}
+                </button>
+              </div>
+
+              {showPasteForm && (
+                <div className="rounded-xl border border-[#E5E5E3] bg-[#FAFAFA] p-3 space-y-2">
+                  <input
+                    value={pasteName}
+                    onChange={(e) => setPasteName(e.target.value)}
+                    placeholder="资料名称（例：现场记录-01.txt）"
+                    className="w-full h-9 px-3 rounded-lg border border-[#E5E5E3] bg-white text-[13px]"
+                  />
+                  <textarea
+                    rows={3}
+                    value={pasteText}
+                    onChange={(e) => setPasteText(e.target.value)}
+                    placeholder="粘贴文本内容作为本任务可检索资料（不会拼入聊天记录）…"
+                    className="w-full p-2.5 rounded-lg border border-[#E5E5E3] bg-white text-[13px]"
+                  />
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const ok = await pasteMaterial({
+                          name: pasteName.trim() || '粘贴资料.txt',
+                          text: pasteText,
+                          category: attCategory,
+                          version: attVersion.trim() || '待核版本',
+                        });
+                        if (ok) {
+                          setPasteName('');
+                          setPasteText('');
+                          setShowPasteForm(false);
+                        }
+                      }}
+                      className="h-8.5 px-3.5 rounded-lg bg-[#18181B] text-white text-[12.5px] font-medium cursor-pointer"
+                    >
+                      保存为本任务资料
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Remove Confirmation Banner listing impacted refs! */}
+              {confirmRemoveAttId && (
+                <div className="rounded-xl border-2 border-[#B91C1C] bg-[#FEF2F2] p-3.5 space-y-2 text-[12.5px] text-[#B91C1C]">
+                  <div className="font-semibold inline-flex items-center gap-1.5">
+                    <ShieldAlert className="w-4 h-4 shrink-0" />
+                    确认移除附件（移除后关联引用将立即失效并阻止导出）
+                  </div>
+                  <div>
+                    受影响的当前任务引用：
+                    {affectedRefsForRemoval.length > 0
+                      ? affectedRefsForRemoval.map((r) => `[${r.ref}] ${r.title} (${r.location})`).join('；')
+                      : '当前无已生成引用依赖此附件。'}
+                  </div>
+                  <div className="flex items-center gap-2 pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const id = confirmRemoveAttId;
+                        setConfirmRemoveAttId(null);
+                        void removeAttachment(id);
+                      }}
+                      className="h-8 px-3 rounded-lg bg-[#B91C1C] text-white font-medium cursor-pointer"
+                    >
+                      确认移除
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmRemoveAttId(null)}
+                      className="h-8 px-3 rounded-lg border border-[#FECACA] bg-white text-[#18181B] cursor-pointer"
+                    >
+                      取消
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Attachments List */}
+              {activeTask.attachments.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-[#D4D4D2] bg-[#FAFAFA] p-6 text-center text-[13px] text-[#71717A]">
+                  本任务尚未上传资料附件。可直接拖拽 TXT/DOCX/PDF 到对话区，或点击上方上传。
+                </div>
+              ) : (
+                <div className="divide-y divide-[#E5E5E3] border border-[#E5E5E3] rounded-xl overflow-hidden">
+                  {activeTask.attachments.map((att) => (
+                    <div
+                      key={att.id}
+                      className="p-3 bg-white flex items-center justify-between gap-3 flex-wrap text-[13px]"
+                    >
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <FileText className="w-4 h-4 text-[#DF5A2B] shrink-0" />
+                          <span className="font-semibold text-[#18181B] truncate">{att.name}</span>
+                          <span className="px-2 py-0.5 rounded bg-[#F3F3F1] text-[#52525B] text-[11.5px]">
+                            {att.category}
+                          </span>
+                          <span className="px-2 py-0.5 rounded bg-[#FFF4F0] text-[#DF5A2B] text-[11.5px]">
+                            {att.version}
+                          </span>
+                        </div>
+                        <div className="text-[12px] text-[#71717A]">
+                          状态：{att.status} · {att.message} · 片段 {att.count} 段
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          disabled={loadingPartsId === att.id}
+                          onClick={() => void handleOpenParts(att.id, att.name)}
+                          className="h-8 px-2.5 rounded-lg border border-[#E5E5E3] bg-[#FAFAFA] hover:border-[#DF5A2B] text-[12px] text-[#18181B] cursor-pointer"
+                        >
+                          {loadingPartsId === att.id ? '读取中…' : '核对分段原文'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmRemoveAttId(att.id)}
+                          className="h-8 px-2 rounded-lg border border-[#E5E5E3] bg-white hover:bg-[#FEF2F2] text-[#71717A] hover:text-[#B91C1C] cursor-pointer"
+                          title="移除附件"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Inline Server Parts Viewer (`GET /inspection/api/parts`) */}
+            {partsModalData && (
+              <div className="bg-white border border-[#18181B] rounded-2xl p-4 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-[14px] font-semibold text-[#18181B]">
+                    服务端原始分段：{partsModalData.attName}（共 {partsModalData.parts.length} 段）
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setPartsModalData(null)}
+                    className="text-[12px] text-[#71717A] hover:text-[#18181B] cursor-pointer"
+                  >
+                    关闭预览
+                  </button>
+                </div>
+                <div className="max-h-72 overflow-y-auto space-y-2">
+                  {partsModalData.parts.map((p, idx) => (
+                    <div
+                      key={idx}
+                      className="rounded-lg border border-[#E5E5E3] bg-[#FAFAFA] p-2.5 text-[12.5px] space-y-0.5"
+                    >
+                      <div className="font-mono text-[11px] text-[#71717A]">{p.part}</div>
+                      <div className="text-[#18181B] whitespace-pre-wrap leading-relaxed">
+                        {p.text}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ==================== TAB 4: Word 版本与下载区 ==================== */}
+        {effectiveTab === 'exports' && (
+          <div className="bg-white border border-[#E5E5E3] rounded-2xl p-4 space-y-3.5">
+            <div className="flex items-start justify-between gap-3 flex-wrap">
+              <div>
+                <h3 className="text-[15px] font-semibold text-[#18181B]">
+                  Word 核查草稿版本区（由后端生成与回读校验）
+                </h3>
+                <p className="text-[12.5px] text-[#71717A] mt-0.5">
+                  仅由您手动触发「生成 Word」，不会顺带改动任何草稿字段；历史版本只读保留，前端绝不本地拼造假 DOCX。
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={exportingWord || activeTask.busy || hasInvalidatedRefs}
+                onClick={() => void triggerManualExport()}
+                className="h-9.5 px-4 rounded-xl bg-[#DF5A2B] hover:bg-[#C94B20] disabled:bg-[#D4D4D2] disabled:cursor-not-allowed text-white text-[13px] font-medium inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+              >
+                {exportingWord ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <FileText className="w-4 h-4" />
+                )}
+                {exportingWord ? '生成中…' : '手动生成 Word 版本'}
+              </button>
+            </div>
+
+            {hasInvalidatedRefs && (
+              <div className="rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-3.5 py-2.5 text-[12.5px] text-[#B91C1C]">
+                当前任务存在已失效引用（原附件已移除或过期），已禁止生成声称有效的 Word 稿件；请先补全有效原件并重新核实。
+              </div>
+            )}
+
+            {activeTask.exports.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-[#D4D4D2] bg-[#FAFAFA] p-6 text-center text-[13px] text-[#71717A]">
+                尚未生成 Word 版本。核对完底稿字段与待核提示后，可点击上方按钮由后端生成真实版本。
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {[...activeTask.exports].reverse().map((exp) => (
+                  <div
+                    key={exp.number}
+                    className="rounded-xl border border-[#E5E5E3] bg-[#FAFAFA] px-4 py-3 flex items-center justify-between gap-3 flex-wrap text-[13px]"
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-mono text-[12px] font-semibold px-1.5 py-0.5 rounded bg-[#18181B] text-white">
+                          v{exp.number}
+                        </span>
+                        <span className="font-semibold text-[#18181B] truncate">
+                          {exp.filename}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded text-[11px] font-medium ${
+                            exp.exact
+                              ? 'bg-[#ECFDF5] text-[#15803D]'
+                              : 'bg-[#FEF2F2] text-[#B91C1C]'
+                          }`}
+                        >
+                          {exp.exact ? '服务端回读校验通过' : '未通过校验'}
+                        </span>
+                      </div>
+                      <div className="text-[11.5px] text-[#71717A] tabular-nums">
+                        {exp.sha256 ? `SHA256: ${exp.sha256}` : ''}
+                        {!isLiveBuild ? ' 演练文件状态样例（无真实 DOCX 字节）' : ''}
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={!exp.exact}
+                      onClick={() => void downloadExport(exp.number)}
+                      className="h-8.5 px-3.5 rounded-lg bg-[#18181B] hover:bg-[#27272A] disabled:bg-[#D4D4D2] text-white text-[12.5px] font-medium inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                    >
+                      <Download className="w-3.5 h-3.5" /> 下载 DOCX
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

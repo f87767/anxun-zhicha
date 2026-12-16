@@ -1,0 +1,302 @@
+import React from 'react';
+import {
+  AlertTriangle,
+  ClipboardList,
+  Monitor,
+  RotateCcw,
+  Settings,
+  Smartphone,
+  Sparkles,
+  UserCheck,
+  X,
+} from 'lucide-react';
+import { AppProvider, useApp } from '../store/AppContext';
+import { SwaProvider, useSwa } from '../store/SwaContext';
+import { SwaAppShell } from '../components/swa/SwaAppShell';
+import { MobileShell } from '../mobile/MobileShell';
+import { PcShell } from '../pc/PcShell';
+import { NoticeModal } from '../components/NoticeModal';
+import { KnowledgeDetailModal } from '../components/KnowledgeDetailModal';
+import { RuntimeSettingsModal } from '../components/RuntimeSettingsModal';
+import { AgentTaskPanel } from '../components/AgentTaskPanel';
+import { computeBusinessMetrics, DEMO_TODAY } from '../services/metricsEngine';
+import { DEMO_ROLE_PROFILES } from '../data/industryCatalogData';
+import type { DemoRoleKey } from '../types/proDomain';
+import type { DraftItem } from '../types';
+
+interface HostProps {
+  devSpace: 'swa' | 'v3';
+  setDevSpace: (s: 'swa' | 'v3') => void;
+}
+
+/**
+ * Developer / Fixture-Only Host uniting:
+ * 1) SWA-4.1 Fixture Walkthrough Workspace (default)
+ * 2) Preserved V3 Prototype Regression Workspace (Huasheng 2号车间 / D-02 / Hengan R-101 / Coal / Map)
+ *
+ * Strictly excluded from `npm run build:live` via `__SWA_APP_MODE__ === 'live'`!
+ */
+const FixtureInnerHost: React.FC<HostProps> = ({ devSpace, setDevSpace }) => {
+  const {
+    platform,
+    setPlatform,
+    toast,
+    resetDemoData,
+    cases,
+    demoRole,
+    setDemoRole,
+    runtimeSettings,
+    setSettingsModalOpen,
+    agentTasks,
+    setAgentDrawerOpen,
+    storageBanner,
+    dismissStorageBanner,
+    activeDraft,
+    startDirectDraft,
+    appendDraftPatch,
+    setPcRoute,
+    showToast,
+  } = useApp();
+  const { activeTask } = useSwa();
+
+  const metrics = computeBusinessMetrics(cases, '全部', DEMO_TODAY);
+
+  // Explicit diff-reviewed backfill from SWA-4.1 inspection task -> V3 local draft (NEVER copies E-codes as valid refs!)
+  const handleBackfillFromSwaToV3 = () => {
+    if (!activeTask) return;
+    const summaryParts = [
+      activeTask.draft.facts && `现场事实：${activeTask.draft.facts}`,
+      activeTask.draft.location && `位置：${activeTask.draft.location}`,
+      activeTask.draft.division && `双方分工：${activeTask.draft.division}`,
+      activeTask.draft.pending && `待核事项：${activeTask.draft.pending}`,
+    ].filter(Boolean);
+
+    const newItem: DraftItem = {
+      tempId: `tmp-swa-${Date.now()}`,
+      title: `${activeTask.name}（来自助手核查底稿·待复核）`,
+      description:
+        (summaryParts.join('；') || '由 SWA-4.1 核查底稿转入，具体原件需在新任务独立复核。') +
+        `【只读追溯：来源任务 ${activeTask.id} · rev ${activeTask.rev}；原任务 E 编号与照片不自动跨任务复制】`,
+      entryMode: 'suspected',
+      adopted: true,
+      initialVerificationStatus: 'pending_verification',
+      proposedSeverity: 'undetermined',
+      verifiedFacts: [],
+      inferredHints: ['来自 SWA-4.1 助手底稿显式转入（待本单人工确认）'],
+      missingConditions:
+        activeTask.warnings.length > 0
+          ? [...activeTask.warnings]
+          : ['原任务引用需在新业务单中重新核验原件'],
+      lawRef: null,
+      manualBasisText: activeTask.refs
+        .filter((r) => r.valid)
+        .map((r) => `${r.title}（${r.version} · ${r.location}）`)
+        .join('；'),
+      confirmerName: '',
+      findingSource: `SWA任务转入（${activeTask.id.slice(0, 8)}）`,
+      ownerName: '',
+      rectificationRequirement: activeTask.draft.next || '待现场复核后确定',
+      dueDate: '2026-12-20',
+      recheckMode: 'record_audit',
+      evidenceLinks: [],
+    };
+
+    if (activeDraft) {
+      appendDraftPatch({
+        sourceLabel: `SWA底稿转入（${activeTask.name}）`,
+        diffSummary: `追加 1 项待核查发现（保留原草稿所有手工字段与照片，未复制 E 编号）`,
+        newItems: [newItem],
+      });
+    } else {
+      startDirectDraft('suspected');
+      appendDraftPatch({
+        sourceLabel: `SWA底稿转入（${activeTask.name}）`,
+        diffSummary: `新建待核草稿并带入只读追溯摘要（不自动跨任务搬运照片）`,
+        newItems: [newItem],
+      });
+    }
+    setDevSpace('v3');
+    setPlatform('pc');
+    setPcRoute('intake');
+    showToast('已显式带入本地核查草稿（保留原值与只读追溯，原 E 编号未直接作为有效证据）');
+  };
+
+  return (
+    <div className="min-h-screen flex flex-col bg-[#F7F7F5] text-[#18181B]">
+      {/* Dev/Fixture Top Switcher Bar (Hidden completely in live build!) */}
+      <div className="h-12 bg-white border-b border-[#E5E5E3] px-4 flex items-center justify-between gap-2.5 shrink-0 z-40">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="w-2 h-2 rounded-full bg-[#DF5A2B] shrink-0" />
+          <span className="text-[14.5px] font-semibold text-[#18181B] whitespace-nowrap">
+            安巡智查 · 开发演练壳
+          </span>
+          <div className="inline-flex items-center rounded-lg border border-[#E5E5E3] bg-[#F7F7F5] p-0.5 ml-1">
+            <button
+              type="button"
+              onClick={() => setDevSpace('swa')}
+              className={`px-2.5 py-1 rounded-md text-[12.5px] font-medium cursor-pointer whitespace-nowrap ${
+                devSpace === 'swa'
+                  ? 'bg-white text-[#DF5A2B] border border-[#E5E5E3]'
+                  : 'text-[#71717A] hover:text-[#18181B]'
+              }`}
+            >
+              SWA-4.1 工作助手（演练）
+            </button>
+            <button
+              type="button"
+              onClick={() => setDevSpace('v3')}
+              className={`px-2.5 py-1 rounded-md text-[12.5px] font-medium cursor-pointer whitespace-nowrap inline-flex items-center gap-1 ${
+                devSpace === 'v3'
+                  ? 'bg-white text-[#DF5A2B] border border-[#E5E5E3]'
+                  : 'text-[#71717A] hover:text-[#18181B]'
+              }`}
+            >
+              <ClipboardList className="w-3.5 h-3.5" />
+              V3 原型回归（华盛/恒安）
+            </button>
+          </div>
+        </div>
+
+        {/* V3 Regression Controls (Shown ONLY when inspecting legacy V3 regression space!) */}
+        {devSpace === 'v3' ? (
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="hidden xl:inline text-[12px] text-[#71717A] tabular-nums">
+              演练单 {metrics.closedCases}/{metrics.totalCases} · 确认隐患 {metrics.confirmedHazardItems} 项
+            </span>
+            <div className="inline-flex items-center rounded-lg border border-[#E5E5E3] bg-[#F7F7F5] p-0.5">
+              <button
+                type="button"
+                onClick={() => setPlatform('pc')}
+                className={`px-2.5 py-1 rounded-md text-[12px] font-medium inline-flex items-center gap-1 cursor-pointer ${
+                  platform === 'pc'
+                    ? 'bg-white text-[#DF5A2B] border border-[#E5E5E3]'
+                    : 'text-[#71717A]'
+                }`}
+              >
+                <Monitor className="w-3.5 h-3.5" /> PC
+              </button>
+              <button
+                type="button"
+                onClick={() => setPlatform('mobile')}
+                className={`px-2.5 py-1 rounded-md text-[12px] font-medium inline-flex items-center gap-1 cursor-pointer ${
+                  platform === 'mobile'
+                    ? 'bg-white text-[#DF5A2B] border border-[#E5E5E3]'
+                    : 'text-[#71717A]'
+                }`}
+              >
+                <Smartphone className="w-3.5 h-3.5" /> 手机
+              </button>
+            </div>
+            {platform === 'pc' && (
+              <label className="hidden md:inline-flex items-center gap-1 h-8 px-2 rounded-lg border border-[#E5E5E3] bg-[#FAFAFA] text-[12px] text-[#52525B]">
+                <UserCheck className="w-3.5 h-3.5 text-[#DF5A2B]" />
+                <select
+                  aria-label="切换演示视角"
+                  value={demoRole}
+                  onChange={(e) => setDemoRole(e.target.value as DemoRoleKey)}
+                  className="bg-transparent text-[#18181B] font-medium focus:outline-none cursor-pointer"
+                >
+                  {DEMO_ROLE_PROFILES.map((role) => (
+                    <option key={role.key} value={role.key}>
+                      {role.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <button
+              type="button"
+              onClick={() => setAgentDrawerOpen(true)}
+              className="hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[#F5D0C5] bg-[#FFF4F0] text-[12px] font-medium text-[#DF5A2B] cursor-pointer"
+            >
+              <Sparkles className="w-3 h-3" /> 任务区{agentTasks.length > 0 ? `(${agentTasks.length})` : ''}
+            </button>
+            <button
+              type="button"
+              onClick={() => setSettingsModalOpen(true)}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[#E5E5E3] bg-white text-[12px] text-[#52525B] cursor-pointer"
+            >
+              <Settings className="w-3.5 h-3.5" />
+              <span className="hidden lg:inline">
+                {runtimeSettings.mode === 'live' ? '真实' : '设置'}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={resetDemoData}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[#E5E5E3] bg-white text-[12px] text-[#71717A] cursor-pointer"
+              title="重置 V3 演示数据"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        ) : (
+          <div className="text-[12px] text-[#71717A] hidden md:block">
+            SWA-4.1 契约演练模式（正式 live 构建自动隐藏本顶栏与 V3 演练入口）
+          </div>
+        )}
+      </div>
+
+      {storageBanner && devSpace === 'v3' && (
+        <div
+          className={`px-5 py-2 border-b text-[12.5px] flex items-center justify-between gap-3 ${
+            storageBanner.tone === 'warning'
+              ? 'bg-[#FEF2F2] border-[#FECACA] text-[#B91C1C]'
+              : 'bg-[#FFFBF9] border-[#F5D0C5] text-[#18181B]'
+          }`}
+        >
+          <span className="inline-flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0 text-[#DF5A2B]" />
+            <span>{storageBanner.message}</span>
+          </span>
+          <button
+            type="button"
+            onClick={dismissStorageBanner}
+            className="p-1 rounded hover:bg-black/5 shrink-0 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      <div className="flex-1 min-h-0">
+        {devSpace === 'swa' ? (
+          <SwaAppShell
+            heightClass="h-[calc(100vh-48px)]"
+            onOpenV3Regression={() => setDevSpace('v3')}
+            onBackfillToV3Draft={handleBackfillFromSwaToV3}
+          />
+        ) : platform === 'mobile' ? (
+          <MobileShell />
+        ) : (
+          <PcShell />
+        )}
+      </div>
+
+      {devSpace === 'v3' && (
+        <>
+          <NoticeModal />
+          <KnowledgeDetailModal />
+          <RuntimeSettingsModal />
+          <AgentTaskPanel />
+        </>
+      )}
+
+      {toast && (
+        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 sm:left-auto sm:translate-x-0 sm:right-6 z-50 px-5 py-2.5 rounded-xl bg-[#18181B] text-white text-[13.5px] font-medium border border-white/10 max-w-[90vw] sm:max-w-[420px] text-center sm:text-left pointer-events-none">
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+};
+
+const FixtureDevHost: React.FC<HostProps> = (props) => (
+  <AppProvider>
+    <SwaProvider>
+      <FixtureInnerHost {...props} />
+    </SwaProvider>
+  </AppProvider>
+);
+
+export default FixtureDevHost;
