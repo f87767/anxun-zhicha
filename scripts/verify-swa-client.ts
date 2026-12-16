@@ -3,11 +3,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   createSwaHttpTransport,
+  evaluateCompareEvidence,
   evaluatePendingTurnReconciliation,
   evaluateTurnDelivery,
   generateClientTurnId,
   parseContentDispositionFilename,
   shouldApplySelectedTaskResponse,
+  stripSubmittedPrefixFromComposer,
   SwaClientError,
   validateCapabilitiesContract,
   validateUploadBatch,
@@ -594,6 +596,86 @@ const recordedCases: { id: string; ask: Ask; state: State }[] = [];
   assert.equal(Object.keys(stHypo.task!.proposals).length, 0, 'Hypothesis MUST NOT generate draft proposals!');
   assert.equal(stHypo.task!.draft.facts, '', 'Hypothesis MUST NOT write into draft.facts!');
   recordedCases.push({ id: 'r4_layout_hypothesis_no_draft_write', ask: askHypo, state: stHypo });
+
+  // Issue 05 helper: stripSubmittedPrefixFromComposer preserves continued typing without whitespace
+  assert.equal(stripSubmittedPrefixFromComposer('请查规定后加的下一句', '请查规定'), '后加的下一句');
+  assert.equal(stripSubmittedPrefixFromComposer('请查规定', '请查规定'), '');
+  assert.equal(stripSubmittedPrefixFromComposer('完全改写的新问题', '请查规定'), null);
+
+  // Issue 08 helper: evaluateCompareEvidence rejects two separate `quote` turns & different-document `compare`
+  const twoQuoteTask = {
+    ...stDust.task!,
+    messages: [
+      {
+        role: 'assistant' as const,
+        text: '引用甲 [E1]',
+        refs: ['E1'],
+        time: '2026-12-16T10:00:00+08:00',
+        client_turn_id: 'turn-q1',
+        result: { kind: 'quote' as const, warnings: [] },
+      },
+      {
+        role: 'assistant' as const,
+        text: '引用乙 [E2]',
+        refs: ['E2'],
+        time: '2026-12-16T10:01:00+08:00',
+        client_turn_id: 'turn-q2',
+        result: { kind: 'quote' as const, warnings: [] },
+      },
+    ],
+    refs: [
+      {
+        ref: 'E1',
+        title: '星河煤矿通防规定',
+        category: '企业制度',
+        version: 'v1',
+        location: '第三条',
+        quote: '甲正文',
+        valid: true,
+        grade: 'full' as const,
+      },
+      {
+        ref: 'E2',
+        title: '安泰工贸粉尘指引',
+        category: '企业制度',
+        version: 'v2',
+        location: '第六条',
+        quote: '乙正文',
+        valid: true,
+        grade: 'full' as const,
+      },
+    ],
+  };
+  assert.equal(evaluateCompareEvidence(twoQuoteTask, 'turn-q2').isValidCompare, false);
+  assert.equal(evaluateCompareEvidence(twoQuoteTask, null).isValidCompare, false);
+
+  const diffDocCompareTask = {
+    ...twoQuoteTask,
+    messages: [
+      {
+        role: 'assistant' as const,
+        text: '对比两份不同文件 [E1][E2]',
+        refs: ['E1', 'E2'],
+        time: '2026-12-16T10:02:00+08:00',
+        client_turn_id: 'turn-cmp-diff',
+        result: { kind: 'compare' as const, warnings: [] },
+      },
+    ],
+  };
+  const diffEval = evaluateCompareEvidence(diffDocCompareTask, 'turn-cmp-diff');
+  assert.equal(diffEval.isValidCompare, false);
+  assert.equal(diffEval.isIncomparableCompareTurn, true);
+
+  const sameDocCompareTask = {
+    ...diffDocCompareTask,
+    refs: [
+      { ...twoQuoteTask.refs[0], title: '同一核查办法', version: '2024旧版' },
+      { ...twoQuoteTask.refs[1], title: '同一核查办法', version: '2026新版' },
+    ],
+  };
+  const sameEval = evaluateCompareEvidence(sameDocCompareTask, 'turn-cmp-diff');
+  assert.equal(sameEval.isValidCompare, true);
+  assert.equal(sameEval.compareRefs.length, 2);
 }
 
 // Save sanitized captures.json for `node shared/check.mjs` verification if output path passed

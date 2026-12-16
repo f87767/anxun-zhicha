@@ -536,6 +536,91 @@ export interface PendingTurnCheckInput {
 }
 
 /**
+ * Pure helper: removes ONLY the submitted prefix from live composer text, preserving any
+ * newer continuation the user typed while /new or /ask was in-flight (Issues 03 & 05).
+ * Returns `""` if identical, the remaining suffix if prefixed, or `null` if user replaced text completely.
+ */
+export function stripSubmittedPrefixFromComposer(
+  currentComposerText: string,
+  submittedText: string,
+): string | null {
+  const submittedTrimmed = submittedText.trim();
+  const currentTrimmedStart = currentComposerText.trimStart();
+  const currentTrimmed = currentComposerText.trim();
+  if (currentTrimmed === submittedTrimmed) {
+    return '';
+  }
+  if (submittedTrimmed.length > 0 && currentTrimmedStart.startsWith(submittedTrimmed)) {
+    return currentTrimmedStart.slice(submittedTrimmed.length).trimStart();
+  }
+  return null;
+}
+
+export interface CompareEvidenceEvaluation {
+  /** True ONLY when target message is kind==='compare' AND its own refs contain >=2 valid distinct versions of the SAME document title */
+  isValidCompare: boolean;
+  /** True when target message is kind==='compare' but refs belong to different documents or lack >=2 valid distinct versions */
+  isIncomparableCompareTurn: boolean;
+  /** Refs referenced strictly by the selected compare turn */
+  compareRefs: Ref[];
+  /** Human-readable explanation when compare refs cannot be treated as a same-document version comparison */
+  reason: string | null;
+}
+
+/**
+ * Issue 08 FIX: Strictly evaluates whether a specific turn warrants side-by-side version comparison.
+ * - NEVER treats two ordinary `quote` turns referencing different files as a version comparison!
+ * - Resolves ONLY `targetMsg.refs` (never unrelated refs from earlier turns).
+ * - Requires >=2 valid distinct versions sharing the SAME normalized document title before claiming version comparison.
+ */
+export function evaluateCompareEvidence(
+  task: Task,
+  targetTurnId?: string | null,
+): CompareEvidenceEvaluation {
+  const targetMsg = targetTurnId
+    ? task.messages.find((m) => m.role === 'assistant' && m.client_turn_id === targetTurnId) || null
+    : [...task.messages].reverse().find((m) => m.role === 'assistant') || null;
+
+  if (!targetMsg || targetMsg.result?.kind !== 'compare') {
+    return {
+      isValidCompare: false,
+      isIncomparableCompareTurn: false,
+      compareRefs: [],
+      reason: null,
+    };
+  }
+
+  const turnRefs = (targetMsg.refs || [])
+    .map((code) => task.refs.find((r) => r.ref === code))
+    .filter((r): r is Ref => Boolean(r));
+
+  const validRefs = turnRefs.filter((r) => r.valid && r.version.trim().length > 0);
+  const distinctVersions = new Set(validRefs.map((r) => r.version.trim()));
+  const distinctTitles = new Set(validRefs.map((r) => r.title.trim()).filter(Boolean));
+
+  if (validRefs.length >= 2 && distinctVersions.size >= 2 && distinctTitles.size === 1) {
+    return {
+      isValidCompare: true,
+      isIncomparableCompareTurn: false,
+      compareRefs: turnRefs,
+      reason: null,
+    };
+  }
+
+  const reason =
+    distinctTitles.size > 1
+      ? '本轮引用来自不同文件，未合并为同一事项的新旧版本比对，已按独立来源列示。'
+      : '本轮缺少至少两个可对照的有效版本，未宣称完成版本比对，已按独立来源列示。';
+
+  return {
+    isValidCompare: false,
+    isIncomparableCompareTurn: true,
+    compareRefs: turnRefs,
+    reason,
+  };
+}
+
+/**
  * 10-cut-check FIX pure guard: checks whether an unconfirmed turn (e.g. after a dropped
  * POST /ask response) has been echoed by the server in `task.messages`, so the client can
  * reset one-shot draft/export authorization back to read-only discussion and clear the old
@@ -567,30 +652,15 @@ export function evaluatePendingTurnReconciliation(params: PendingTurnCheckInput)
       nextComposerText: null,
     };
   }
-  const submittedTrimmed = params.pending.submittedText.trim();
-  const currentTrimmed = params.currentComposerText.trim();
-  if (currentTrimmed === submittedTrimmed) {
-    return {
-      accepted: true,
-      shouldResetAuth: true,
-      shouldClearComposer: true,
-      nextComposerText: '',
-    };
-  }
-  if (submittedTrimmed.length > 0 && currentTrimmed.startsWith(submittedTrimmed)) {
-    const suffix = currentTrimmed.slice(submittedTrimmed.length).trimStart();
-    return {
-      accepted: true,
-      shouldResetAuth: true,
-      shouldClearComposer: false,
-      nextComposerText: suffix,
-    };
-  }
+  const stripped = stripSubmittedPrefixFromComposer(
+    params.currentComposerText,
+    params.pending.submittedText,
+  );
   return {
     accepted: true,
     shouldResetAuth: true,
-    shouldClearComposer: false,
-    nextComposerText: null,
+    shouldClearComposer: stripped === '',
+    nextComposerText: stripped,
   };
 }
 

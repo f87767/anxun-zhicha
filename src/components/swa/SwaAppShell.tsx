@@ -8,6 +8,7 @@ import {
   Database,
   FilePlus2,
   HelpCircle,
+  Loader2,
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
@@ -76,6 +77,8 @@ export const SwaAppShell: React.FC<Props> = ({
   const {
     isLiveBuild,
     connection,
+    creatingTask,
+    switchingToTaskId,
     refreshCapabilitiesAndState,
     tasks,
     activeTask,
@@ -94,6 +97,7 @@ export const SwaAppShell: React.FC<Props> = ({
   const [recentSearch, setRecentSearch] = useState('');
   const [showAllRecent, setShowAllRecent] = useState(false);
   const [connectionDrawerOpen, setConnectionDrawerOpen] = useState(false);
+  const [creatingCardTitle, setCreatingCardTitle] = useState<string | null>(null);
 
   // Sync entry with active task kind when loading a deep link or clicking a historical task
   useEffect(() => {
@@ -148,23 +152,32 @@ export const SwaAppShell: React.FC<Props> = ({
   };
 
   const handleQuickStartInspection = (modeLabel: string, presetHint?: string) => {
+    // Issue 06 FIX: Prevent duplicate clicks while POST /new is in-flight!
+    if (creatingTask || switchingToTaskId) return;
     requestGuardedAction(`新建「${modeLabel}」`, async () => {
-      const ctx: Context = {
-        kind: 'inspection',
-        enterprise_id: null,
-        case_id: null,
-        item_id: null,
-        condition_version: null,
-      };
-      const created = await createNewTask({
-        name: modeLabel,
-        context: ctx,
-        initialComposerText: presetHint || '',
-      });
-      if (created) {
-        setEntry('inspection');
-        writeEntryToUrl('inspection');
-        setPerspective('process');
+      setCreatingCardTitle(modeLabel);
+      try {
+        const ctx: Context = {
+          kind: 'inspection',
+          enterprise_id: null,
+          case_id: null,
+          item_id: null,
+          condition_version: null,
+        };
+        // Issue 07 FIX: NEVER inject fabricated field descriptions into formal/live user input!
+        const safeInitialText = !isLiveBuild && presetHint ? presetHint : '';
+        const created = await createNewTask({
+          name: modeLabel,
+          context: ctx,
+          initialComposerText: safeInitialText,
+        });
+        if (created) {
+          setEntry('inspection');
+          writeEntryToUrl('inspection');
+          setPerspective('process');
+        }
+      } finally {
+        setCreatingCardTitle(null);
       }
     });
   };
@@ -524,32 +537,40 @@ export const SwaAppShell: React.FC<Props> = ({
             title: '疑似问题待核',
             desc: '适用于线索尚不完整，先记现象与材料，由助手梳理待核条件。',
             icon: HelpCircle,
-            preset: '二号车间一号工位地面积尘，照片是今天上午拍的。请先梳理目前能确认什么、还缺什么，先不要改底稿。',
+            preset: '',
           },
           {
             title: '资料协同排查',
             desc: '适用于结合制度、台账或分工材料，逐项核对依据与责任分工。',
             icon: Sparkles,
-            preset: '请先梳理已上传材料中的事实、依据缺口与待核事项，不要直接改写底稿。',
+            preset: '',
           },
         ].map((card) => {
           const Icon = card.icon;
+          const isThisCreating = creatingTask && creatingCardTitle === card.title;
           return (
             <button
               key={card.title}
               type="button"
               data-testid={`inspection-start-${card.title}`}
+              disabled={creatingTask || Boolean(switchingToTaskId)}
               onClick={() => handleQuickStartInspection(card.title, card.preset)}
-              className="text-left bg-white border border-[#E5E5E3] hover:border-[#DF5A2B] rounded-2xl p-5 space-y-3 transition-colors cursor-pointer flex flex-col justify-between"
+              className="text-left bg-white border border-[#E5E5E3] hover:border-[#DF5A2B] disabled:opacity-60 disabled:cursor-not-allowed rounded-2xl p-5 space-y-3 transition-colors cursor-pointer flex flex-col justify-between"
             >
               <div className="space-y-2.5">
                 <div className="w-10 h-10 rounded-xl bg-[#FFF4F0] text-[#DF5A2B] flex items-center justify-center">
-                  <Icon className="w-5 h-5" />
+                  {isThisCreating ? (
+                    <Loader2 className="w-5 h-5 animate-spin" />
+                  ) : (
+                    <Icon className="w-5 h-5" />
+                  )}
                 </div>
                 <div className="text-[16px] font-semibold text-[#18181B]">{card.title}</div>
                 <p className="text-[13.5px] text-[#52525B] leading-relaxed">{card.desc}</p>
               </div>
-              <div className="text-[13.5px] font-medium text-[#DF5A2B] pt-1">开始此项核查 →</div>
+              <div className="text-[13.5px] font-medium text-[#DF5A2B] pt-1">
+                {isThisCreating ? '正在创建核查任务…' : '开始此项核查 →'}
+              </div>
             </button>
           );
         })}

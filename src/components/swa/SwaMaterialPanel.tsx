@@ -28,6 +28,7 @@ import {
   type Field,
   type Ref,
 } from '../../types/swaProtocol';
+import { evaluateCompareEvidence } from '../../services/swaClient';
 import { useSwa } from '../../store/SwaContext';
 
 export type MaterialTabKey = 'evidence' | 'draft' | 'attachments' | 'exports';
@@ -75,17 +76,24 @@ export const SwaMaterialPanel: React.FC<Props> = ({
   const {
     isLiveBuild,
     connection,
+    switchingToTaskId,
     activeTask,
     activeTransferProvenance,
     selectTask,
     requestGuardedAction,
     focusedRefCode,
     setFocusedRefCode,
+    focusedTurnId,
     dirtyDraft,
     setDirtyDraftField,
     clearDirtyDraft,
     hasDirtyDraft,
+    pasteDraft,
+    updatePasteDraft,
+    clearPasteDraft,
+    hasUnsavedPaste,
     savingDraft,
+    pastingMaterial,
     exportingWord,
     saveDirtyDraft,
     decideProposals,
@@ -101,6 +109,8 @@ export const SwaMaterialPanel: React.FC<Props> = ({
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const refCardElsRef = useRef<Record<string, HTMLDivElement | null>>({});
+  const mountedTaskIdRef = useRef<string | null>(activeTask?.id ?? null);
+  mountedTaskIdRef.current = activeTask?.id ?? null;
 
   const [selectedProposalFields, setSelectedProposalFields] = useState<Field[]>([]);
   const [confirmRestoreNum, setConfirmRestoreNum] = useState<number | null>(null);
@@ -113,13 +123,7 @@ export const SwaMaterialPanel: React.FC<Props> = ({
   } | null>(null);
   const [loadingPartsId, setLoadingPartsId] = useState<string | null>(null);
 
-  // Attachment upload / paste controls
-  const [attCategory, setAttCategory] = useState<Category>('现场记录');
-  const [attVersion, setAttVersion] = useState('V1.0');
-  const [showPasteForm, setShowPasteForm] = useState(false);
-  const [pasteName, setPasteName] = useState('');
-  const [pasteText, setPasteText] = useState('');
-
+  const isSwitching = Boolean(switchingToTaskId);
   const caps = connection.capabilities;
   const features = caps?.features;
   const isInspection = (activeTask ? activeTask.context.kind : entryKind) === 'inspection';
@@ -153,14 +157,12 @@ export const SwaMaterialPanel: React.FC<Props> = ({
     return [...activeTask.messages].reverse().find((m) => m.role === 'assistant') || null;
   }, [activeTask]);
 
-  const isCompareMode = useMemo(() => {
-    if (!activeTask) return false;
-    if (latestAssistantMsg?.result?.kind === 'compare') return true;
-    const validVersions = new Set(
-      activeTask.refs.filter((r) => r.valid && r.version).map((r) => r.version),
-    );
-    return validVersions.size >= 2 && activeTask.refs.length >= 2;
-  }, [activeTask, latestAssistantMsg]);
+  // Issue 08 FIX: Evaluate compare strictly on the selected compare turn's own refs & same-document comparability!
+  const compareEval = useMemo(
+    () => (activeTask ? evaluateCompareEvidence(activeTask, focusedTurnId) : null),
+    [activeTask, focusedTurnId],
+  );
+  const isCompareMode = Boolean(compareEval?.isValidCompare);
 
   const hasInvalidatedRefs = Boolean(activeTask?.refs.some((r) => !r.valid));
 
@@ -201,8 +203,11 @@ export const SwaMaterialPanel: React.FC<Props> = ({
     : visibleTabs[0]?.key || 'evidence';
 
   const handleOpenParts = async (attId: string, attName: string) => {
+    const capturedTaskId = activeTask.id;
     setLoadingPartsId(attId);
     const res = await fetchAttachmentParts(attId);
+    // Issue 02 FIX: Async callback must ONLY update its own task!
+    if (mountedTaskIdRef.current !== capturedTaskId) return;
     setLoadingPartsId(null);
     if (res) {
       setPartsModalData({ attId, attName, parts: res.parts });
@@ -322,7 +327,7 @@ export const SwaMaterialPanel: React.FC<Props> = ({
                 {Boolean(features?.draft ?? true) && (
                   <button
                     type="button"
-                    disabled={savingDraft || activeTask.busy}
+                    disabled={savingDraft || activeTask.busy || isSwitching}
                     onClick={() => {
                       const refSummary = activeTransferProvenance.sourceRefs
                         .map((r) => `《${r.title}》（${r.version}，${r.location}）`)
@@ -410,19 +415,31 @@ export const SwaMaterialPanel: React.FC<Props> = ({
               </div>
             )}
 
-            {/* Side-by-Side Comparison Panel when compare (auto-stacks below xl / narrow columns!) */}
-            {isCompareMode && activeTask.refs.length >= 2 && (
-              <div className="bg-white border border-[#E5E5E3] rounded-2xl p-4 space-y-3">
+            {/* Issue 08 FIX: Side-by-Side Comparison ONLY when selected compare turn has >=2 valid comparable versions of the SAME document! */}
+            {compareEval?.isIncomparableCompareTurn && compareEval.reason && (
+              <div
+                data-testid="incomparable-compare-notice"
+                className="rounded-2xl border border-[#F5D0C5] bg-[#FFFBF9] p-4 text-[13.5px] text-[#92400E] leading-relaxed"
+              >
+                {compareEval.reason}
+              </div>
+            )}
+
+            {isCompareMode && compareEval && compareEval.compareRefs.length >= 2 && (
+              <div
+                data-testid="version-compare-card"
+                className="bg-white border border-[#E5E5E3] rounded-2xl p-4 space-y-3"
+              >
                 <div className="flex items-start justify-between gap-2 flex-wrap">
                   <div>
                     <h3 className="text-[15px] font-semibold text-[#18181B]">
                       并排原文与版本比对
                     </h3>
                     <p className="text-[13px] text-[#71717A] mt-0.5">
-                      按同一事项对齐本次核对到的版本位置；未提及条款不代表已比对完成，缺失版本不以他版补齐。
+                      仅展示本轮核对到的同一文件对应版本位置；未提及条款不代表已比对完成，缺失版本不以他版补齐。
                     </p>
                   </div>
-                  {activeTask.refs.some((r) => r.grade !== 'full') && (
+                  {compareEval.compareRefs.some((r) => r.grade !== 'full') && (
                     <span className="px-2.5 py-0.5 rounded-md bg-[#FFF4F0] border border-[#F5D0C5] text-[#DF5A2B] text-[12px] font-medium">
                       含节选或题录材料 · 非全文比对
                     </span>
@@ -430,7 +447,7 @@ export const SwaMaterialPanel: React.FC<Props> = ({
                 </div>
 
                 <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
-                  {activeTask.refs.map((r) => {
+                  {compareEval.compareRefs.map((r) => {
                     const gs = GRADE_STYLE[r.valid ? r.grade : 'unavailable'];
                     return (
                       <div
@@ -663,17 +680,18 @@ export const SwaMaterialPanel: React.FC<Props> = ({
                   <button
                     type="button"
                     data-testid="reject-all-proposals-btn"
+                    disabled={isSwitching || activeTask.busy}
                     onClick={() => void decideProposals([])}
-                    className="h-9.5 px-4 rounded-xl border border-[#E5E5E3] bg-white hover:bg-[#EFEFED] text-[13.5px] font-medium text-[#18181B] cursor-pointer"
+                    className="h-9.5 px-4 rounded-xl border border-[#E5E5E3] bg-white hover:bg-[#EFEFED] disabled:opacity-50 disabled:cursor-not-allowed text-[13.5px] font-medium text-[#18181B] cursor-pointer"
                   >
                     全部保留原值
                   </button>
                   <button
                     type="button"
                     data-testid="accept-selected-proposals-btn"
-                    disabled={selectedProposalFields.length === 0}
+                    disabled={selectedProposalFields.length === 0 || isSwitching || activeTask.busy}
                     onClick={() => void decideProposals(selectedProposalFields)}
-                    className="h-9.5 px-4 rounded-xl bg-[#DF5A2B] hover:bg-[#C94B20] disabled:bg-[#D4D4D2] text-white text-[13.5px] font-medium cursor-pointer"
+                    className="h-9.5 px-4 rounded-xl bg-[#DF5A2B] hover:bg-[#C94B20] disabled:bg-[#D4D4D2] disabled:cursor-not-allowed text-white text-[13.5px] font-medium cursor-pointer"
                   >
                     采纳所选建议（{selectedProposalFields.length} 项）
                   </button>
@@ -704,8 +722,9 @@ export const SwaMaterialPanel: React.FC<Props> = ({
                   {hasDirtyDraft && (
                     <button
                       type="button"
+                      disabled={isSwitching || savingDraft}
                       onClick={clearDirtyDraft}
-                      className="h-9 px-3 rounded-xl border border-[#E5E5E3] bg-white text-[13px] text-[#71717A] cursor-pointer"
+                      className="h-9 px-3 rounded-xl border border-[#E5E5E3] bg-white disabled:opacity-50 text-[13px] text-[#71717A] cursor-pointer"
                     >
                       放弃未保存改动
                     </button>
@@ -713,9 +732,9 @@ export const SwaMaterialPanel: React.FC<Props> = ({
                   <button
                     type="button"
                     data-testid="save-draft-btn"
-                    disabled={!hasDirtyDraft || savingDraft || activeTask.busy}
+                    disabled={!hasDirtyDraft || savingDraft || activeTask.busy || isSwitching}
                     onClick={() => void saveDirtyDraft()}
-                    className="h-9 px-4 rounded-xl bg-[#18181B] hover:bg-[#27272A] disabled:bg-[#D4D4D2] text-white text-[13.5px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                    className="h-9 px-4 rounded-xl bg-[#18181B] hover:bg-[#27272A] disabled:bg-[#D4D4D2] disabled:cursor-not-allowed text-white text-[13.5px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     {savingDraft ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -767,11 +786,12 @@ export const SwaMaterialPanel: React.FC<Props> = ({
                       </div>
                       <textarea
                         data-testid={`draft-field-${f}`}
+                        disabled={isSwitching}
                         rows={f === 'location' || f === 'origin' ? 1 : 2}
                         value={currentVal}
                         onChange={(e) => setDirtyDraftField(f, e.target.value)}
                         placeholder={SWA_FIELD_META[f].placeholder}
-                        className="w-full px-3 py-2 rounded-lg border border-[#E5E5E3] bg-white focus:border-[#18181B] focus:outline-none text-[14.5px] text-[#18181B] leading-relaxed"
+                        className="w-full px-3 py-2 rounded-lg border border-[#E5E5E3] bg-white focus:border-[#18181B] focus:outline-none disabled:opacity-60 disabled:cursor-not-allowed text-[14.5px] text-[#18181B] leading-relaxed"
                       />
                     </label>
                   );
@@ -884,9 +904,10 @@ export const SwaMaterialPanel: React.FC<Props> = ({
               <div className="flex items-center gap-2 flex-wrap">
                 <select
                   aria-label="资料类别"
-                  value={attCategory}
-                  onChange={(e) => setAttCategory(e.target.value as Category)}
-                  className="h-9.5 px-2.5 rounded-xl border border-[#E5E5E3] bg-[#FAFAFA] text-[13.5px]"
+                  disabled={isSwitching}
+                  value={pasteDraft.category}
+                  onChange={(e) => updatePasteDraft({ category: e.target.value as Category })}
+                  className="h-9.5 px-2.5 rounded-xl border border-[#E5E5E3] bg-[#FAFAFA] text-[13.5px] disabled:opacity-60"
                 >
                   {SWA_CATEGORIES.map((c) => (
                     <option key={c} value={c}>
@@ -895,10 +916,11 @@ export const SwaMaterialPanel: React.FC<Props> = ({
                   ))}
                 </select>
                 <input
-                  value={attVersion}
-                  onChange={(e) => setAttVersion(e.target.value)}
+                  disabled={isSwitching}
+                  value={pasteDraft.version}
+                  onChange={(e) => updatePasteDraft({ version: e.target.value })}
                   placeholder="版本号/标识（如 V1.2）"
-                  className="h-9.5 w-44 px-3 rounded-xl border border-[#E5E5E3] bg-[#FAFAFA] focus:bg-white text-[13.5px]"
+                  className="h-9.5 w-44 px-3 rounded-xl border border-[#E5E5E3] bg-[#FAFAFA] focus:bg-white text-[13.5px] disabled:opacity-60"
                 />
                 <input
                   ref={fileInputRef}
@@ -909,8 +931,8 @@ export const SwaMaterialPanel: React.FC<Props> = ({
                   onChange={(e) => {
                     if (e.target.files?.length) {
                       void uploadFiles({
-                        category: attCategory,
-                        version: attVersion.trim() || '待核版本',
+                        category: pasteDraft.category,
+                        version: pasteDraft.version.trim() || '待核版本',
                         files: Array.from(e.target.files),
                       });
                     }
@@ -919,54 +941,80 @@ export const SwaMaterialPanel: React.FC<Props> = ({
                 />
                 <button
                   type="button"
+                  disabled={isSwitching}
                   onClick={() => fileInputRef.current?.click()}
-                  className="h-9.5 px-3.5 rounded-xl bg-[#DF5A2B] hover:bg-[#C94B20] text-white text-[13.5px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                  className="h-9.5 px-3.5 rounded-xl bg-[#DF5A2B] hover:bg-[#C94B20] disabled:bg-[#D4D4D2] text-white text-[13.5px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   <Upload className="w-3.5 h-3.5" /> 选择文件上传
                 </button>
                 <button
                   type="button"
-                  onClick={() => setShowPasteForm((v) => !v)}
-                  className="h-9.5 px-3 rounded-xl border border-[#E5E5E3] bg-white hover:bg-[#EFEFED] text-[13.5px] text-[#18181B] cursor-pointer"
+                  disabled={isSwitching}
+                  onClick={() => updatePasteDraft({ open: !pasteDraft.open })}
+                  className="h-9.5 px-3 rounded-xl border border-[#E5E5E3] bg-white hover:bg-[#EFEFED] disabled:opacity-50 text-[13.5px] text-[#18181B] cursor-pointer"
                 >
-                  {showPasteForm ? '收起粘贴区' : '粘贴文本资料'}
+                  {pasteDraft.open ? '收起粘贴区' : '粘贴文本资料'}
                 </button>
               </div>
 
-              {showPasteForm && (
-                <div className="rounded-xl border border-[#E5E5E3] bg-[#FAFAFA] p-3.5 space-y-2">
+              {(pasteDraft.open || hasUnsavedPaste) && (
+                <div
+                  data-testid="paste-material-form"
+                  className="rounded-xl border border-[#E5E5E3] bg-[#FAFAFA] p-3.5 space-y-2"
+                >
+                  <div className="flex items-center justify-between gap-2 text-[12.5px]">
+                    <span className="font-medium text-[#52525B]">
+                      本任务待粘贴资料（仅归属当前任务 {activeTask.name}）
+                    </span>
+                    {hasUnsavedPaste && (
+                      <span className="px-2 py-0.5 rounded bg-[#18181B] text-white text-[11.5px] font-medium">
+                        未保存待粘贴内容
+                      </span>
+                    )}
+                  </div>
                   <input
-                    value={pasteName}
-                    onChange={(e) => setPasteName(e.target.value)}
+                    data-testid="paste-name-input"
+                    disabled={isSwitching || pastingMaterial}
+                    value={pasteDraft.name}
+                    onChange={(e) => updatePasteDraft({ name: e.target.value })}
                     placeholder="资料名称（例：现场记录-01.txt）"
-                    className="w-full h-9.5 px-3 rounded-lg border border-[#E5E5E3] bg-white text-[13.5px]"
+                    className="w-full h-9.5 px-3 rounded-lg border border-[#E5E5E3] bg-white text-[13.5px] disabled:opacity-60"
                   />
                   <textarea
+                    data-testid="paste-text-textarea"
+                    disabled={isSwitching || pastingMaterial}
                     rows={3}
-                    value={pasteText}
-                    onChange={(e) => setPasteText(e.target.value)}
+                    value={pasteDraft.text}
+                    onChange={(e) => updatePasteDraft({ text: e.target.value })}
                     placeholder="粘贴文本内容作为本任务可检索资料…"
-                    className="w-full p-2.5 rounded-lg border border-[#E5E5E3] bg-white text-[14px]"
+                    className="w-full p-2.5 rounded-lg border border-[#E5E5E3] bg-white text-[14px] disabled:opacity-60"
                   />
-                  <div className="flex justify-end">
+                  <div className="flex items-center justify-end gap-2">
+                    {hasUnsavedPaste && (
+                      <button
+                        type="button"
+                        disabled={isSwitching || pastingMaterial}
+                        onClick={clearPasteDraft}
+                        className="h-9 px-3 rounded-lg border border-[#E5E5E3] bg-white text-[#71717A] text-[13px] cursor-pointer"
+                      >
+                        清空未保存内容
+                      </button>
+                    )}
                     <button
                       type="button"
-                      onClick={async () => {
-                        const ok = await pasteMaterial({
-                          name: pasteName.trim() || '粘贴资料.txt',
-                          text: pasteText,
-                          category: attCategory,
-                          version: attVersion.trim() || '待核版本',
-                        });
-                        if (ok) {
-                          setPasteName('');
-                          setPasteText('');
-                          setShowPasteForm(false);
-                        }
-                      }}
-                      className="h-9 px-4 rounded-lg bg-[#18181B] text-white text-[13px] font-medium cursor-pointer"
+                      data-testid="paste-save-btn"
+                      disabled={isSwitching || pastingMaterial || !pasteDraft.text.trim()}
+                      onClick={() =>
+                        void pasteMaterial({
+                          name: pasteDraft.name.trim() || '粘贴资料.txt',
+                          text: pasteDraft.text,
+                          category: pasteDraft.category,
+                          version: pasteDraft.version.trim() || '待核版本',
+                        })
+                      }
+                      className="h-9 px-4 rounded-lg bg-[#18181B] disabled:bg-[#D4D4D2] text-white text-[13px] font-medium cursor-pointer"
                     >
-                      保存为本任务资料
+                      {pastingMaterial ? '保存中…' : '保存为本任务资料'}
                     </button>
                   </div>
                 </div>
@@ -1037,16 +1085,17 @@ export const SwaMaterialPanel: React.FC<Props> = ({
                       <div className="flex items-center gap-1.5 shrink-0">
                         <button
                           type="button"
-                          disabled={loadingPartsId === att.id}
+                          disabled={loadingPartsId === att.id || isSwitching}
                           onClick={() => void handleOpenParts(att.id, att.name)}
-                          className="h-8.5 px-3 rounded-lg border border-[#E5E5E3] bg-[#FAFAFA] hover:border-[#DF5A2B] text-[13px] text-[#18181B] cursor-pointer"
+                          className="h-8.5 px-3 rounded-lg border border-[#E5E5E3] bg-[#FAFAFA] hover:border-[#DF5A2B] disabled:opacity-50 text-[13px] text-[#18181B] cursor-pointer"
                         >
                           {loadingPartsId === att.id ? '读取中…' : '核对分段原文'}
                         </button>
                         <button
                           type="button"
+                          disabled={isSwitching}
                           onClick={() => setConfirmRemoveAttId(att.id)}
-                          className="h-8.5 px-2.5 rounded-lg border border-[#E5E5E3] bg-white hover:bg-[#FEF2F2] text-[#71717A] hover:text-[#B91C1C] cursor-pointer"
+                          className="h-8.5 px-2.5 rounded-lg border border-[#E5E5E3] bg-white hover:bg-[#FEF2F2] disabled:opacity-50 text-[#71717A] hover:text-[#B91C1C] cursor-pointer"
                           title="移除附件"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -1104,7 +1153,7 @@ export const SwaMaterialPanel: React.FC<Props> = ({
               </div>
               <button
                 type="button"
-                disabled={exportingWord || activeTask.busy || hasInvalidatedRefs}
+                disabled={exportingWord || activeTask.busy || hasInvalidatedRefs || isSwitching}
                 onClick={() => void triggerManualExport()}
                 className="h-9.5 px-4 rounded-xl bg-[#DF5A2B] hover:bg-[#C94B20] disabled:bg-[#D4D4D2] disabled:cursor-not-allowed text-white text-[13.5px] font-medium inline-flex items-center gap-1.5 cursor-pointer shrink-0"
               >

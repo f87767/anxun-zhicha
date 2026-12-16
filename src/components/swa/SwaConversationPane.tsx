@@ -41,7 +41,7 @@ interface Props {
   /** Optional explicit context to bind if user sends a first message when activeTask is null */
   pendingContext?: Context;
   /** Callback when user clicks a ref citation or "查看依据" */
-  onInspectRef?: (refCode: string) => void;
+  onInspectRef?: (refCode: string, turnId?: string) => void;
   /** Callback when user clicks "查看改动" or "补到本单" */
   onFocusDraftSection?: () => void;
   /** Callback when user clicks explicit transfer from query -> inspection */
@@ -98,18 +98,24 @@ export const SwaConversationPane: React.FC<Props> = ({
   const {
     isLiveBuild,
     connection,
+    switchingToTaskId,
+    creatingTask,
     refreshCapabilitiesAndState,
     activeTask,
     perspective,
     openQueryEvidence,
     setFocusedRefCode,
+    setFocusedTurnId,
     composerText,
     setComposerText,
     turnAuth,
     setTurnAuth,
     submittingAsk,
     stoppingTask,
+    activeUnconfirmedTurn,
     hasUnconfirmedPendingTurn,
+    verifyUnconfirmedTurn,
+    abandonUnconfirmedTurnAndUnlock,
     lastError,
     clearLastError,
     submitAsk,
@@ -135,6 +141,11 @@ export const SwaConversationPane: React.FC<Props> = ({
   const isHomeCentered = layoutMode === 'home-centered';
   const isWideThread = layoutMode === 'wide-thread';
   const caps = connection.capabilities;
+  const isSwitching = Boolean(switchingToTaskId);
+  const sendBlockedByUnconfirmed = Boolean(activeUnconfirmedTurn);
+  const sendLocked = Boolean(
+    submittingAsk || activeTask?.busy || isSwitching || sendBlockedByUnconfirmed || creatingTask,
+  );
   const effectiveKind = activeTask ? activeTask.context.kind : entryKind;
   const isQueryReadOnly = effectiveKind === 'query';
   // Attachment button only shown when server supports attachments AND an active task exists (never pre-creates a task!)
@@ -149,10 +160,10 @@ export const SwaConversationPane: React.FC<Props> = ({
     [activeTask?.refs],
   );
 
-  // Auto-collapse one-shot authorization drawer when switching tasks
+  // Auto-collapse one-shot authorization drawer when switching tasks or entering unconfirmed lock
   useEffect(() => {
     setShowAuthOptions(false);
-  }, [activeTask?.id]);
+  }, [activeTask?.id, isSwitching, sendBlockedByUnconfirmed]);
 
   // Auto-grow the SINGLE textarea smoothly according to layoutMode & text length
   useEffect(() => {
@@ -184,7 +195,7 @@ export const SwaConversationPane: React.FC<Props> = ({
 
   const handleSend = async (overrideQuestion?: string, forceReadOnly?: boolean) => {
     const targetQ = (overrideQuestion ?? composerText).trim();
-    if (!targetQ || submittingAsk || activeTask?.busy) return;
+    if (!targetQ || sendLocked) return;
     setPendingExampleOverwrite(null);
     const ok = await submitAsk({
       overrideQuestion,
@@ -208,8 +219,10 @@ export const SwaConversationPane: React.FC<Props> = ({
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     // Respect IME composition strictly: Enter sends, Shift+Enter inserts newline.
+    // Issue 03 FIX: Block Enter submit when unconfirmed pending turn or task switch lock is active!
     if (e.key === 'Enter' && !e.shiftKey && !isComposing && !e.nativeEvent.isComposing) {
       e.preventDefault();
+      if (sendLocked) return;
       void handleSend();
     }
   };
@@ -270,13 +283,14 @@ export const SwaConversationPane: React.FC<Props> = ({
     });
   };
 
-  const handleInspectBasis = (refCode: string) => {
+  const handleInspectBasis = (refCode: string, turnId?: string) => {
     if (isQueryReadOnly) {
-      openQueryEvidence(refCode);
+      openQueryEvidence(refCode, turnId ?? null);
     } else {
       setFocusedRefCode(refCode);
+      setFocusedTurnId(turnId ?? null);
     }
-    onInspectRef?.(refCode);
+    onInspectRef?.(refCode, turnId);
   };
 
   const renderMessageCard = (msg: Message, idx: number) => {
@@ -426,9 +440,9 @@ export const SwaConversationPane: React.FC<Props> = ({
                   <button
                     key={`${opt.label}-${opt.question}`}
                     type="button"
-                    disabled={submittingAsk || activeTask?.busy}
+                    disabled={sendLocked}
                     onClick={() => void handleSend(opt.question, isQueryReadOnly)}
-                    className="px-3 py-1.5 rounded-lg border border-[#DF5A2B] bg-white hover:bg-[#FFF4F0] disabled:opacity-50 text-[#DF5A2B] text-[13px] font-medium cursor-pointer"
+                    className="px-3 py-1.5 rounded-lg border border-[#DF5A2B] bg-white hover:bg-[#FFF4F0] disabled:opacity-50 disabled:cursor-not-allowed text-[#DF5A2B] text-[13px] font-medium cursor-pointer"
                   >
                     {opt.label}
                   </button>
@@ -447,9 +461,9 @@ export const SwaConversationPane: React.FC<Props> = ({
                 <button
                   key={`${opt.label}-${opt.question}`}
                   type="button"
-                  disabled={submittingAsk || activeTask?.busy}
+                  disabled={sendLocked}
                   onClick={() => void handleSend(opt.question, isQueryReadOnly)}
-                  className="px-3 py-1.5 rounded-lg border border-[#DF5A2B] bg-[#FFF4F0] hover:bg-[#FDE8E0] disabled:opacity-50 text-[#DF5A2B] text-[13px] font-medium cursor-pointer"
+                  className="px-3 py-1.5 rounded-lg border border-[#DF5A2B] bg-[#FFF4F0] hover:bg-[#FDE8E0] disabled:opacity-50 disabled:cursor-not-allowed text-[#DF5A2B] text-[13px] font-medium cursor-pointer"
                 >
                   {opt.label}
                 </button>
@@ -523,14 +537,14 @@ export const SwaConversationPane: React.FC<Props> = ({
             </button>
             <button
               type="button"
-              disabled={submittingAsk || activeTask?.busy}
+              disabled={sendLocked}
               onClick={() => {
                 const matchedUser = activeTask?.messages.find(
                   (u) => u.role === 'user' && u.client_turn_id === msg.client_turn_id,
                 );
                 if (matchedUser) void handleSend(matchedUser.text, isQueryReadOnly);
               }}
-              className="h-8 px-3 rounded-lg border border-[#DF5A2B] bg-[#FFF4F0] hover:bg-[#FDE8E0] text-[13px] text-[#DF5A2B] font-medium cursor-pointer"
+              className="h-8 px-3 rounded-lg border border-[#DF5A2B] bg-[#FFF4F0] hover:bg-[#FDE8E0] disabled:opacity-50 disabled:cursor-not-allowed text-[13px] text-[#DF5A2B] font-medium cursor-pointer"
             >
               重新发起本轮
             </button>
@@ -556,7 +570,7 @@ export const SwaConversationPane: React.FC<Props> = ({
                     <button
                       type="button"
                       data-testid="view-evidence-btn"
-                      onClick={() => handleInspectBasis(matchedRefs[0].ref)}
+                      onClick={() => handleInspectBasis(matchedRefs[0].ref, msg.client_turn_id)}
                       className="h-8 px-3 rounded-lg border border-[#DF5A2B] bg-[#FFF4F0] hover:bg-[#FDE8E0] text-[#DF5A2B] text-[13px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
                     >
                       <BookOpen className="w-3.5 h-3.5" />
@@ -586,11 +600,12 @@ export const SwaConversationPane: React.FC<Props> = ({
                 <button
                   type="button"
                   data-testid="transfer-to-inspection-btn"
+                  disabled={creatingTask || isSwitching}
                   onClick={() => onTransferToInspection(msg)}
-                  className="text-[13px] font-medium text-[#52525B] hover:text-[#DF5A2B] inline-flex items-center gap-1 cursor-pointer"
+                  className="text-[13px] font-medium text-[#52525B] hover:text-[#DF5A2B] disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center gap-1 cursor-pointer"
                 >
                   <FilePlus2 className="w-3.5 h-3.5 text-[#DF5A2B]" />
-                  转入隐患核查
+                  {creatingTask ? '正在转入…' : '转入隐患核查'}
                 </button>
               )}
             </div>
@@ -603,7 +618,7 @@ export const SwaConversationPane: React.FC<Props> = ({
                     <button
                       key={r.ref}
                       type="button"
-                      onClick={() => handleInspectBasis(r.ref)}
+                      onClick={() => handleInspectBasis(r.ref, msg.client_turn_id)}
                       className={`w-full text-left rounded-xl border px-3 py-2 transition-colors cursor-pointer space-y-1 ${
                         r.valid
                           ? 'border-[#E5E5E3] bg-[#FAFAFA] hover:border-[#DF5A2B]'
@@ -677,21 +692,58 @@ export const SwaConversationPane: React.FC<Props> = ({
         </div>
       )}
 
-      {/* Unconfirmed Pending Turn Receipt Check Banner (10-cut-check: do not blindly resend!) */}
-      {hasUnconfirmedPendingTurn && (
-        <div className="rounded-xl border border-[#FDE68A] bg-[#FFFBEB] px-3.5 py-2.5 text-[13px] text-[#92400E] flex items-center justify-between gap-2.5 flex-wrap shrink-0">
-          <div className="flex items-center gap-2 min-w-0">
-            <AlertTriangle className="w-4 h-4 shrink-0" />
-            <span>上轮请求响应中断，请先核对服务端是否已收件，避免重复发送。</span>
+      {/* Issue 03 FIX: Unconfirmed Pending Turn Receipt Lock & Explicit Non-Deadlocking Recovery Banner */}
+      {activeUnconfirmedTurn && (
+        <div
+          data-testid="unconfirmed-turn-banner"
+          className="rounded-xl border border-[#FDE68A] bg-[#FFFBEB] px-3.5 py-2.5 text-[13px] text-[#92400E] space-y-2 shrink-0"
+        >
+          <div className="flex items-start justify-between gap-2.5 flex-wrap">
+            <div className="flex items-start gap-2 min-w-0">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+              <div className="leading-snug">
+                {activeUnconfirmedTurn.status === 'unknown' ? (
+                  <>
+                    上轮提交（轮次{' '}
+                    <span className="font-mono">{activeUnconfirmedTurn.clientTurnId.slice(0, 8)}</span>
+                    ）响应中断，收件状态未知。已锁定本单发送并重置授权为仅讨论，您可继续编辑下一句并先核对收件。
+                  </>
+                ) : (
+                  <>
+                    服务端当前记录暂未查到上轮编号（
+                    <span className="font-mono">{activeUnconfirmedTurn.clientTurnId.slice(0, 8)}</span>
+                    ）。单次未查到不能直接断定已拒绝，请勿盲目重复授权；可再次核对，或确认后解除发送锁定。
+                  </>
+                )}
+              </div>
+            </div>
           </div>
-          <button
-            type="button"
-            data-testid="check-pending-turn-btn"
-            onClick={() => void refreshActiveTask(true)}
-            className="shrink-0 h-8 px-3 rounded-lg bg-[#92400E] text-white text-[12.5px] font-medium inline-flex items-center gap-1 cursor-pointer"
-          >
-            <RefreshCw className="w-3.5 h-3.5" /> 核对收件状态
-          </button>
+          <div className="flex items-center gap-2 flex-wrap pl-6">
+            <button
+              type="button"
+              data-testid="check-pending-turn-btn"
+              disabled={activeUnconfirmedTurn.checking || isSwitching}
+              onClick={() => void verifyUnconfirmedTurn()}
+              className="h-8 px-3 rounded-lg bg-[#92400E] hover:bg-[#78350F] disabled:opacity-50 text-white text-[12.5px] font-medium inline-flex items-center gap-1 cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${activeUnconfirmedTurn.checking ? 'animate-spin' : ''}`} />
+              {activeUnconfirmedTurn.checking
+                ? '核对中…'
+                : activeUnconfirmedTurn.status === 'unknown'
+                  ? '核对收件状态'
+                  : '再次核对收件'}
+            </button>
+            {activeUnconfirmedTurn.status === 'not_found_after_check' && (
+              <button
+                type="button"
+                data-testid="unlock-unconfirmed-turn-btn"
+                onClick={abandonUnconfirmedTurnAndUnlock}
+                className="h-8 px-3 rounded-lg border border-[#F59E0B] bg-white hover:bg-[#FEF3C7] text-[#92400E] text-[12.5px] font-medium cursor-pointer"
+              >
+                确认未收件并解除锁定（重置仅讨论）
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -817,8 +869,9 @@ export const SwaConversationPane: React.FC<Props> = ({
               </button>
               <button
                 type="button"
+                disabled={isSwitching || activeTask.busy}
                 onClick={() => void decideProposals([])}
-                className="px-2.5 py-1 rounded-lg border border-[#E5E5E3] bg-white hover:bg-[#EFEFED] text-[12.5px] text-[#52525B] cursor-pointer"
+                className="px-2.5 py-1 rounded-lg border border-[#E5E5E3] bg-white hover:bg-[#EFEFED] disabled:opacity-50 text-[12.5px] text-[#52525B] cursor-pointer"
               >
                 保留原值
               </button>
@@ -1017,6 +1070,7 @@ export const SwaConversationPane: React.FC<Props> = ({
             <textarea
               ref={textareaRef}
               data-testid="swa-composer-textarea"
+              disabled={isSwitching}
               rows={isHomeCentered ? 4 : 2}
               maxLength={SWA_MAX_QUESTION_LEN}
               value={composerText}
@@ -1024,8 +1078,8 @@ export const SwaConversationPane: React.FC<Props> = ({
               onCompositionStart={() => setIsComposing(true)}
               onCompositionEnd={() => setIsComposing(false)}
               onKeyDown={handleKeyDown}
-              placeholder={placeholderText}
-              className={`w-full resize-none focus:outline-none text-[#18181B] placeholder:text-[#9CA3AF] leading-relaxed ${
+              placeholder={isSwitching ? '正在切换任务，请稍候…' : placeholderText}
+              className={`w-full resize-none focus:outline-none text-[#18181B] placeholder:text-[#9CA3AF] leading-relaxed disabled:opacity-60 disabled:cursor-not-allowed ${
                 isHomeCentered || isWideThread
                   ? 'bg-transparent text-[15.5px] p-0.5'
                   : 'px-3 py-2 rounded-xl border border-[#E5E5E3] bg-[#FAFAFA] focus:bg-white focus:border-[#18181B] text-[14.5px]'
@@ -1045,6 +1099,7 @@ export const SwaConversationPane: React.FC<Props> = ({
               <label className="inline-flex items-center gap-1.5 text-[#52525B] cursor-pointer select-none">
                 <input
                   type="checkbox"
+                  disabled={isSwitching}
                   checked={turnAuth.publicSearch}
                   onChange={(e) =>
                     setTurnAuth((p) => ({ ...p, publicSearch: e.target.checked }))
@@ -1058,8 +1113,9 @@ export const SwaConversationPane: React.FC<Props> = ({
                 <button
                   type="button"
                   data-testid="toggle-turn-auth-btn"
+                  disabled={isSwitching || sendBlockedByUnconfirmed}
                   onClick={() => setShowAuthOptions((v) => !v)}
-                  className={`px-2.5 py-1 rounded-lg border text-[12.5px] font-medium cursor-pointer inline-flex items-center gap-1 ${
+                  className={`px-2.5 py-1 rounded-lg border text-[12.5px] font-medium cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center gap-1 ${
                     turnAuth.allowDraft || turnAuth.allowExport
                       ? 'border-[#DF5A2B] bg-[#FFF4F0] text-[#DF5A2B]'
                       : 'border-[#E5E5E3] bg-[#FAFAFA] text-[#52525B] hover:text-[#18181B]'
@@ -1091,8 +1147,9 @@ export const SwaConversationPane: React.FC<Props> = ({
                   />
                   <button
                     type="button"
+                    disabled={isSwitching}
                     onClick={() => fileInputRef.current?.click()}
-                    className="px-2.5 py-1 rounded-lg border border-[#E5E5E3] bg-[#FAFAFA] hover:bg-[#EFEFED] text-[12.5px] text-[#52525B] inline-flex items-center gap-1 cursor-pointer"
+                    className="px-2.5 py-1 rounded-lg border border-[#E5E5E3] bg-[#FAFAFA] hover:bg-[#EFEFED] disabled:opacity-50 text-[12.5px] text-[#52525B] inline-flex items-center gap-1 cursor-pointer"
                     title="上传 TXT/DOCX/PDF 资料至当前任务"
                   >
                     <Paperclip className="w-3.5 h-3.5 text-[#DF5A2B]" />
@@ -1124,7 +1181,7 @@ export const SwaConversationPane: React.FC<Props> = ({
                 <button
                   type="button"
                   data-testid="swa-send-btn"
-                  disabled={submittingAsk || !composerText.trim()}
+                  disabled={sendLocked || !composerText.trim()}
                   onClick={() => void handleSend()}
                   className="h-9.5 px-4 rounded-xl bg-[#DF5A2B] hover:bg-[#C94B20] disabled:bg-[#D4D4D2] disabled:cursor-not-allowed text-white text-[14px] font-medium inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
                 >
@@ -1133,7 +1190,7 @@ export const SwaConversationPane: React.FC<Props> = ({
                   ) : (
                     <Send className="w-4 h-4" />
                   )}
-                  发送
+                  {sendBlockedByUnconfirmed ? '待核收件' : '发送'}
                 </button>
               )}
             </div>

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  AlertCircle,
   AlertTriangle,
   BookOpen,
   Columns2,
@@ -10,6 +11,8 @@ import {
   PanelRightOpen,
   Plus,
   RefreshCw,
+  ShieldAlert,
+  X,
 } from 'lucide-react';
 import type { Context, Message } from '../../types/swaProtocol';
 import type { FixtureFaultMode } from '../../dev/swaFixtureAdapter';
@@ -89,7 +92,10 @@ export const SwaWorkspaceShell: React.FC<Props> = ({
   const {
     isLiveBuild,
     connection,
+    refreshCapabilitiesAndState,
     restoringUrlTask,
+    switchingToTaskId,
+    creatingTask,
     activeTask,
     activeTransferProvenance,
     perspective,
@@ -109,6 +115,9 @@ export const SwaWorkspaceShell: React.FC<Props> = ({
     discardAndProceedUnsavedGuard,
     saveAndProceedUnsavedGuard,
     savingDraft,
+    pastingMaterial,
+    lastError,
+    clearLastError,
     fixtureFaultMode,
     setFixtureFaultMode,
     loadFixtureSample,
@@ -204,6 +213,7 @@ export const SwaWorkspaceShell: React.FC<Props> = ({
   }, [resizingMode]);
 
   const handleExplicitTransferFromQuery = (sourceMsg: Message) => {
+    if (creatingTask || switchingToTaskId) return;
     requestGuardedAction('转入隐患核查', async () => {
       const sourceTask = activeTask;
       const matchedUserMsg = sourceTask?.messages.find(
@@ -531,6 +541,17 @@ export const SwaWorkspaceShell: React.FC<Props> = ({
         </div>
       )}
 
+      {/* Issue 01 FIX: Explicit Switching Loading Bar while outgoing task writes are frozen */}
+      {switchingToTaskId && (
+        <div
+          data-testid="task-switching-banner"
+          className="bg-[#FFF4F0] border-b border-[#F5D0C5] px-4 py-2 flex items-center gap-2 text-[13px] text-[#DF5A2B] font-medium shrink-0"
+        >
+          <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+          正在切换到目标任务，切换期间已暂锁当前任务编辑、授权与提交…
+        </div>
+      )}
+
       {/* Workspace Body */}
       {restoringUrlTask ? (
         <div className="flex-1 min-h-0 flex items-center justify-center bg-[#F7F7F5]">
@@ -541,6 +562,48 @@ export const SwaWorkspaceShell: React.FC<Props> = ({
         </div>
       ) : isBlankInspectionHome ? (
         <div className="flex-1 min-h-0 overflow-y-auto p-5 sm:p-8 bg-[#F7F7F5]">
+          {/* Issue 06 FIX: Surface connection & POST /new errors right in place on the inspection start screen! */}
+          {(lastError || (connection.phase !== 'ready' && connection.errorMessage)) && (
+            <div className="max-w-[880px] mx-auto mb-4 space-y-2">
+              {connection.phase !== 'ready' && connection.errorMessage && (
+                <div className="rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-4 py-3 text-[13.5px] text-[#B91C1C] flex items-center justify-between gap-3 flex-wrap">
+                  <div className="flex items-start gap-2 min-w-0">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <div>{connection.errorMessage}</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void refreshCapabilitiesAndState()}
+                    className="h-8 px-3 rounded-lg border border-[#FECACA] bg-white text-[12.5px] font-medium cursor-pointer shrink-0"
+                  >
+                    重试连接
+                  </button>
+                </div>
+              )}
+              {lastError && (
+                <div
+                  data-testid="inspection-start-error-banner"
+                  className="rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-4 py-3 text-[13.5px] text-[#B91C1C] flex items-center justify-between gap-3"
+                >
+                  <div className="flex items-start gap-2 min-w-0">
+                    <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
+                    <div className="leading-snug">
+                      创建或加载核查任务失败：{lastError.message}
+                      {lastError.status ? `（HTTP ${lastError.status}）` : ''}。可直接重新点击下方入口重试。
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={clearLastError}
+                    className="p-1 rounded hover:bg-black/5 cursor-pointer shrink-0"
+                    aria-label="关闭错误提示"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
           {emptyStateSlot}
         </div>
       ) : (
@@ -554,8 +617,8 @@ export const SwaWorkspaceShell: React.FC<Props> = ({
           ref={workspaceContainerRef}
           className="flex-1 min-h-0 flex overflow-hidden relative"
         >
-          {/* Pane A: Material / Evidence / Draft / Attachments / Exports (Rendered ONLY when needed!) */}
-          {showMaterialPane && (
+          {/* Pane A: Material / Evidence / Draft / Attachments / Exports (Keyed by activeTask.id so A->B resets local panel state while SAME-task flip preserves instance!) */}
+          {showMaterialPane && activeTask && (
             <section
               key="swa-material-pane"
               className={`flex-1 min-w-0 min-h-0 flex-col overflow-hidden ${
@@ -563,6 +626,7 @@ export const SwaWorkspaceShell: React.FC<Props> = ({
               } ${narrowActivePane === 'material' ? 'flex' : 'hidden lg:flex'}`}
             >
               <SwaMaterialPanel
+                key={activeTask.id}
                 activeTab={materialTab}
                 onTabChange={handleManualTabChange}
                 entryKind={effectiveKind}
@@ -618,7 +682,7 @@ export const SwaWorkspaceShell: React.FC<Props> = ({
         </div>
       )}
 
-      {/* Shared Unsaved Draft Edit Navigation Guard Modal (Cancel keeps URL, task, and edits intact!) */}
+      {/* Shared Unsaved Draft & Paste Material Navigation Guard Modal (Issues 02 & 04: truly cancellable during slow save!) */}
       {pendingNavGuard && (
         <div
           role="dialog"
@@ -627,16 +691,20 @@ export const SwaWorkspaceShell: React.FC<Props> = ({
           data-testid="unsaved-nav-guard-modal"
           className="fixed inset-0 z-50 bg-black/35 flex items-center justify-center p-4"
         >
-          <div className="w-full max-w-[440px] rounded-2xl border border-[#E5E5E3] bg-white p-5 space-y-4">
+          <div className="w-full max-w-[460px] rounded-2xl border border-[#E5E5E3] bg-white p-5 space-y-4">
             <div className="space-y-1.5">
               <h3
                 id="unsaved-guard-title"
                 className="text-[16px] font-semibold text-[#18181B]"
               >
-                当前核查底稿有未保存修改
+                {pendingNavGuard.hasDraftChanges && pendingNavGuard.hasPasteChanges
+                  ? '当前任务有未保存的底稿修改与待粘贴资料'
+                  : pendingNavGuard.hasPasteChanges
+                    ? '当前任务有尚未保存的待粘贴文本资料'
+                    : '当前核查底稿有未保存修改'}
               </h3>
               <p className="text-[14px] text-[#52525B] leading-relaxed">
-                在继续「{pendingNavGuard.actionLabel}」前，请选择如何处理当前未保存的底稿改动：
+                在继续「{pendingNavGuard.actionLabel}」前，请选择如何处理当前未保存内容：
               </p>
             </div>
             <div className="flex items-center justify-end gap-2 flex-wrap pt-1">
@@ -651,19 +719,20 @@ export const SwaWorkspaceShell: React.FC<Props> = ({
               <button
                 type="button"
                 data-testid="unsaved-guard-discard"
+                disabled={savingDraft || pastingMaterial}
                 onClick={discardAndProceedUnsavedGuard}
-                className="h-9 px-3.5 rounded-xl border border-[#FECACA] bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[13.5px] font-medium text-[#B91C1C] cursor-pointer"
+                className="h-9 px-3.5 rounded-xl border border-[#FECACA] bg-[#FEF2F2] hover:bg-[#FEE2E2] disabled:opacity-50 disabled:cursor-not-allowed text-[13.5px] font-medium text-[#B91C1C] cursor-pointer"
               >
                 放弃修改并继续
               </button>
               <button
                 type="button"
                 data-testid="unsaved-guard-save"
-                disabled={savingDraft}
+                disabled={savingDraft || pastingMaterial}
                 onClick={() => void saveAndProceedUnsavedGuard()}
-                className="h-9 px-4 rounded-xl bg-[#DF5A2B] hover:bg-[#C94B20] disabled:bg-[#D4D4D2] text-[13.5px] font-medium text-white cursor-pointer"
+                className="h-9 px-4 rounded-xl bg-[#DF5A2B] hover:bg-[#C94B20] disabled:bg-[#D4D4D2] disabled:cursor-not-allowed text-[13.5px] font-medium text-white cursor-pointer"
               >
-                {savingDraft ? '保存中…' : '先保存再继续'}
+                {savingDraft || pastingMaterial ? '保存中…' : '先保存再继续'}
               </button>
             </div>
           </div>

@@ -22,9 +22,11 @@ import {
 } from '../types/swaProtocol';
 import {
   createSwaHttpTransport,
+  evaluateCompareEvidence,
   evaluatePendingTurnReconciliation,
   generateClientTurnId,
   shouldApplySelectedTaskResponse,
+  stripSubmittedPrefixFromComposer,
   SwaClientError,
   triggerBrowserBlobDownload,
   validateCapabilitiesContract,
@@ -35,15 +37,24 @@ import {
 import type { FixtureFaultMode, SwaFixtureController } from '../dev/swaFixtureAdapter';
 
 /**
- * Application-level SWA-4.1 Workspace Store (R4 Layout Redesign).
- * Preserves ALL UI-RETURN fixes (08-switch, 10-late, 10-cut-check, 02-transfer) AND adds:
- * - Blank query local editing state (`activeTask === null` NEVER pre-creates empty tasks via POST /new).
- * - URL task restoration loading flag (`restoringUrlTask`) so deep links don't flash blank home.
- * - Per-task query evidence drawer state (`queryEvidenceOpen`) with manual-control guard so
- *   polling & new messages NEVER hijack panels/tabs/scroll the user manually adjusted.
- * - Shared unsaved-draft protection (`pendingNavGuard`) across task switch, new query/inspection,
- *   entry switch, and query-to-inspection transfer (cancel keeps URL, selection & edits intact!).
- * - Local display summaries derived ONLY from already-loaded first user message (never batch-fetches).
+ * Hardened Application-level SWA-4.1 Workspace Store (Pre-Integration Audit Fixes 01-08 + UI-RETURN 4 Regressions).
+ *
+ * Strict data-isolation & concurrency guarantees:
+ * - Issue 01: `dirtyDraftByTask`, `turnAuthByTask`, and `switchingToTaskId` freeze outgoing task writes during
+ *   switch, isolate dirty edits & authorizations by `taskId`, reset auth on actual task switch, and restore
+ *   the original task cleanly when loading the target fails.
+ * - Issue 02: `pasteDraftByTask` isolates pending paste text/name/category/version per `taskId`, protects unsaved
+ *   paste content via the unified navigation guard, and binds async upload/paste/parts callbacks to `origTaskId`.
+ * - Issue 03: Captures `origTaskId`, `clientTurnId`, and `selectionSeq` before `/ask`; locks ALL sends on
+ *   `origTaskId` while receipt is unconfirmed; immediately resets one-shot auth so `allow_export`/`allow_draft`
+ *   cannot be silently reused; scopes errors strictly to `origTaskId`; provides explicit non-deadlocking recovery.
+ * - Issue 04: `saveDirtyDraft` clears ONLY fields in `dirtyDraftByTask[origTaskId]` still equal to the submitted
+ *   snapshot (preserving newer typing); `navGuardTokenRef` makes in-flight "Save & Continue" genuinely cancellable.
+ * - Issue 05: First query from blank home migrates LIVE blank composer text after `POST /new`, checks stale
+ *   selection before hijacking, and strips ONLY the submitted prefix so continued typing survives `/new` + `/ask`.
+ * - Issue 06: Synchronous `inFlightCreateRef` mutex + `creatingTask` state prevent double `POST /new`; errors on
+ *   blank/start pages surface via `errorByTask[BLANK_COMPOSER_KEY]`.
+ * - Issue 08: Tracks `focusedTurnId` and delegates compare eligibility strictly to `evaluateCompareEvidence`.
  */
 
 export type SwaPerspective = 'process' | 'assistant';
@@ -53,6 +64,31 @@ export interface SwaTurnAuth {
   allowDraft: boolean;
   draftFields: Field[];
   allowExport: boolean;
+}
+
+export interface SwaPasteDraft {
+  open: boolean;
+  name: string;
+  text: string;
+  category: Category;
+  version: string;
+}
+
+export interface SwaTaskError {
+  message: string;
+  status?: number;
+  code?: string;
+  isRevConflict?: boolean;
+}
+
+export interface SwaUnconfirmedTurnState {
+  taskId: string;
+  clientTurnId: string;
+  submittedText: string;
+  composerKeyAtSubmit: string;
+  status: 'unknown' | 'not_found_after_check';
+  checking: boolean;
+  lastCheckedAt?: string;
 }
 
 export interface SwaConnectionStatus {
@@ -84,6 +120,8 @@ export interface SwaTransferProvenance {
 
 export interface UnsavedNavGuardPrompt {
   actionLabel: string;
+  hasDraftChanges: boolean;
+  hasPasteChanges: boolean;
 }
 
 interface PendingTurnRecord {
@@ -106,13 +144,34 @@ const GENERIC_TASK_NAMES = new Set([
   '资料协同排查',
 ]);
 
+function makeDefaultAuth(isQuery: boolean): SwaTurnAuth {
+  return {
+    publicSearch: isQuery,
+    allowDraft: false,
+    draftFields: [],
+    allowExport: false,
+  };
+}
+
+export function makeDefaultPasteDraft(): SwaPasteDraft {
+  return {
+    open: false,
+    name: '',
+    text: '',
+    category: '现场记录',
+    version: 'V1.0',
+  };
+}
+
 interface SwaContextValue {
   isLiveBuild: boolean;
   connection: SwaConnectionStatus;
   restoringUrlTask: boolean;
+  switchingToTaskId: string | null;
+  creatingTask: boolean;
   refreshCapabilitiesAndState: () => Promise<void>;
 
-  /** Tasks & active task (single app-level shared task!) */
+  /** Tasks & active task */
   tasks: TaskBrief[];
   activeTask: Task | null;
   library: { total: number; readable: number } | null;
@@ -125,16 +184,21 @@ interface SwaContextValue {
     initialComposerText?: string;
   }) => Promise<Task | null>;
   refreshActiveTask: (forceAcceptRev?: boolean) => Promise<void>;
-  hasUnconfirmedPendingTurn: boolean;
 
-  /** Unified unsaved-edit navigation guard */
+  /** Issue 03: Per-task unconfirmed turn receipt lock & explicit recovery */
+  activeUnconfirmedTurn: SwaUnconfirmedTurnState | null;
+  hasUnconfirmedPendingTurn: boolean;
+  verifyUnconfirmedTurn: () => Promise<void>;
+  abandonUnconfirmedTurnAndUnlock: () => void;
+
+  /** Unified unsaved-edit navigation guard (covers BOTH dirty draft AND unsaved paste material!) */
   pendingNavGuard: UnsavedNavGuardPrompt | null;
   requestGuardedAction: (actionLabel: string, action: () => void | Promise<void>) => void;
   cancelUnsavedGuard: () => void;
   discardAndProceedUnsavedGuard: () => void;
   saveAndProceedUnsavedGuard: () => Promise<void>;
 
-  /** Read-only transfer provenance (02-transfer, browser-local isolated storage) */
+  /** Read-only transfer provenance (02-transfer) */
   activeTransferProvenance: SwaTransferProvenance | null;
   recordTransferProvenance: (provenance: SwaTransferProvenance) => void;
 
@@ -144,10 +208,12 @@ interface SwaContextValue {
   chatCollapsedInProcess: boolean;
   setChatCollapsedInProcess: (v: boolean) => void;
   queryEvidenceOpen: boolean;
-  openQueryEvidence: (refCode?: string | null) => void;
+  openQueryEvidence: (refCode?: string | null, turnId?: string | null) => void;
   closeQueryEvidence: () => void;
   focusedRefCode: string | null;
   setFocusedRefCode: (ref: string | null) => void;
+  focusedTurnId: string | null;
+  setFocusedTurnId: (turnId: string | null) => void;
 
   /** Per-Task Isolated Composer & Per-Turn Independent Authorization */
   composerText: string;
@@ -158,14 +224,21 @@ interface SwaContextValue {
   stoppingTask: boolean;
   exportingWord: boolean;
   savingDraft: boolean;
-  lastError: { message: string; status?: number; code?: string; isRevConflict?: boolean } | null;
+  pastingMaterial: boolean;
+  lastError: SwaTaskError | null;
   clearLastError: () => void;
 
-  /** Unsaved Local Draft Edits (NEVER clobbered by polling or 409!) */
+  /** Per-Task Isolated Unsaved Local Draft Edits (Issues 01 & 04) */
   dirtyDraft: Partial<Record<Field, string>>;
   setDirtyDraftField: (field: Field, value: string) => void;
   clearDirtyDraft: () => void;
   hasDirtyDraft: boolean;
+
+  /** Per-Task Isolated Unsaved Paste Form Draft (Issue 02) */
+  pasteDraft: SwaPasteDraft;
+  updatePasteDraft: (patch: Partial<SwaPasteDraft>) => void;
+  clearPasteDraft: () => void;
+  hasUnsavedPaste: boolean;
 
   /** Core SWA-4.1 Mutations */
   submitAsk: (opts?: {
@@ -197,13 +270,6 @@ interface SwaContextValue {
   seedFixtureDrillFiles: () => Promise<void>;
   resetFixtureWorkspace: () => void;
 }
-
-const DEFAULT_AUTH: SwaTurnAuth = {
-  publicSearch: true,
-  allowDraft: false,
-  draftFields: [],
-  allowExport: false,
-};
 
 const SwaContext = createContext<SwaContextValue | null>(null);
 
@@ -263,6 +329,8 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const initialUrlTaskId = useRef<string | null>(readTaskIdFromUrl()).current;
   const [restoringUrlTask, setRestoringUrlTask] = useState<boolean>(Boolean(initialUrlTaskId));
+  const [switchingToTaskId, setSwitchingToTaskId] = useState<string | null>(null);
+  const [creatingTask, setCreatingTask] = useState<boolean>(false);
 
   const [connection, setConnection] = useState<SwaConnectionStatus>({
     phase: 'loading',
@@ -280,55 +348,148 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [perspective, setPerspective] = useState<SwaPerspective>('process');
   const [chatCollapsedInProcess, setChatCollapsedInProcess] = useState(false);
   const [focusedRefCode, setFocusedRefCode] = useState<string | null>(null);
+  const [focusedTurnId, setFocusedTurnId] = useState<string | null>(null);
 
-  // Progressive query evidence panel state per task (never auto-hijacks manual user choice!)
+  // Progressive query evidence panel state per task
   const [evidenceOpenByTask, setEvidenceOpenByTask] = useState<Record<string, boolean>>({});
   const evidenceTouchedByUserRef = useRef<Record<string, boolean>>({});
   const autoOpenedCompareTurnRef = useRef<Record<string, string>>({});
 
-  // 08-switch FIX: Per-task isolated composer text map (keyed by task.id or BLANK_COMPOSER_KEY)
+  // STRICT PER-TASK ISOLATED STATE MAPS (Refs updated SYNCHRONOUSLY before setState so React 19 batching never leaves stale refs!)
   const [composerByTask, setComposerByTask] = useState<Record<string, string>>({});
   const composerByTaskRef = useRef<Record<string, string>>({});
-  composerByTaskRef.current = composerByTask;
 
-  // 02-transfer FIX: Isolated read-only provenance records keyed by target task.id (survives refresh!)
+  const [dirtyDraftByTask, setDirtyDraftByTask] = useState<
+    Record<string, Partial<Record<Field, string>>>
+  >({});
+  const dirtyDraftByTaskRef = useRef<Record<string, Partial<Record<Field, string>>>>({});
+
+  const [pasteDraftByTask, setPasteDraftByTask] = useState<Record<string, SwaPasteDraft>>({});
+  const pasteDraftByTaskRef = useRef<Record<string, SwaPasteDraft>>({});
+
+  const [turnAuthByTask, setTurnAuthByTask] = useState<Record<string, SwaTurnAuth>>({});
+  const turnAuthByTaskRef = useRef<Record<string, SwaTurnAuth>>({});
+
+  const [errorByTask, setErrorByTask] = useState<Record<string, SwaTaskError>>({});
+  const [unconfirmedTurnsByTask, setUnconfirmedTurnsByTask] = useState<
+    Record<string, SwaUnconfirmedTurnState>
+  >({});
+  const [savingDraftByTask, setSavingDraftByTask] = useState<Record<string, boolean>>({});
+  const [pastingByTask, setPastingByTask] = useState<Record<string, boolean>>({});
+  const [submittingAskByTask, setSubmittingAskByTask] = useState<Record<string, boolean>>({});
+
+  // 02-transfer: Isolated read-only provenance records keyed by target task.id
   const [transferTraceMap, setTransferTraceMap] = useState<Record<string, SwaTransferProvenance>>(
     () => loadTransferTraceMap(),
   );
 
-  const [turnAuth, setTurnAuth] = useState<SwaTurnAuth>(DEFAULT_AUTH);
-  const [dirtyDraft, setDirtyDraft] = useState<Partial<Record<Field, string>>>({});
+  // Cancellable unified unsaved-edit guard (Issues 02 & 04)
   const [pendingNavGuard, setPendingNavGuard] = useState<UnsavedNavGuardPrompt | null>(null);
-  const [unconfirmedTurnTaskIds, setUnconfirmedTurnTaskIds] = useState<Record<string, boolean>>({});
   const pendingNavActionRef = useRef<(() => void | Promise<void>) | null>(null);
+  const navGuardTokenRef = useRef<number>(0);
 
-  const [submittingAsk, setSubmittingAsk] = useState(false);
   const [stoppingTask, setStoppingTask] = useState(false);
   const [exportingWord, setExportingWord] = useState(false);
-  const [savingDraft, setSavingDraft] = useState(false);
-  const [lastError, setLastError] = useState<SwaContextValue['lastError']>(null);
 
-  // Refs for strict concurrency, anti-stale rev, 10-late selection sequencing & 10-cut-check reconciliation
+  // Authoritative concurrency refs
+  const activeTaskRef = useRef<Task | null>(null);
+  activeTaskRef.current = activeTask;
   const activeTaskIdRef = useRef<string | null>(null);
   const desiredTaskIdRef = useRef<string | null>(initialUrlTaskId);
+  const switchingToTaskIdRef = useRef<string | null>(null);
   const selectionSeqRef = useRef<number>(0);
   const activeRevRef = useRef<number>(0);
-  const inFlightAskRef = useRef<boolean>(false);
+  const inFlightAskTasksRef = useRef<Record<string, boolean>>({});
+  const inFlightSaveTasksRef = useRef<Record<string, boolean>>({});
+  const inFlightPasteTasksRef = useRef<Record<string, boolean>>({});
+  const inFlightCreateRef = useRef<boolean>(false);
   const inFlightExportRef = useRef<boolean>(false);
   const pendingTurnsRef = useRef<Record<string, PendingTurnRecord>>({});
   const pollTimerRef = useRef<ReturnType<typeof globalThis.setTimeout> | null>(null);
 
-  const activeComposerKey = activeTask?.id || BLANK_COMPOSER_KEY;
-  const composerText = composerByTask[activeComposerKey] ?? '';
+  const activeScopeKey = activeTask?.id || BLANK_COMPOSER_KEY;
+  const composerText = composerByTask[activeScopeKey] ?? '';
+  const dirtyDraft = useMemo(
+    () => (activeTask ? dirtyDraftByTask[activeTask.id] || {} : {}),
+    [activeTask, dirtyDraftByTask],
+  );
+  const pasteDraft = useMemo(
+    () => (activeTask ? pasteDraftByTask[activeTask.id] || makeDefaultPasteDraft() : makeDefaultPasteDraft()),
+    [activeTask, pasteDraftByTask],
+  );
+  const turnAuth = useMemo(() => {
+    const existing = turnAuthByTask[activeScopeKey];
+    if (existing) return existing;
+    return makeDefaultAuth(!activeTask || activeTask.context.kind === 'query');
+  }, [activeScopeKey, activeTask, turnAuthByTask]);
+  const lastError = errorByTask[activeScopeKey] ?? null;
+  const activeUnconfirmedTurn = activeTask ? unconfirmedTurnsByTask[activeTask.id] ?? null : null;
+  const savingDraft = Boolean(activeTask && savingDraftByTask[activeTask.id]);
+  const pastingMaterial = Boolean(activeTask && pastingByTask[activeTask.id]);
+  const submittingAsk = Boolean(submittingAskByTask[activeScopeKey]);
 
   const queryEvidenceOpen = Boolean(activeTask && evidenceOpenByTask[activeTask.id]);
 
-  const openQueryEvidence = useCallback((refCode?: string | null) => {
+  // Scoped state helpers
+  const setTaskError = useCallback((scopeKey: string, err: SwaTaskError | null) => {
+    setErrorByTask((prev) => {
+      if (!err) {
+        if (!prev[scopeKey]) return prev;
+        const next = { ...prev };
+        delete next[scopeKey];
+        return next;
+      }
+      return { ...prev, [scopeKey]: err };
+    });
+  }, []);
+
+  const clearLastError = useCallback(() => {
+    const key = activeTaskIdRef.current || BLANK_COMPOSER_KEY;
+    setTaskError(key, null);
+  }, [setTaskError]);
+
+  const setTurnAuthForKey = useCallback((key: string, nextAuth: SwaTurnAuth) => {
+    const next = { ...turnAuthByTaskRef.current, [key]: nextAuth };
+    turnAuthByTaskRef.current = next;
+    setTurnAuthByTask(next);
+  }, []);
+
+  const resetAuthToReadOnlyForKey = useCallback((key: string, publicSearch?: boolean) => {
+    const cur = turnAuthByTaskRef.current[key];
+    const nextAuth: SwaTurnAuth = {
+      publicSearch: publicSearch !== undefined ? publicSearch : (cur?.publicSearch ?? true),
+      allowDraft: false,
+      draftFields: [],
+      allowExport: false,
+    };
+    const next = { ...turnAuthByTaskRef.current, [key]: nextAuth };
+    turnAuthByTaskRef.current = next;
+    setTurnAuthByTask(next);
+  }, []);
+
+  const setTurnAuth: React.Dispatch<React.SetStateAction<SwaTurnAuth>> = useCallback(
+    (updater) => {
+      // Issue 01 FIX: Freeze authorization edits while switching to another task!
+      if (switchingToTaskIdRef.current) return;
+      const key = activeTaskIdRef.current || BLANK_COMPOSER_KEY;
+      const curTask = activeTaskRef.current;
+      const base =
+        turnAuthByTaskRef.current[key] || makeDefaultAuth(!curTask || curTask.context.kind === 'query');
+      const resolved = typeof updater === 'function' ? updater(base) : updater;
+      const next = { ...turnAuthByTaskRef.current, [key]: resolved };
+      turnAuthByTaskRef.current = next;
+      setTurnAuthByTask(next);
+    },
+    [],
+  );
+
+  const openQueryEvidence = useCallback((refCode?: string | null, turnId?: string | null) => {
     const tid = activeTaskIdRef.current;
     if (!tid) return;
     evidenceTouchedByUserRef.current[tid] = true;
     setEvidenceOpenByTask((prev) => ({ ...prev, [tid]: true }));
     if (refCode) setFocusedRefCode(refCode);
+    if (turnId !== undefined) setFocusedTurnId(turnId);
   }, []);
 
   const closeQueryEvidence = useCallback(() => {
@@ -339,16 +500,15 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   const setComposerTextForKey = useCallback((key: string, value: string) => {
-    setComposerByTask((prev) => {
-      if ((prev[key] ?? '') === value) return prev;
-      const next = { ...prev, [key]: value };
-      composerByTaskRef.current = next;
-      return next;
-    });
+    if ((composerByTaskRef.current[key] ?? '') === value) return;
+    const next = { ...composerByTaskRef.current, [key]: value };
+    composerByTaskRef.current = next;
+    setComposerByTask(next);
   }, []);
 
   const setComposerText = useCallback(
     (value: string) => {
+      if (switchingToTaskIdRef.current) return;
       const key = activeTaskIdRef.current || BLANK_COMPOSER_KEY;
       setComposerTextForKey(key, value);
     },
@@ -375,20 +535,57 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, []);
 
+  const hasDirtyDraftForTask = useCallback((task: Task | null): boolean => {
+    if (!task) return false;
+    const d = dirtyDraftByTaskRef.current[task.id];
+    if (!d) return false;
+    return SWA_FIELDS.some((f) => d[f] !== undefined && d[f] !== task.draft[f]);
+  }, []);
+
+  const hasUnsavedPasteForTaskId = useCallback((taskId: string | null): boolean => {
+    if (!taskId) return false;
+    const p = pasteDraftByTaskRef.current[taskId];
+    return Boolean(p && p.text.trim().length > 0);
+  }, []);
+
   const hasDirtyDraft = useMemo(() => {
     if (!activeTask) return false;
-    return SWA_FIELDS.some(
-      (f) => dirtyDraft[f] !== undefined && dirtyDraft[f] !== activeTask.draft[f],
-    );
-  }, [activeTask, dirtyDraft]);
+    const d = dirtyDraftByTask[activeTask.id];
+    if (!d) return false;
+    return SWA_FIELDS.some((f) => d[f] !== undefined && d[f] !== activeTask.draft[f]);
+  }, [activeTask, dirtyDraftByTask]);
+
+  const hasUnsavedPaste = useMemo(() => {
+    if (!activeTask) return false;
+    const p = pasteDraftByTask[activeTask.id];
+    return Boolean(p && p.text.trim().length > 0);
+  }, [activeTask, pasteDraftByTask]);
+
+  const handleApiErrorForScope = useCallback(
+    (scopeKey: string, err: unknown): SwaClientError => {
+      if (err instanceof SwaClientError) {
+        setTaskError(scopeKey, {
+          message: err.message,
+          status: err.status,
+          code: err.code,
+          isRevConflict: err.status === 409 || err.code === 'REV_CONFLICT',
+        });
+        return err;
+      }
+      const msg = err instanceof Error ? err.message : String(err);
+      setTaskError(scopeKey, { message: msg });
+      return new SwaClientError(msg);
+    },
+    [setTaskError],
+  );
 
   /**
-   * 10-cut-check FIX: Reconcile any unconfirmed `client_turn_id` against freshly synced server messages.
+   * 10-cut-check & Issue 03 FIX: Reconcile any unconfirmed `client_turn_id` strictly against `task.id`.
    */
   const reconcileAcceptedTurn = useCallback(
-    (task: Task) => {
+    (task: Task): boolean => {
       const pending = pendingTurnsRef.current[task.id];
-      if (!pending) return;
+      if (!pending) return false;
 
       const currentText = composerByTaskRef.current[pending.composerKeyAtSubmit] ?? '';
       const check = evaluatePendingTurnReconciliation({
@@ -397,10 +594,10 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         currentComposerText: currentText,
       });
 
-      if (!check.accepted) return;
+      if (!check.accepted) return false;
 
       delete pendingTurnsRef.current[task.id];
-      setUnconfirmedTurnTaskIds((prev) => {
+      setUnconfirmedTurnsByTask((prev) => {
         if (!prev[task.id]) return prev;
         const next = { ...prev };
         delete next[task.id];
@@ -414,29 +611,32 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       if (pending.composerKeyAtSubmit !== task.id) {
         const taskKeyText = composerByTaskRef.current[task.id] ?? '';
-        if (taskKeyText.trim() === pending.submittedText.trim()) {
-          setComposerTextForKey(task.id, '');
+        const stripped = stripSubmittedPrefixFromComposer(taskKeyText, pending.submittedText);
+        if (stripped !== null) {
+          setComposerTextForKey(task.id, stripped);
         }
       }
-      if (check.shouldResetAuth && activeTaskIdRef.current === task.id) {
-        setTurnAuth((prev) => ({
-          publicSearch: prev.publicSearch,
-          allowDraft: false,
-          draftFields: [],
-          allowExport: false,
-        }));
-        setLastError((prev) =>
-          prev && (prev.status === 0 || prev.code === 'NETWORK_ERROR' || prev.code === 'TIMEOUT')
-            ? null
-            : prev,
-        );
+      if (check.shouldResetAuth) {
+        resetAuthToReadOnlyForKey(task.id);
+        setErrorByTask((prev) => {
+          const curErr = prev[task.id];
+          if (
+            curErr &&
+            (curErr.status === 0 || curErr.code === 'NETWORK_ERROR' || curErr.code === 'TIMEOUT')
+          ) {
+            const next = { ...prev };
+            delete next[task.id];
+            return next;
+          }
+          return prev;
+        });
       }
+      return true;
     },
-    [setComposerTextForKey],
+    [resetAuthToReadOnlyForKey, setComposerTextForKey],
   );
 
   const updateDerivedTaskSignals = useCallback((t: Task) => {
-    // Derive local summary ONLY from already-loaded first user message for generic titles (never batch-fetch!)
     if (GENERIC_TASK_NAMES.has(t.name.trim())) {
       const firstUser = t.messages.find((m) => m.role === 'user' && m.text.trim());
       if (firstUser) {
@@ -448,18 +648,17 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     }
 
-    // For query compare results with >=2 verifiable versions: auto-open evidence ONCE if user hasn't manually adjusted!
+    // Issue 08 FIX: ONLY auto-open compare when the latest assistant message itself is a valid same-document compare turn!
     if (t.context.kind === 'query' && !evidenceTouchedByUserRef.current[t.id]) {
       const latestAssistant = [...t.messages].reverse().find((m) => m.role === 'assistant');
       if (
-        latestAssistant?.result?.kind === 'compare' &&
+        latestAssistant &&
         autoOpenedCompareTurnRef.current[t.id] !== latestAssistant.client_turn_id
       ) {
-        const validVersions = new Set(
-          t.refs.filter((r) => r.valid && r.version.trim()).map((r) => r.version),
-        );
-        if (validVersions.size >= 2) {
+        const cmp = evaluateCompareEvidence(t, latestAssistant.client_turn_id);
+        if (cmp.isValidCompare) {
           autoOpenedCompareTurnRef.current[t.id] = latestAssistant.client_turn_id;
+          setFocusedTurnId(latestAssistant.client_turn_id);
           setEvidenceOpenByTask((prev) => ({ ...prev, [t.id]: true }));
         }
       }
@@ -467,7 +666,7 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   /**
-   * Apply incoming server State safely (preserving 10-late & 10-cut-check guards!).
+   * Apply incoming server State safely with 10-late, rev monotonicity, and actual-switch auth reset!
    */
   const applyServerState = useCallback(
     (
@@ -482,6 +681,11 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setTasks(incoming.tasks || []);
       if (incoming.library) {
         setLibrary(incoming.library);
+      }
+
+      // Always reconcile pending turn for incoming.task.id even if user already switched away!
+      if (incoming.task) {
+        reconcileAcceptedTurn(incoming.task);
       }
 
       if (opts?.expectedSelectionSeq !== undefined) {
@@ -499,23 +703,35 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       if (!incoming.task) {
         if (opts?.selectIfReturned) {
+          activeTaskRef.current = null;
           activeTaskIdRef.current = null;
           desiredTaskIdRef.current = null;
           activeRevRef.current = 0;
           setActiveTask(null);
+          setFocusedRefCode(null);
+          setFocusedTurnId(null);
           writeTaskIdToUrl(null);
         }
         return;
       }
 
       const t = incoming.task;
+      const prevTaskId = activeTaskIdRef.current;
+
       if (opts?.selectIfReturned) {
+        const changedTask = prevTaskId !== t.id;
+        activeTaskRef.current = t;
         activeTaskIdRef.current = t.id;
         desiredTaskIdRef.current = t.id;
         activeRevRef.current = t.rev;
+        if (changedTask) {
+          // Issue 01 FIX: Guarantee newly arrived target task starts with clean read-only authorization!
+          resetAuthToReadOnlyForKey(t.id, t.context.kind === 'query');
+          setFocusedRefCode(null);
+          setFocusedTurnId(null);
+        }
         setActiveTask(t);
         writeTaskIdToUrl(t.id);
-        reconcileAcceptedTurn(t);
         updateDerivedTaskSignals(t);
         return;
       }
@@ -534,18 +750,18 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return;
       }
 
+      activeTaskRef.current = t;
       activeTaskIdRef.current = t.id;
       desiredTaskIdRef.current = t.id;
       activeRevRef.current = t.rev;
       setActiveTask(t);
       writeTaskIdToUrl(t.id);
-      reconcileAcceptedTurn(t);
       updateDerivedTaskSignals(t);
     },
-    [reconcileAcceptedTurn, updateDerivedTaskSignals],
+    [reconcileAcceptedTurn, resetAuthToReadOnlyForKey, updateDerivedTaskSignals],
   );
 
-  // Initialize transport: live HTTP directly in live builds; dynamic fixture import ONLY in fixture builds!
+  // Initialize transport
   useEffect(() => {
     let cancelled = false;
     if (isLiveBuild) {
@@ -567,21 +783,6 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       cancelled = true;
     };
   }, [isLiveBuild]);
-
-  const handleApiError = useCallback((err: unknown) => {
-    if (err instanceof SwaClientError) {
-      setLastError({
-        message: err.message,
-        status: err.status,
-        code: err.code,
-        isRevConflict: err.status === 409 || err.code === 'REV_CONFLICT',
-      });
-      return err;
-    }
-    const msg = err instanceof Error ? err.message : String(err);
-    setLastError({ message: msg });
-    return new SwaClientError(msg);
-  }, []);
 
   const refreshCapabilitiesAndState = useCallback(async () => {
     const tr = transportRef.current;
@@ -615,7 +816,7 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         expectedSelectionSeq: mySeq,
         expectedTaskId: requestedTaskId,
       });
-      setLastError(null);
+      setTaskError(requestedTaskId || BLANK_COMPOSER_KEY, null);
     } catch (err) {
       const e = err instanceof SwaClientError ? err : new SwaClientError(String(err));
       setConnection({
@@ -626,14 +827,14 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } finally {
       setRestoringUrlTask(false);
     }
-  }, [applyServerState, isLiveBuild]);
+  }, [applyServerState, isLiveBuild, setTaskError]);
 
   useEffect(() => {
     if (!fixtureReady) return;
     void refreshCapabilitiesAndState();
   }, [fixtureReady, refreshCapabilitiesAndState]);
 
-  // Single active poller (1000ms) while `activeTask?.busy === true`
+  // Single active poller while `activeTask?.busy === true`
   useEffect(() => {
     clearPoller();
     if (!activeTask?.busy || !transportRef.current) return;
@@ -669,7 +870,7 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       } catch (err) {
         if (!alive || selectionSeqRef.current !== capturedSeq) return;
-        handleApiError(err);
+        handleApiErrorForScope(targetId, err);
         pollTimerRef.current = globalThis.setTimeout(tick, 1500);
       }
     };
@@ -679,35 +880,62 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       alive = false;
       clearPoller();
     };
-  }, [activeTask?.id, activeTask?.busy, applyServerState, clearPoller, handleApiError]);
+  }, [activeTask?.id, activeTask?.busy, applyServerState, clearPoller, handleApiErrorForScope]);
 
   const selectTask = useCallback(
     async (taskId: string | null) => {
-      if (taskId === activeTaskIdRef.current && taskId === desiredTaskIdRef.current) {
+      // Settled same-task click is a no-op; clicking back to currently displayed task while another switch is in-flight MUST cancel the slow switch (10-late + Issue 01)!
+      if (
+        taskId === activeTaskIdRef.current &&
+        taskId === desiredTaskIdRef.current &&
+        switchingToTaskIdRef.current === null
+      ) {
         return;
       }
       clearPoller();
       const mySeq = ++selectionSeqRef.current;
-      const switchingTask = taskId !== activeTaskIdRef.current || taskId !== desiredTaskIdRef.current;
       desiredTaskIdRef.current = taskId;
 
-      if (switchingTask) {
-        setTurnAuth(DEFAULT_AUTH);
-        setDirtyDraft({});
-        setFocusedRefCode(null);
-        setLastError(null);
-      }
       if (!taskId) {
+        switchingToTaskIdRef.current = null;
+        setSwitchingToTaskId(null);
+        activeTaskRef.current = null;
         activeTaskIdRef.current = null;
         activeRevRef.current = 0;
         setActiveTask(null);
+        setFocusedRefCode(null);
+        setFocusedTurnId(null);
+        resetAuthToReadOnlyForKey(BLANK_COMPOSER_KEY, true);
         writeTaskIdToUrl(null);
         return;
       }
+
+      // If clicking back to the ALREADY-LOADED current task (e.g., A -> B(slow) -> A):
+      // Immediately unfreeze A and supersede B's in-flight request!
+      if (taskId === activeTaskIdRef.current && activeTaskRef.current?.id === taskId) {
+        switchingToTaskIdRef.current = null;
+        setSwitchingToTaskId(null);
+        setTaskError(taskId, null);
+      } else {
+        // Issue 01 FIX: Freeze outgoing task writes while target task loads!
+        switchingToTaskIdRef.current = taskId;
+        setSwitchingToTaskId(taskId);
+      }
+
       const tr = transportRef.current;
-      if (!tr) return;
+      if (!tr) {
+        switchingToTaskIdRef.current = null;
+        setSwitchingToTaskId(null);
+        return;
+      }
       try {
         const st = await tr.getState(taskId);
+        if (mySeq !== selectionSeqRef.current) {
+          return;
+        }
+        switchingToTaskIdRef.current = null;
+        setSwitchingToTaskId(null);
+        setTaskError(taskId, null);
         applyServerState(st, {
           selectIfReturned: true,
           forceAcceptRev: true,
@@ -716,22 +944,27 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         });
       } catch (err) {
         if (mySeq === selectionSeqRef.current) {
-          handleApiError(err);
+          // Issue 01 FIX: Target load failed -> restore desiredTaskId to the still-displayed original task and unfreeze it!
+          const fallbackId = activeTaskIdRef.current;
+          desiredTaskIdRef.current = fallbackId;
+          switchingToTaskIdRef.current = null;
+          setSwitchingToTaskId(null);
+          handleApiErrorForScope(fallbackId || BLANK_COMPOSER_KEY, err);
         }
       }
     },
-    [applyServerState, clearPoller, handleApiError],
+    [applyServerState, clearPoller, handleApiErrorForScope, resetAuthToReadOnlyForKey, setTaskError],
   );
 
   const startBlankQuery = useCallback(() => {
-    const cur = activeTask;
-    // Reuse an already-empty query task without creating a duplicate or wiping other tasks!
+    const cur = activeTaskRef.current;
     if (cur && cur.context.kind === 'query' && cur.messages.length === 0) {
       return;
     }
     setComposerTextForKey(BLANK_COMPOSER_KEY, '');
+    setTaskError(BLANK_COMPOSER_KEY, null);
     void selectTask(null);
-  }, [activeTask, selectTask, setComposerTextForKey]);
+  }, [selectTask, setComposerTextForKey, setTaskError]);
 
   const createNewTask = useCallback(
     async (params: {
@@ -740,30 +973,29 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       initialComposerText?: string;
     }): Promise<Task | null> => {
       const tr = transportRef.current;
-      if (!tr) return null;
+      // Issue 06 FIX: Synchronous mutex prevents double-click duplicate POST /new!
+      if (!tr || inFlightCreateRef.current || switchingToTaskIdRef.current) return null;
+      inFlightCreateRef.current = true;
+      setCreatingTask(true);
       clearPoller();
+      const originErrorKey = activeTaskIdRef.current || BLANK_COMPOSER_KEY;
       const mySeq = ++selectionSeqRef.current;
-      setLastError(null);
+      setTaskError(originErrorKey, null);
       try {
         const st = await tr.createTask({ name: params.name, context: params.context });
         if (mySeq !== selectionSeqRef.current) {
           setTasks(st.tasks || []);
-          return st.task;
+          return null;
         }
         const createdId = st.task?.id ?? null;
         desiredTaskIdRef.current = createdId;
         if (createdId) {
-          // 08-switch FIX: New task starts cleanly empty (or with explicit preset strictly scoped to THIS new task!)
+          // 08-switch: New task starts cleanly empty (or with explicit preset strictly scoped to THIS new task)
           setComposerTextForKey(createdId, params.initialComposerText || '');
+          setTurnAuthForKey(createdId, makeDefaultAuth(params.context.kind === 'query'));
         }
-        setTurnAuth({
-          publicSearch: params.context.kind === 'query',
-          allowDraft: false,
-          draftFields: [],
-          allowExport: false,
-        });
-        setDirtyDraft({});
         setFocusedRefCode(null);
+        setFocusedTurnId(null);
         applyServerState(st, {
           selectIfReturned: true,
           forceAcceptRev: true,
@@ -773,12 +1005,22 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return st.task;
       } catch (err) {
         if (mySeq === selectionSeqRef.current) {
-          handleApiError(err);
+          handleApiErrorForScope(originErrorKey, err);
         }
         return null;
+      } finally {
+        inFlightCreateRef.current = false;
+        setCreatingTask(false);
       }
     },
-    [applyServerState, clearPoller, handleApiError, setComposerTextForKey],
+    [
+      applyServerState,
+      clearPoller,
+      handleApiErrorForScope,
+      setComposerTextForKey,
+      setTaskError,
+      setTurnAuthForKey,
+    ],
   );
 
   const refreshActiveTask = useCallback(
@@ -786,7 +1028,7 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const tr = transportRef.current;
       const tid = activeTaskIdRef.current;
       const capturedSeq = selectionSeqRef.current;
-      if (!tr) return;
+      if (!tr || switchingToTaskIdRef.current) return;
       try {
         const st = await tr.getState(tid);
         applyServerState(st, {
@@ -796,16 +1038,83 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           expectedTaskId: tid,
         });
         if (capturedSeq === selectionSeqRef.current) {
-          setLastError(null);
+          setTaskError(tid || BLANK_COMPOSER_KEY, null);
         }
       } catch (err) {
         if (capturedSeq === selectionSeqRef.current) {
-          handleApiError(err);
+          handleApiErrorForScope(tid || BLANK_COMPOSER_KEY, err);
         }
       }
     },
-    [applyServerState, handleApiError],
+    [applyServerState, handleApiErrorForScope, setTaskError],
   );
+
+  /**
+   * Issue 03 FIX: Explicitly verify receipt of an unconfirmed turn strictly on `origTaskId`.
+   * - Never assumes a single "not seen" means rejected!
+   * - If network fails again, stays retryable (no deadlock).
+   * - If seen on server, reconciles cleanly (strips sent prefix, keeps follow-up, auth already read-only).
+   */
+  const verifyUnconfirmedTurn = useCallback(async () => {
+    const tr = transportRef.current;
+    const origTaskId = activeTaskIdRef.current;
+    if (!tr || !origTaskId || switchingToTaskIdRef.current) return;
+    const pending = pendingTurnsRef.current[origTaskId];
+    if (!pending) return;
+
+    const capturedSeq = selectionSeqRef.current;
+    setUnconfirmedTurnsByTask((prev) =>
+      prev[origTaskId] ? { ...prev, [origTaskId]: { ...prev[origTaskId], checking: true } } : prev,
+    );
+    try {
+      const st = await tr.getState(origTaskId);
+      const accepted = st.task ? reconcileAcceptedTurn(st.task) : false;
+      applyServerState(st, {
+        selectIfReturned: false,
+        forceAcceptRev: true,
+        expectedSelectionSeq: capturedSeq,
+        expectedTaskId: origTaskId,
+      });
+      if (!accepted && pendingTurnsRef.current[origTaskId]) {
+        // Server responded 200 but did NOT show client_turn_id yet: DO NOT silently assume rejected!
+        setUnconfirmedTurnsByTask((prev) =>
+          prev[origTaskId]
+            ? {
+                ...prev,
+                [origTaskId]: {
+                  ...prev[origTaskId],
+                  checking: false,
+                  status: 'not_found_after_check',
+                  lastCheckedAt: new Date().toISOString(),
+                },
+              }
+            : prev,
+        );
+      }
+    } catch (err) {
+      handleApiErrorForScope(origTaskId, err);
+      setUnconfirmedTurnsByTask((prev) =>
+        prev[origTaskId] ? { ...prev, [origTaskId]: { ...prev[origTaskId], checking: false } } : prev,
+      );
+    }
+  }, [applyServerState, handleApiErrorForScope, reconcileAcceptedTurn]);
+
+  /**
+   * Issue 03 FIX: Explicit user-confirmed unlock ONLY after checking receipt, forcibly resetting auth to read-only.
+   */
+  const abandonUnconfirmedTurnAndUnlock = useCallback(() => {
+    const origTaskId = activeTaskIdRef.current;
+    if (!origTaskId) return;
+    delete pendingTurnsRef.current[origTaskId];
+    setUnconfirmedTurnsByTask((prev) => {
+      if (!prev[origTaskId]) return prev;
+      const next = { ...prev };
+      delete next[origTaskId];
+      return next;
+    });
+    resetAuthToReadOnlyForKey(origTaskId);
+    setTaskError(origTaskId, null);
+  }, [resetAuthToReadOnlyForKey, setTaskError]);
 
   const submitAsk = useCallback(
     async (opts?: {
@@ -814,182 +1123,292 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       forceReadOnly?: boolean;
     }): Promise<boolean> => {
       const tr = transportRef.current;
-      if (!tr) return false;
-      if (inFlightAskRef.current) return false;
+      // Issue 01 FIX: Never submit while switching to another task!
+      if (!tr || switchingToTaskIdRef.current) return false;
 
-      const currentKey = activeTaskIdRef.current || BLANK_COMPOSER_KEY;
-      const currentDraftText = composerByTaskRef.current[currentKey] ?? '';
-      const q = (opts?.overrideQuestion ?? currentDraftText).trim();
-      if (!q) return false;
+      const curActive = activeTaskRef.current;
+      const origScopeKey = curActive ? curActive.id : BLANK_COMPOSER_KEY;
 
-      inFlightAskRef.current = true;
-      setSubmittingAsk(true);
-      setLastError(null);
+      // Issue 01 FIX: Verify task identity matches desired target
+      if (curActive && (curActive.id !== activeTaskIdRef.current || curActive.id !== desiredTaskIdRef.current)) {
+        return false;
+      }
+
+      // Issue 03 FIX: HARD-LOCK ALL sends on a task with an unconfirmed pending turn!
+      if (curActive && pendingTurnsRef.current[curActive.id]) {
+        setTaskError(curActive.id, {
+          message: '当前任务上一轮提问尚未确认服务端收件，已锁定发送；请先点击「核对收件状态」。',
+        });
+        return false;
+      }
+
+      // Prevent duplicate concurrent submissions on the same task/blank scope
+      if (inFlightAskTasksRef.current[origScopeKey]) return false;
+
+      const snapshotRaw = composerByTaskRef.current[origScopeKey] ?? '';
+      const submittedText = (opts?.overrideQuestion ?? snapshotRaw).trim();
+      if (!submittedText) return false;
+
+      // Capture exact per-task auth snapshot BEFORE any async boundary (Issues 01 & 03)
+      const capturedAuth: SwaTurnAuth =
+        turnAuthByTaskRef.current[origScopeKey] ||
+        makeDefaultAuth(!curActive || curActive.context.kind === 'query');
+
+      const submitSelectionSeq = selectionSeqRef.current;
+      inFlightAskTasksRef.current[origScopeKey] = true;
+      setSubmittingAskByTask((prev) => ({ ...prev, [origScopeKey]: true }));
+      setTaskError(origScopeKey, null);
+
+      let targetTask: Task | null = curActive;
+      let targetTaskId: string | null = curActive?.id ?? null;
+      let composerKeyAtSubmit = origScopeKey;
+      let capturedSeqForAsk = submitSelectionSeq;
 
       try {
-        let targetTask = activeTask;
-        let composerKeyAtSubmit = currentKey;
-        // Reuse existing empty task of same kind, or auto-create ONCE when on blank state!
+        // Issue 05 FIX: Auto-create from blank query without losing continued typing OR hijacking if user switched!
         if (!targetTask) {
-          const mySeq = ++selectionSeqRef.current;
-          const ctx: Context = opts?.autoCreateContext || {
-            kind: 'query',
-            enterprise_id: null,
-            case_id: null,
-            item_id: null,
-            condition_version: null,
-          };
-          const created = await tr.createTask({
-            name: q.slice(0, 18) + (q.length > 18 ? '…' : ''),
-            context: ctx,
-          });
+          if (inFlightCreateRef.current) return false;
+          inFlightCreateRef.current = true;
+          setCreatingTask(true);
+          let created: State;
+          try {
+            const ctx: Context = opts?.autoCreateContext || {
+              kind: 'query',
+              enterprise_id: null,
+              case_id: null,
+              item_id: null,
+              condition_version: null,
+            };
+            created = await tr.createTask({
+              name: submittedText.slice(0, 18) + (submittedText.length > 18 ? '…' : ''),
+              context: ctx,
+            });
+          } finally {
+            inFlightCreateRef.current = false;
+            setCreatingTask(false);
+          }
+
+          // Issue 05 FIX: If user navigated elsewhere while POST /new was in-flight, DO NOT hijack selection!
+          if (selectionSeqRef.current !== submitSelectionSeq || desiredTaskIdRef.current !== null) {
+            setTasks(created.tasks || []);
+            return false;
+          }
+
           const createdId = created.task?.id ?? null;
-          if (createdId && opts?.overrideQuestion === undefined) {
-            // Migrate draft from __blank__ to createdId so any ask failure keeps user's typed text visible!
-            setComposerTextForKey(createdId, currentDraftText);
+          if (!createdId || !created.task) {
+            throw new SwaClientError('无法建立会话任务，请检查服务连接。');
+          }
+
+          // Issue 05 FIX: Migrate LIVE blank composer text (preserving characters typed during slow /new!)
+          if (opts?.overrideQuestion === undefined) {
+            const liveBlankText = composerByTaskRef.current[BLANK_COMPOSER_KEY] ?? '';
+            setComposerTextForKey(createdId, liveBlankText);
             setComposerTextForKey(BLANK_COMPOSER_KEY, '');
             composerKeyAtSubmit = createdId;
           }
+
+          const newSeq = ++selectionSeqRef.current;
+          capturedSeqForAsk = newSeq;
           desiredTaskIdRef.current = createdId;
           applyServerState(created, {
             selectIfReturned: true,
             forceAcceptRev: true,
-            expectedSelectionSeq: mySeq,
+            expectedSelectionSeq: newSeq,
             expectedTaskId: createdId,
           });
           targetTask = created.task;
+          targetTaskId = createdId;
+          inFlightAskTasksRef.current[createdId] = true;
+          setSubmittingAskByTask((prev) => ({ ...prev, [createdId]: true }));
         }
-        if (!targetTask) {
+
+        if (!targetTask || !targetTaskId) {
           throw new SwaClientError('无法建立会话任务，请检查服务连接。');
         }
 
         const isQueryOnly = targetTask.context.kind === 'query' || Boolean(opts?.forceReadOnly);
         const turnId = generateClientTurnId();
 
-        pendingTurnsRef.current[targetTask.id] = {
-          taskId: targetTask.id,
+        pendingTurnsRef.current[targetTaskId] = {
+          taskId: targetTaskId,
           clientTurnId: turnId,
-          submittedText: q,
+          submittedText,
           composerKeyAtSubmit:
             opts?.overrideQuestion === undefined ? composerKeyAtSubmit : '__override__',
         };
 
         const payload: Ask = {
-          task: targetTask.id,
+          task: targetTaskId,
           rev: targetTask.rev,
           client_turn_id: turnId,
-          question: q,
+          question: submittedText,
           model: 'local',
-          public: turnAuth.publicSearch,
-          allow_draft: isQueryOnly ? false : turnAuth.allowDraft,
-          draft_fields: isQueryOnly || !turnAuth.allowDraft ? [] : [...turnAuth.draftFields],
-          allow_export: isQueryOnly ? false : turnAuth.allowExport,
+          public: capturedAuth.publicSearch,
+          allow_draft: isQueryOnly ? false : capturedAuth.allowDraft,
+          draft_fields:
+            isQueryOnly || !capturedAuth.allowDraft ? [] : [...capturedAuth.draftFields],
+          allow_export: isQueryOnly ? false : capturedAuth.allowExport,
         };
 
-        const capturedSeq = selectionSeqRef.current;
         const nextState = await tr.ask(payload);
+
+        // Apply state strictly guarded by original taskId & selectionSeq
         applyServerState(nextState, {
-          expectedSelectionSeq: capturedSeq,
-          expectedTaskId: targetTask.id,
+          expectedSelectionSeq: capturedSeqForAsk,
+          expectedTaskId: targetTaskId,
         });
 
-        const latestDraft = composerByTaskRef.current[composerKeyAtSubmit] ?? '';
-        const pendingRec = pendingTurnsRef.current[targetTask.id];
-        delete pendingTurnsRef.current[targetTask.id];
-        setUnconfirmedTurnTaskIds((prev) => {
-          if (!prev[targetTask!.id]) return prev;
+        // Clean pending turn & strip ONLY submittedText prefix from LIVE composer text (preserving continued typing!)
+        delete pendingTurnsRef.current[targetTaskId];
+        setUnconfirmedTurnsByTask((prev) => {
+          if (!prev[targetTaskId!]) return prev;
           const next = { ...prev };
-          delete next[targetTask!.id];
+          delete next[targetTaskId!];
           return next;
         });
-        if (opts?.overrideQuestion === undefined && pendingRec) {
-          const sameOrPrefix = latestDraft.trim();
-          if (sameOrPrefix === q) {
-            setComposerTextForKey(composerKeyAtSubmit, '');
-          } else if (sameOrPrefix.startsWith(q)) {
-            setComposerTextForKey(composerKeyAtSubmit, sameOrPrefix.slice(q.length).trimStart());
+
+        if (opts?.overrideQuestion === undefined) {
+          const liveText = composerByTaskRef.current[composerKeyAtSubmit] ?? '';
+          const stripped = stripSubmittedPrefixFromComposer(liveText, submittedText);
+          if (stripped !== null) {
+            setComposerTextForKey(composerKeyAtSubmit, stripped);
           }
         }
-        if (activeTaskIdRef.current === targetTask.id) {
-          setTurnAuth((prev) => ({
-            publicSearch: prev.publicSearch,
-            allowDraft: false,
-            draftFields: [],
-            allowExport: false,
-          }));
-        }
+        resetAuthToReadOnlyForKey(targetTaskId, capturedAuth.publicSearch);
         return true;
       } catch (err) {
-        const e = handleApiError(err);
-        const tid = activeTaskIdRef.current;
-        const capturedSeq = selectionSeqRef.current;
-        if (e.isNetworkOrTimeout && tid) {
-          setUnconfirmedTurnTaskIds((prev) => ({ ...prev, [tid]: true }));
+        const errScope = targetTaskId || origScopeKey;
+        const e = handleApiErrorForScope(errScope, err);
+
+        // Issue 03 FIX: Always reconcile against ORIGINAL `targetTaskId` — NEVER `activeTaskIdRef.current`!
+        if (e.isNetworkOrTimeout && targetTaskId) {
+          // Immediately reset one-shot authorization on origTaskId so allow_export/allow_draft can NEVER be reused!
+          resetAuthToReadOnlyForKey(targetTaskId, capturedAuth.publicSearch);
+
+          const pendingRec = pendingTurnsRef.current[targetTaskId];
+          if (pendingRec) {
+            setUnconfirmedTurnsByTask((prev) => ({
+              ...prev,
+              [targetTaskId!]: {
+                taskId: targetTaskId!,
+                clientTurnId: pendingRec.clientTurnId,
+                submittedText: pendingRec.submittedText,
+                composerKeyAtSubmit: pendingRec.composerKeyAtSubmit,
+                status: 'unknown',
+                checking: true,
+              },
+            }));
+          }
+
           try {
-            const recovered = await tr.getState(tid);
+            const recovered = await tr.getState(targetTaskId);
+            const accepted = recovered.task ? reconcileAcceptedTurn(recovered.task) : false;
             applyServerState(recovered, {
               forceAcceptRev: true,
-              expectedSelectionSeq: capturedSeq,
-              expectedTaskId: tid,
+              expectedSelectionSeq: capturedSeqForAsk,
+              expectedTaskId: targetTaskId,
             });
+            if (!accepted && pendingTurnsRef.current[targetTaskId]) {
+              setUnconfirmedTurnsByTask((prev) =>
+                prev[targetTaskId!]
+                  ? {
+                      ...prev,
+                      [targetTaskId!]: {
+                        ...prev[targetTaskId!],
+                        checking: false,
+                        status: 'not_found_after_check',
+                        lastCheckedAt: new Date().toISOString(),
+                      },
+                    }
+                  : prev,
+              );
+            }
           } catch {
-            /* preserve original error & pendingTurnsRef for later manual sync */
+            // /state check also failed -> stay in 'unknown' with checking=false so user can re-check without deadlock!
+            setUnconfirmedTurnsByTask((prev) =>
+              prev[targetTaskId!]
+                ? {
+                    ...prev,
+                    [targetTaskId!]: {
+                      ...prev[targetTaskId!],
+                      checking: false,
+                      status: 'unknown',
+                    },
+                  }
+                : prev,
+            );
           }
-        } else if (tid && !e.isNetworkOrTimeout) {
-          // Definitive server rejection (e.g. 400/403/409/503) — turn was NOT silently accepted
-          delete pendingTurnsRef.current[tid];
-          setUnconfirmedTurnTaskIds((prev) => {
-            if (!prev[tid]) return prev;
+        } else if (targetTaskId && !e.isNetworkOrTimeout) {
+          // Definitive server HTTP rejection (400/403/409/503) — turn was NOT accepted
+          delete pendingTurnsRef.current[targetTaskId];
+          setUnconfirmedTurnsByTask((prev) => {
+            if (!prev[targetTaskId!]) return prev;
             const next = { ...prev };
-            delete next[tid];
+            delete next[targetTaskId!];
             return next;
           });
         }
         return false;
       } finally {
-        inFlightAskRef.current = false;
-        setSubmittingAsk(false);
+        delete inFlightAskTasksRef.current[origScopeKey];
+        if (targetTaskId) delete inFlightAskTasksRef.current[targetTaskId];
+        setSubmittingAskByTask((prev) => {
+          const next = { ...prev };
+          delete next[origScopeKey];
+          if (targetTaskId) delete next[targetTaskId];
+          return next;
+        });
       }
     },
-    [activeTask, applyServerState, handleApiError, setComposerTextForKey, turnAuth],
+    [
+      applyServerState,
+      handleApiErrorForScope,
+      reconcileAcceptedTurn,
+      resetAuthToReadOnlyForKey,
+      setComposerTextForKey,
+      setTaskError,
+    ],
   );
 
   const stopCurrentTask = useCallback(async () => {
     const tr = transportRef.current;
-    if (!tr || !activeTask) return;
-    const tid = activeTask.id;
+    const task = activeTaskRef.current;
+    if (!tr || !task || switchingToTaskIdRef.current) return;
+    const tid = task.id;
     const capturedSeq = selectionSeqRef.current;
     setStoppingTask(true);
     try {
-      const st = await tr.stop({ task: tid, rev: activeTask.rev });
+      const st = await tr.stop({ task: tid, rev: task.rev });
       applyServerState(st, { expectedSelectionSeq: capturedSeq, expectedTaskId: tid });
       if (st.task?.busy) {
         const refreshed = await tr.getState(tid);
         applyServerState(refreshed, { expectedSelectionSeq: capturedSeq, expectedTaskId: tid });
       }
     } catch (err) {
-      handleApiError(err);
+      handleApiErrorForScope(tid, err);
     } finally {
       setStoppingTask(false);
     }
-  }, [activeTask, applyServerState, handleApiError]);
+  }, [applyServerState, handleApiErrorForScope]);
 
   const uploadFiles = useCallback(
     async (params: { category: Category; version: string; files: File[] }): Promise<boolean> => {
       const tr = transportRef.current;
-      if (!tr || !activeTask) return false;
-      const check = validateUploadBatch(params.files, activeTask.attachments.length);
+      const task = activeTaskRef.current;
+      if (!tr || !task || switchingToTaskIdRef.current) return false;
+      if (task.id !== activeTaskIdRef.current || task.id !== desiredTaskIdRef.current) return false;
+      const check = validateUploadBatch(params.files, task.attachments.length);
       if (!check.ok) {
-        setLastError({ message: check.error, status: 400 });
+        setTaskError(task.id, { message: check.error, status: 400 });
         return false;
       }
-      const tid = activeTask.id;
+      const tid = task.id;
       const capturedSeq = selectionSeqRef.current;
-      setLastError(null);
+      setTaskError(tid, null);
       try {
         const st = await tr.upload({
           task: tid,
-          rev: activeTask.rev,
+          rev: task.rev,
           category: params.category,
           version: params.version,
           files: params.files,
@@ -997,12 +1416,37 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         applyServerState(st, { expectedSelectionSeq: capturedSeq, expectedTaskId: tid });
         return true;
       } catch (err) {
-        handleApiError(err);
+        handleApiErrorForScope(tid, err);
         return false;
       }
     },
-    [activeTask, applyServerState, handleApiError],
+    [applyServerState, handleApiErrorForScope, setTaskError],
   );
+
+  // Issue 02 FIX: Per-task isolated paste draft helpers (synchronous ref sync!)
+  const updatePasteDraft = useCallback((patch: Partial<SwaPasteDraft>) => {
+    if (switchingToTaskIdRef.current) return;
+    const tid = activeTaskIdRef.current;
+    if (!tid) return;
+    const cur = pasteDraftByTaskRef.current[tid] || makeDefaultPasteDraft();
+    const next = { ...pasteDraftByTaskRef.current, [tid]: { ...cur, ...patch } };
+    pasteDraftByTaskRef.current = next;
+    setPasteDraftByTask(next);
+  }, []);
+
+  const clearPasteDraftForTaskId = useCallback((tid: string) => {
+    if (!pasteDraftByTaskRef.current[tid]) return;
+    const next = { ...pasteDraftByTaskRef.current };
+    delete next[tid];
+    pasteDraftByTaskRef.current = next;
+    setPasteDraftByTask(next);
+  }, []);
+
+  const clearPasteDraft = useCallback(() => {
+    const tid = activeTaskIdRef.current;
+    if (!tid) return;
+    clearPasteDraftForTaskId(tid);
+  }, [clearPasteDraftForTaskId]);
 
   const pasteMaterial = useCallback(
     async (params: {
@@ -1012,82 +1456,146 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       version: string;
     }): Promise<boolean> => {
       const tr = transportRef.current;
-      if (!tr || !activeTask) return false;
+      const task = activeTaskRef.current;
+      // Issue 01 & 02 FIX: Bind strictly to active task & block during switch
+      if (!tr || !task || switchingToTaskIdRef.current) return false;
+      if (task.id !== activeTaskIdRef.current || task.id !== desiredTaskIdRef.current) return false;
+      const tid = task.id;
+      if (inFlightPasteTasksRef.current[tid]) return false;
       if (!params.text.trim()) {
-        setLastError({ message: '粘贴内容不能为空。', status: 400 });
+        setTaskError(tid, { message: '粘贴内容不能为空。', status: 400 });
         return false;
       }
-      const tid = activeTask.id;
+
+      const submittedTextSnapshot = params.text;
       const capturedSeq = selectionSeqRef.current;
-      setLastError(null);
+      inFlightPasteTasksRef.current[tid] = true;
+      setPastingByTask((prev) => ({ ...prev, [tid]: true }));
+      setTaskError(tid, null);
       try {
         const st = await tr.paste({
           task: tid,
-          rev: activeTask.rev,
+          rev: task.rev,
           name: params.name,
-          text: params.text,
+          text: submittedTextSnapshot,
           category: params.category,
           version: params.version,
         });
         applyServerState(st, { expectedSelectionSeq: capturedSeq, expectedTaskId: tid });
+        // Clear paste draft strictly for `tid` synchronously ONLY if user hasn't typed different text during save!
+        const curPaste = pasteDraftByTaskRef.current[tid];
+        if (curPaste && curPaste.text === submittedTextSnapshot) {
+          const next = { ...pasteDraftByTaskRef.current };
+          delete next[tid];
+          pasteDraftByTaskRef.current = next;
+          setPasteDraftByTask(next);
+        }
         return true;
       } catch (err) {
-        handleApiError(err);
+        handleApiErrorForScope(tid, err);
         return false;
+      } finally {
+        delete inFlightPasteTasksRef.current[tid];
+        setPastingByTask((prev) => {
+          const next = { ...prev };
+          delete next[tid];
+          return next;
+        });
       }
     },
-    [activeTask, applyServerState, handleApiError],
+    [applyServerState, handleApiErrorForScope, setTaskError],
   );
 
   const fetchAttachmentParts = useCallback(
     async (attachmentId: string): Promise<SwaPartsResponse | null> => {
       const tr = transportRef.current;
-      if (!tr || !activeTask) return null;
+      const task = activeTaskRef.current;
+      if (!tr || !task || switchingToTaskIdRef.current) return null;
+      const tid = task.id;
+      const capturedSeq = selectionSeqRef.current;
       try {
-        return await tr.getParts(activeTask.id, attachmentId);
+        const res = await tr.getParts(tid, attachmentId);
+        // Issue 02 FIX: Discard late parts response if user switched away from `tid`!
+        if (activeTaskIdRef.current !== tid || selectionSeqRef.current !== capturedSeq) {
+          return null;
+        }
+        return res;
       } catch (err) {
-        handleApiError(err);
+        handleApiErrorForScope(tid, err);
         return null;
       }
     },
-    [activeTask, handleApiError],
+    [handleApiErrorForScope],
   );
 
   const removeAttachment = useCallback(
     async (attachmentId: string): Promise<boolean> => {
       const tr = transportRef.current;
-      if (!tr || !activeTask) return false;
-      const tid = activeTask.id;
+      const task = activeTaskRef.current;
+      if (!tr || !task || switchingToTaskIdRef.current) return false;
+      if (task.id !== activeTaskIdRef.current || task.id !== desiredTaskIdRef.current) return false;
+      const tid = task.id;
       const capturedSeq = selectionSeqRef.current;
-      setLastError(null);
+      setTaskError(tid, null);
       try {
         const st = await tr.removeAttachment({
           task: tid,
-          rev: activeTask.rev,
+          rev: task.rev,
           attachment: attachmentId,
         });
         applyServerState(st, { expectedSelectionSeq: capturedSeq, expectedTaskId: tid });
         return true;
       } catch (err) {
-        handleApiError(err);
+        handleApiErrorForScope(tid, err);
         return false;
       }
     },
-    [activeTask, applyServerState, handleApiError],
+    [applyServerState, handleApiErrorForScope, setTaskError],
   );
 
+  // Issue 01 & 04 FIX: Per-task dirty draft edits frozen during switch (synchronous ref sync!)
   const setDirtyDraftField = useCallback((field: Field, value: string) => {
-    setDirtyDraft((prev) => ({ ...prev, [field]: value }));
+    if (switchingToTaskIdRef.current) return;
+    const tid = activeTaskIdRef.current;
+    if (!tid) return;
+    const taskDirty = dirtyDraftByTaskRef.current[tid] || {};
+    const next = { ...dirtyDraftByTaskRef.current, [tid]: { ...taskDirty, [field]: value } };
+    dirtyDraftByTaskRef.current = next;
+    setDirtyDraftByTask(next);
+  }, []);
+
+  const clearDirtyDraftForTaskId = useCallback((tid: string) => {
+    if (!dirtyDraftByTaskRef.current[tid]) return;
+    const next = { ...dirtyDraftByTaskRef.current };
+    delete next[tid];
+    dirtyDraftByTaskRef.current = next;
+    setDirtyDraftByTask(next);
   }, []);
 
   const clearDirtyDraft = useCallback(() => {
-    setDirtyDraft({});
-  }, []);
+    const tid = activeTaskIdRef.current;
+    if (!tid) return;
+    clearDirtyDraftForTaskId(tid);
+  }, [clearDirtyDraftForTaskId]);
 
+  /**
+   * Issue 01 & 04 FIX: Snapshot-bound save!
+   * - Binds to `origTaskId`, `capturedRev`, and `submittedSnapshot`.
+   * - On success, clears ONLY fields in `dirtyDraftByTask[origTaskId]` that STILL equal `submittedSnapshot[f]`.
+   * - Any newer typing entered while `/save` was in-flight is 100% preserved!
+   * - Never clears another task's dirty draft!
+   */
   const saveDirtyDraft = useCallback(
     async (explicitDelta?: Partial<Record<Field, string>>): Promise<boolean> => {
       const tr = transportRef.current;
-      if (!tr || !activeTask) return false;
+      const task = activeTaskRef.current;
+      if (!tr || !task || switchingToTaskIdRef.current) return false;
+      if (task.id !== activeTaskIdRef.current || task.id !== desiredTaskIdRef.current) return false;
+
+      const origTaskId = task.id;
+      if (inFlightSaveTasksRef.current[origTaskId]) return false;
+
+      const taskDirtyNow = dirtyDraftByTaskRef.current[origTaskId] || {};
       const delta: Partial<Record<Field, string>> = {};
       let count = 0;
       if (explicitDelta) {
@@ -1099,130 +1607,224 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       } else {
         for (const f of SWA_FIELDS) {
-          if (dirtyDraft[f] !== undefined && dirtyDraft[f] !== activeTask.draft[f]) {
-            delta[f] = dirtyDraft[f];
+          if (taskDirtyNow[f] !== undefined && taskDirtyNow[f] !== task.draft[f]) {
+            delta[f] = taskDirtyNow[f];
             count += 1;
           }
         }
       }
       if (count === 0) return true;
-      const tid = activeTask.id;
+
+      const submittedSnapshot: Partial<Record<Field, string>> = { ...delta };
+      const capturedRev = task.rev;
       const capturedSeq = selectionSeqRef.current;
-      setSavingDraft(true);
-      setLastError(null);
+      inFlightSaveTasksRef.current[origTaskId] = true;
+      setSavingDraftByTask((prev) => ({ ...prev, [origTaskId]: true }));
+      setTaskError(origTaskId, null);
       try {
-        const st = await tr.saveDraft({ task: tid, rev: activeTask.rev, draft: delta });
-        applyServerState(st, { expectedSelectionSeq: capturedSeq, expectedTaskId: tid });
+        const st = await tr.saveDraft({ task: origTaskId, rev: capturedRev, draft: submittedSnapshot });
+        applyServerState(st, { expectedSelectionSeq: capturedSeq, expectedTaskId: origTaskId });
         if (!explicitDelta) {
-          setDirtyDraft({});
+          const latestTaskDirty = dirtyDraftByTaskRef.current[origTaskId];
+          if (latestTaskDirty) {
+            const remaining: Partial<Record<Field, string>> = {};
+            let hasRemaining = false;
+            for (const f of SWA_FIELDS) {
+              const curVal = latestTaskDirty[f];
+              if (curVal === undefined) continue;
+              // ONLY clear fields whose live value STILL matches the exact saved snapshot!
+              if (submittedSnapshot[f] !== undefined && curVal === submittedSnapshot[f]) {
+                continue;
+              }
+              remaining[f] = curVal;
+              hasRemaining = true;
+            }
+            const next = { ...dirtyDraftByTaskRef.current };
+            if (hasRemaining) {
+              next[origTaskId] = remaining;
+            } else {
+              delete next[origTaskId];
+            }
+            dirtyDraftByTaskRef.current = next;
+            setDirtyDraftByTask(next);
+          }
         }
         return true;
       } catch (err) {
-        handleApiError(err);
+        handleApiErrorForScope(origTaskId, err);
         return false;
       } finally {
-        setSavingDraft(false);
+        delete inFlightSaveTasksRef.current[origTaskId];
+        setSavingDraftByTask((prev) => {
+          const next = { ...prev };
+          delete next[origTaskId];
+          return next;
+        });
       }
     },
-    [activeTask, applyServerState, dirtyDraft, handleApiError],
+    [applyServerState, handleApiErrorForScope, setTaskError],
   );
 
-  // Unified unsaved-edit navigation guard (task switch, new query, switch entry, transfer)
+  // Unified unsaved-edit navigation guard covering BOTH dirty draft AND unsaved paste material (Issues 02 & 04)
   const requestGuardedAction = useCallback(
     (actionLabel: string, action: () => void | Promise<void>) => {
-      if (!hasDirtyDraft) {
+      const task = activeTaskRef.current;
+      const draftDirty = hasDirtyDraftForTask(task);
+      const pasteDirty = hasUnsavedPasteForTaskId(task?.id ?? null);
+      if (!draftDirty && !pasteDirty) {
         void action();
         return;
       }
+      navGuardTokenRef.current += 1;
       pendingNavActionRef.current = action;
-      setPendingNavGuard({ actionLabel });
+      setPendingNavGuard({
+        actionLabel,
+        hasDraftChanges: draftDirty,
+        hasPasteChanges: pasteDirty,
+      });
     },
-    [hasDirtyDraft],
+    [hasDirtyDraftForTask, hasUnsavedPasteForTaskId],
   );
 
   const cancelUnsavedGuard = useCallback(() => {
+    // Issue 04 FIX: Incrementing token IMMEDIATELY cancels any in-flight saveAndProceedUnsavedGuard!
+    navGuardTokenRef.current += 1;
     pendingNavActionRef.current = null;
     setPendingNavGuard(null);
   }, []);
 
   const discardAndProceedUnsavedGuard = useCallback(() => {
+    const tid = activeTaskIdRef.current;
+    // Do not discard while a save is actively in flight for this task
+    if (tid && (inFlightSaveTasksRef.current[tid] || inFlightPasteTasksRef.current[tid])) {
+      return;
+    }
     const act = pendingNavActionRef.current;
+    navGuardTokenRef.current += 1;
     pendingNavActionRef.current = null;
     setPendingNavGuard(null);
-    setDirtyDraft({});
+    if (tid) {
+      clearDirtyDraftForTaskId(tid);
+      clearPasteDraftForTaskId(tid);
+    }
     if (act) void act();
-  }, []);
+  }, [clearDirtyDraftForTaskId, clearPasteDraftForTaskId]);
 
   const saveAndProceedUnsavedGuard = useCallback(async () => {
+    const capturedToken = navGuardTokenRef.current;
+    const guardTaskId = activeTaskIdRef.current;
     const act = pendingNavActionRef.current;
-    const saved = await saveDirtyDraft();
-    if (!saved) return; // Keep guard open & stay on original task if save failed (e.g. 409)
+    if (!guardTaskId || !act) return;
+
+    // 1. Save dirty draft fields if any
+    if (hasDirtyDraftForTask(activeTaskRef.current)) {
+      const savedDraft = await saveDirtyDraft();
+      if (!savedDraft) return;
+    }
+    // Issue 04 FIX: Abort immediately if user clicked "留在当前任务" (or switched) while saving!
+    if (navGuardTokenRef.current !== capturedToken || activeTaskIdRef.current !== guardTaskId) {
+      return;
+    }
+
+    // 2. Save unsaved paste material if any (strictly to `guardTaskId`!)
+    if (hasUnsavedPasteForTaskId(guardTaskId)) {
+      const pd = pasteDraftByTaskRef.current[guardTaskId];
+      if (pd && pd.text.trim()) {
+        const savedPaste = await pasteMaterial({
+          name: pd.name.trim() || '粘贴资料.txt',
+          text: pd.text,
+          category: pd.category,
+          version: pd.version.trim() || '待核版本',
+        });
+        if (!savedPaste) return;
+      }
+    }
+    // Check cancellation AGAIN after async paste
+    if (navGuardTokenRef.current !== capturedToken || activeTaskIdRef.current !== guardTaskId) {
+      return;
+    }
+
+    // Issue 04 FIX: If user typed BRAND-NEW edits during the slow save, do NOT jump away and lose them!
+    if (hasDirtyDraftForTask(activeTaskRef.current) || hasUnsavedPasteForTaskId(guardTaskId)) {
+      navGuardTokenRef.current += 1;
+      pendingNavActionRef.current = null;
+      setPendingNavGuard(null);
+      return;
+    }
+
+    navGuardTokenRef.current += 1;
     pendingNavActionRef.current = null;
     setPendingNavGuard(null);
-    if (act) void act();
-  }, [saveDirtyDraft]);
+    void act();
+  }, [hasDirtyDraftForTask, hasUnsavedPasteForTaskId, pasteMaterial, saveDirtyDraft]);
 
   const decideProposals = useCallback(
     async (fields: Field[]): Promise<boolean> => {
       const tr = transportRef.current;
-      if (!tr || !activeTask) return false;
-      const tid = activeTask.id;
+      const task = activeTaskRef.current;
+      if (!tr || !task || switchingToTaskIdRef.current) return false;
+      if (task.id !== activeTaskIdRef.current || task.id !== desiredTaskIdRef.current) return false;
+      const tid = task.id;
       const capturedSeq = selectionSeqRef.current;
-      setLastError(null);
+      setTaskError(tid, null);
       try {
         const st = await tr.decideProposals({
           task: tid,
-          rev: activeTask.rev,
+          rev: task.rev,
           fields,
         });
         applyServerState(st, { expectedSelectionSeq: capturedSeq, expectedTaskId: tid });
         return true;
       } catch (err) {
-        handleApiError(err);
+        handleApiErrorForScope(tid, err);
         return false;
       }
     },
-    [activeTask, applyServerState, handleApiError],
+    [applyServerState, handleApiErrorForScope, setTaskError],
   );
 
   const restoreVersion = useCallback(
     async (versionNumber: number): Promise<boolean> => {
       const tr = transportRef.current;
-      if (!tr || !activeTask) return false;
-      const tid = activeTask.id;
+      const task = activeTaskRef.current;
+      if (!tr || !task || switchingToTaskIdRef.current) return false;
+      if (task.id !== activeTaskIdRef.current || task.id !== desiredTaskIdRef.current) return false;
+      const tid = task.id;
       const capturedSeq = selectionSeqRef.current;
-      setLastError(null);
+      setTaskError(tid, null);
       try {
         const st = await tr.restoreVersion({
           task: tid,
-          rev: activeTask.rev,
+          rev: task.rev,
           number: versionNumber,
         });
         applyServerState(st, { expectedSelectionSeq: capturedSeq, expectedTaskId: tid });
-        setDirtyDraft({});
+        clearDirtyDraftForTaskId(tid);
         return true;
       } catch (err) {
-        handleApiError(err);
+        handleApiErrorForScope(tid, err);
         return false;
       }
     },
-    [activeTask, applyServerState, handleApiError],
+    [applyServerState, clearDirtyDraftForTaskId, handleApiErrorForScope, setTaskError],
   );
 
   const triggerManualExport = useCallback(async (): Promise<boolean> => {
     const tr = transportRef.current;
-    if (!tr || !activeTask || inFlightExportRef.current) return false;
-    const tid = activeTask.id;
+    const task = activeTaskRef.current;
+    if (!tr || !task || inFlightExportRef.current || switchingToTaskIdRef.current) return false;
+    if (task.id !== activeTaskIdRef.current || task.id !== desiredTaskIdRef.current) return false;
+    const tid = task.id;
     const capturedSeq = selectionSeqRef.current;
     inFlightExportRef.current = true;
     setExportingWord(true);
-    setLastError(null);
+    setTaskError(tid, null);
     try {
-      const st = await tr.exportWord({ task: tid, rev: activeTask.rev });
+      const st = await tr.exportWord({ task: tid, rev: task.rev });
       applyServerState(st, { expectedSelectionSeq: capturedSeq, expectedTaskId: tid });
       return true;
     } catch (err) {
-      const e = handleApiError(err);
+      const e = handleApiErrorForScope(tid, err);
       if (e.isNetworkOrTimeout && tid) {
         try {
           const recovered = await tr.getState(tid);
@@ -1236,23 +1838,25 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       inFlightExportRef.current = false;
       setExportingWord(false);
     }
-  }, [activeTask, applyServerState, handleApiError]);
+  }, [applyServerState, handleApiErrorForScope, setTaskError]);
 
   const downloadExport = useCallback(
     async (exportNumber: number): Promise<boolean> => {
       const tr = transportRef.current;
-      if (!tr || !activeTask) return false;
-      setLastError(null);
+      const task = activeTaskRef.current;
+      if (!tr || !task || switchingToTaskIdRef.current) return false;
+      const tid = task.id;
+      setTaskError(tid, null);
       try {
-        const res = await tr.downloadExportFile(activeTask.id, exportNumber);
+        const res = await tr.downloadExportFile(tid, exportNumber);
         triggerBrowserBlobDownload(res.blob, res.filename);
         return true;
       } catch (err) {
-        handleApiError(err);
+        handleApiErrorForScope(tid, err);
         return false;
       }
     },
-    [activeTask, handleApiError],
+    [handleApiErrorForScope, setTaskError],
   );
 
   // Fixture-only helpers (100% tree-shaken to no-op in live build via compile-time constant!)
@@ -1272,55 +1876,69 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     async (sampleId: string) => {
       if (__SWA_APP_MODE__ !== 'fixture' || !fixtureCtrlRef.current) return;
       const mySeq = ++selectionSeqRef.current;
-      setLastError(null);
       const st = fixtureCtrlRef.current.loadSampleSnapshot(sampleId);
-      desiredTaskIdRef.current = st.task?.id ?? null;
-      setTurnAuth(DEFAULT_AUTH);
-      setDirtyDraft({});
+      const tid = st.task?.id ?? null;
+      desiredTaskIdRef.current = tid;
+      switchingToTaskIdRef.current = null;
+      setSwitchingToTaskId(null);
+      if (tid) {
+        resetAuthToReadOnlyForKey(tid, st.task?.context.kind === 'query');
+        setTaskError(tid, null);
+      }
       setFocusedRefCode(null);
+      setFocusedTurnId(null);
       applyServerState(st, {
         selectIfReturned: true,
         forceAcceptRev: true,
         expectedSelectionSeq: mySeq,
-        expectedTaskId: st.task?.id ?? null,
+        expectedTaskId: tid,
       });
     },
-    [applyServerState],
+    [applyServerState, resetAuthToReadOnlyForKey, setTaskError],
   );
 
   const seedFixtureDrillFiles = useCallback(async () => {
-    if (__SWA_APP_MODE__ !== 'fixture' || !fixtureCtrlRef.current || !activeTask) return;
-    const tid = activeTask.id;
+    if (__SWA_APP_MODE__ !== 'fixture' || !fixtureCtrlRef.current || !activeTaskRef.current) return;
+    const tid = activeTaskRef.current.id;
     const capturedSeq = selectionSeqRef.current;
-    setLastError(null);
+    setTaskError(tid, null);
     try {
       const st = await fixtureCtrlRef.current.seedEnterpriseDrillFiles(tid);
       applyServerState(st, { expectedSelectionSeq: capturedSeq, expectedTaskId: tid });
     } catch (err) {
-      handleApiError(err);
+      handleApiErrorForScope(tid, err);
     }
-  }, [activeTask, applyServerState, handleApiError]);
+  }, [applyServerState, handleApiErrorForScope, setTaskError]);
 
   const resetFixtureWorkspace = useCallback(() => {
     if (__SWA_APP_MODE__ !== 'fixture' || !fixtureCtrlRef.current) return;
     clearPoller();
     const mySeq = ++selectionSeqRef.current;
     desiredTaskIdRef.current = null;
+    switchingToTaskIdRef.current = null;
+    setSwitchingToTaskId(null);
     pendingTurnsRef.current = {};
     evidenceTouchedByUserRef.current = {};
     autoOpenedCompareTurnRef.current = {};
+    navGuardTokenRef.current += 1;
+    pendingNavActionRef.current = null;
     const st = fixtureCtrlRef.current.resetFixtureWorkspace();
     setFixtureFaultModeState('none');
-    setTurnAuth(DEFAULT_AUTH);
-    setDirtyDraft({});
     setComposerByTask({});
     composerByTaskRef.current = {};
+    setDirtyDraftByTask({});
+    dirtyDraftByTaskRef.current = {};
+    setPasteDraftByTask({});
+    pasteDraftByTaskRef.current = {};
+    setTurnAuthByTask({});
+    turnAuthByTaskRef.current = {};
+    setErrorByTask({});
+    setUnconfirmedTurnsByTask({});
     setEvidenceOpenByTask({});
     setLocalDisplaySummaryByTask({});
     setFocusedRefCode(null);
-    setLastError(null);
+    setFocusedTurnId(null);
     setPendingNavGuard(null);
-    setUnconfirmedTurnTaskIds({});
     applyServerState(st, {
       selectIfReturned: true,
       forceAcceptRev: true,
@@ -1334,6 +1952,8 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       isLiveBuild,
       connection,
       restoringUrlTask,
+      switchingToTaskId,
+      creatingTask,
       refreshCapabilitiesAndState,
       tasks,
       activeTask,
@@ -1343,7 +1963,10 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       startBlankQuery,
       createNewTask,
       refreshActiveTask,
-      hasUnconfirmedPendingTurn: Boolean(activeTask && unconfirmedTurnTaskIds[activeTask.id]),
+      activeUnconfirmedTurn,
+      hasUnconfirmedPendingTurn: Boolean(activeUnconfirmedTurn),
+      verifyUnconfirmedTurn,
+      abandonUnconfirmedTurnAndUnlock,
       pendingNavGuard,
       requestGuardedAction,
       cancelUnsavedGuard,
@@ -1360,6 +1983,8 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       closeQueryEvidence,
       focusedRefCode,
       setFocusedRefCode,
+      focusedTurnId,
+      setFocusedTurnId,
       composerText,
       setComposerText,
       turnAuth,
@@ -1368,12 +1993,17 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       stoppingTask,
       exportingWord,
       savingDraft,
+      pastingMaterial,
       lastError,
-      clearLastError: () => setLastError(null),
+      clearLastError,
       dirtyDraft,
       setDirtyDraftField,
       clearDirtyDraft,
       hasDirtyDraft,
+      pasteDraft,
+      updatePasteDraft,
+      clearPasteDraft,
+      hasUnsavedPaste,
       submitAsk,
       stopCurrentTask,
       uploadFiles,
@@ -1396,6 +2026,8 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       isLiveBuild,
       connection,
       restoringUrlTask,
+      switchingToTaskId,
+      creatingTask,
       refreshCapabilitiesAndState,
       tasks,
       activeTask,
@@ -1405,7 +2037,9 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       startBlankQuery,
       createNewTask,
       refreshActiveTask,
-      unconfirmedTurnTaskIds,
+      activeUnconfirmedTurn,
+      verifyUnconfirmedTurn,
+      abandonUnconfirmedTurnAndUnlock,
       pendingNavGuard,
       requestGuardedAction,
       cancelUnsavedGuard,
@@ -1419,18 +2053,26 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       openQueryEvidence,
       closeQueryEvidence,
       focusedRefCode,
+      focusedTurnId,
       composerText,
       setComposerText,
       turnAuth,
+      setTurnAuth,
       submittingAsk,
       stoppingTask,
       exportingWord,
       savingDraft,
+      pastingMaterial,
       lastError,
+      clearLastError,
       dirtyDraft,
       setDirtyDraftField,
       clearDirtyDraft,
       hasDirtyDraft,
+      pasteDraft,
+      updatePasteDraft,
+      clearPasteDraft,
+      hasUnsavedPaste,
       submitAsk,
       stopCurrentTask,
       uploadFiles,
