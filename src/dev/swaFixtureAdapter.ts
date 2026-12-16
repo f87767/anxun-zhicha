@@ -33,7 +33,8 @@ export type FixtureFaultMode =
   | 'rev_409'
   | 'forbidden_403'
   | 'busy_hold'
-  | 'drop_ask_after_accept';
+  | 'drop_ask_after_accept'
+  | 'delay_first_get_state';
 
 interface FixtureInternalStore {
   tasks: Record<string, Task>;
@@ -712,7 +713,20 @@ export function createSwaFixtureController(opts?: {
 
     let assistantMsg: Message;
 
-    if (q.includes('丙版')) {
+    if (q.includes('假设')) {
+      const warn = '对话中的“假设”情形仅作推演讨论，未写入任何现场事实或核查底稿。';
+      assistantMsg = {
+        role: 'assistant',
+        text:
+          `【按假设前提讨论（未写入底稿）】关于你提到的假设「${q}」：\n` +
+          '• 区分原则：假设条件不等同于已核实的现场事实，不会自动记入底稿或修改已确认字段。\n' +
+          '• 若后续现场核实存在该情况，需补充现场记录、明确具体点位并经人工核对后再登记。',
+        refs: [],
+        time: ts,
+        client_turn_id: payload.client_turn_id,
+        result: { kind: 'answer', warnings: [warn] },
+      };
+    } else if (q.includes('丙版')) {
       const warn = '不能用甲版代替。';
       if (!task.warnings.includes(warn)) task.warnings.push(warn);
       assistantMsg = {
@@ -723,7 +737,10 @@ export function createSwaFixtureController(opts?: {
         client_turn_id: payload.client_turn_id,
         result: { kind: 'missing', warnings: [warn] },
       };
-    } else if (q.includes('对比') && (q.includes('甲') || q.includes('乙') || q.includes('第八条'))) {
+    } else if (
+      (q.includes('对比') && (q.includes('甲') || q.includes('乙') || q.includes('第八条'))) ||
+      q.includes('新旧版本')
+    ) {
       const r1 = upsertRef(task, {
         title: '虚构联合检查办法',
         category: '演练材料',
@@ -750,6 +767,84 @@ export function createSwaFixtureController(opts?: {
         client_turn_id: payload.client_turn_id,
         result: { kind: 'compare', warnings: [] },
       };
+    } else if (q.includes('煤矿重大事故隐患')) {
+      const r1 = upsertRef(task, {
+        title: '虚构煤矿重大事故隐患判定演练指引',
+        category: '演练材料',
+        version: '演练新版',
+        location: '第四条第（一）项 · 副本行 12',
+        quote:
+          '第四条 煤矿超能力、超强度或者超定员组织生产判定须结合适用版本与核定生产能力、连续统计期间原始台账逐项核实，不可凭单一未核实数字直接定性。',
+        valid: true,
+        grade: 'full',
+      });
+      assistantMsg = {
+        role: 'assistant',
+        text:
+          `结合演练指引 [${r1.ref}]，判定煤矿重大事故隐患需先明确三项要素：\n` +
+          '1. 适用期间与对应版本（避免混用新旧版本口径）；\n' +
+          '2. 矿井类型（井工/露天）及核定生产能力口径；\n' +
+          '3. 完整连续统计期间的原始生产台账，缺月数据不能按零推算。\n' +
+          '本次为只读咨询，未生成检查单或隐患记录；可点击「查看依据」核对原文。',
+        refs: [r1.ref],
+        time: ts,
+        client_turn_id: payload.client_turn_id,
+        result: { kind: 'quote', warnings: [] },
+      };
+    } else if (q.includes('地面积尘') || q.includes('二号车间') || q.includes('一号工位')) {
+      const r1 = upsertRef(task, {
+        title: '虚构粉尘作业现场排查指引',
+        category: '演练材料',
+        version: '演练示例版',
+        location: '第三章第 6 条 · 副本行 18',
+        quote:
+          '第6条 现场发现作业区地面积尘时，应区分粉尘是否具备爆炸危险性，核查清扫制度及执行记录、除尘系统运行与清理台账，不得仅凭口述直接定性为重大事故隐患。',
+        valid: true,
+        grade: 'full',
+      });
+      const photoNote =
+        task.attachments.length > 0
+          ? `已上传文字/文档附件 ${task.attachments.length} 份（未接入视觉识图，现场照片需另行人工核验）`
+          : '本任务尚未上传附件，且当前未接入视觉识图，口述的“今天上午拍的照片”尚未入卷核验';
+      const warn = '口述现场情况与照片尚未完成现场佐证，粉尘涉爆属性与清扫记录待核实。';
+      if (task.context.kind === 'inspection' && payload.allow_draft && payload.draft_fields.length > 0) {
+        for (const f of payload.draft_fields) {
+          if (f === 'facts') {
+            task.proposals.facts = `现场口述反映二号车间一号工位存在地面积尘（口述提及上午拍照，尚未上传可核照片附件）[${r1.ref}]。`;
+          } else if (f === 'pending') {
+            task.proposals.pending = '1. 核实粉尘种类是否属于可燃爆粉尘；2. 查验当日清扫制度与执行记录；3. 人工核验现场照片原件。';
+          } else if (f === 'notes') {
+            task.proposals.notes = `演练备忘：仅记录用户口述情况，未自动采信未入卷照片（${photoNote}）。`;
+          } else if (f === 'location') {
+            task.proposals.location = '二号车间一号工位（口述待现场复核）';
+          } else {
+            task.proposals[f] = `依据 [${r1.ref}] 整理的「${f}」待确认建议，请人工核对后决定是否采纳。`;
+          }
+        }
+        if (!task.warnings.includes(warn)) task.warnings.push(warn);
+        assistantMsg = {
+          role: 'assistant',
+          text: `已严格按本轮授权字段生成修改建议（原已确认字段未被覆盖）。说明：${photoNote}。请在底稿区逐项核对，决定采纳或保留原值。`,
+          refs: [r1.ref],
+          time: ts,
+          client_turn_id: payload.client_turn_id,
+          result: { kind: 'draft', warnings: [warn] },
+        };
+      } else {
+        assistantMsg = {
+          role: 'assistant',
+          text:
+            `关于「二号车间地面积尘」的梳理 [${r1.ref}]：\n` +
+            `• 用户口述：二号车间（一号工位）存在地面积尘${q.includes('照片') ? '，口述称照片为今天上午拍摄' : ''}；\n` +
+            `• 实际已有附件：${photoNote}；\n` +
+            '• 待核实内容：1) 粉尘种类与可燃爆属性；2) 积尘清理制度及近期清扫台账；3) 除尘系统运行与锁风清灰记录。\n' +
+            '• 人工确认说明：当前未修改任何底稿字段，需核查人员逐项核实后再定性。',
+          refs: [r1.ref],
+          time: ts,
+          client_turn_id: payload.client_turn_id,
+          result: { kind: 'quote', warnings: [warn] },
+        };
+      }
     } else if (q.includes('甲版') && q.includes('第八条')) {
       const r1 = upsertRef(task, {
         title: '虚构联合检查办法',
@@ -952,6 +1047,22 @@ export function createSwaFixtureController(opts?: {
           export_number: nextNum,
         },
       };
+    } else if (
+      task.context.kind === 'inspection' &&
+      payload.allow_draft &&
+      payload.draft_fields.length > 0
+    ) {
+      for (const f of payload.draft_fields) {
+        task.proposals[f] = `按本轮授权整理（待人工确认）：${q.slice(0, 60)}`;
+      }
+      assistantMsg = {
+        role: 'assistant',
+        text: `已按本轮授权仅针对「${payload.draft_fields.join('、')}」生成修改建议，未改动其他未授权字段；请在底稿区核对差异后决定采纳或保留原值。`,
+        refs: [],
+        time: ts,
+        client_turn_id: payload.client_turn_id,
+        result: { kind: 'draft', warnings: [] },
+      };
     } else {
       assistantMsg = {
         role: 'assistant',
@@ -993,6 +1104,10 @@ export function createSwaFixtureController(opts?: {
 
     async getState(taskId) {
       checkGlobalFault('getState');
+      if (faultMode === 'delay_first_get_state' && taskId) {
+        faultMode = 'none';
+        await new Promise((r) => globalThis.setTimeout(r, 1200));
+      }
       return makeState(taskId);
     },
 

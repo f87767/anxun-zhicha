@@ -35,19 +35,15 @@ import {
 import type { FixtureFaultMode, SwaFixtureController } from '../dev/swaFixtureAdapter';
 
 /**
- * Application-level SWA-4.1 Workspace Store (R4-fix1).
- * Fixes verified against host integration return (UI-RETURN.md):
- * - 08-switch: Per-task isolated composer drafts (`composerByTask`) so creating/switching tasks
- *   never copies Task A's unsent text into Task B, while returning to Task A restores it.
- * - 10-late: Monotonic `selectionSeqRef` + `desiredTaskIdRef` guards prevent late `GET state`
- *   responses for an older selected task from hijacking the active task or URL!
- * - 10-cut-check: Tracks unconfirmed `client_turn_id` + submitted text in `pendingTurnsRef` and
- *   reconciles on EVERY server state refresh (auto recovery, manual refresh, poll): once the server
- *   echoes that `client_turn_id`, resets one-shot `allowDraft/draftFields/allowExport` back to
- *   read-only discussion and clears the already-sent text (preserving any newer edits!).
- * - 02-transfer: Persists independent read-only transfer provenance keyed by target `task.id` in
- *   isolated localStorage (`anxun_zhicha_swa_transfer_trace_v4`), surviving page refreshes without
- *   copying old `E` ref codes or violating SWA-4.1 `/new` contract.
+ * Application-level SWA-4.1 Workspace Store (R4 Layout Redesign).
+ * Preserves ALL UI-RETURN fixes (08-switch, 10-late, 10-cut-check, 02-transfer) AND adds:
+ * - Blank query local editing state (`activeTask === null` NEVER pre-creates empty tasks via POST /new).
+ * - URL task restoration loading flag (`restoringUrlTask`) so deep links don't flash blank home.
+ * - Per-task query evidence drawer state (`queryEvidenceOpen`) with manual-control guard so
+ *   polling & new messages NEVER hijack panels/tabs/scroll the user manually adjusted.
+ * - Shared unsaved-draft protection (`pendingNavGuard`) across task switch, new query/inspection,
+ *   entry switch, and query-to-inspection transfer (cancel keeps URL, selection & edits intact!).
+ * - Local display summaries derived ONLY from already-loaded first user message (never batch-fetches).
  */
 
 export type SwaPerspective = 'process' | 'assistant';
@@ -86,6 +82,10 @@ export interface SwaTransferProvenance {
   pendingConditions: string[];
 }
 
+export interface UnsavedNavGuardPrompt {
+  actionLabel: string;
+}
+
 interface PendingTurnRecord {
   taskId: string;
   clientTurnId: string;
@@ -96,28 +96,56 @@ interface PendingTurnRecord {
 export const SWA_TRANSFER_TRACE_STORAGE_KEY = 'anxun_zhicha_swa_transfer_trace_v4';
 const BLANK_COMPOSER_KEY = '__blank__';
 
+const GENERIC_TASK_NAMES = new Set([
+  '新法规查询',
+  '新隐患核查任务',
+  '新建咨询任务',
+  '新建核查任务',
+  '已知隐患登记',
+  '疑似问题待核',
+  '资料协同排查',
+]);
+
 interface SwaContextValue {
   isLiveBuild: boolean;
   connection: SwaConnectionStatus;
+  restoringUrlTask: boolean;
   refreshCapabilitiesAndState: () => Promise<void>;
 
   /** Tasks & active task (single app-level shared task!) */
   tasks: TaskBrief[];
   activeTask: Task | null;
   library: { total: number; readable: number } | null;
+  localDisplaySummaryByTask: Record<string, string>;
   selectTask: (taskId: string | null) => Promise<void>;
-  createNewTask: (params: { name: string; context: Context }) => Promise<Task | null>;
+  startBlankQuery: () => void;
+  createNewTask: (params: {
+    name: string;
+    context: Context;
+    initialComposerText?: string;
+  }) => Promise<Task | null>;
   refreshActiveTask: (forceAcceptRev?: boolean) => Promise<void>;
+  hasUnconfirmedPendingTurn: boolean;
+
+  /** Unified unsaved-edit navigation guard */
+  pendingNavGuard: UnsavedNavGuardPrompt | null;
+  requestGuardedAction: (actionLabel: string, action: () => void | Promise<void>) => void;
+  cancelUnsavedGuard: () => void;
+  discardAndProceedUnsavedGuard: () => void;
+  saveAndProceedUnsavedGuard: () => Promise<void>;
 
   /** Read-only transfer provenance (02-transfer, browser-local isolated storage) */
   activeTransferProvenance: SwaTransferProvenance | null;
   recordTransferProvenance: (provenance: SwaTransferProvenance) => void;
 
-  /** Shared Dual-Perspective State (NEVER unmounts chat or loses edits!) */
+  /** Dual-Perspective & Progressive Query Evidence Drawer State */
   perspective: SwaPerspective;
   setPerspective: (p: SwaPerspective) => void;
   chatCollapsedInProcess: boolean;
   setChatCollapsedInProcess: (v: boolean) => void;
+  queryEvidenceOpen: boolean;
+  openQueryEvidence: (refCode?: string | null) => void;
+  closeQueryEvidence: () => void;
   focusedRefCode: string | null;
   setFocusedRefCode: (ref: string | null) => void;
 
@@ -233,6 +261,9 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [fixtureReady, setFixtureReady] = useState<boolean>(isLiveBuild);
   const [fixtureFaultMode, setFixtureFaultModeState] = useState<FixtureFaultMode>('none');
 
+  const initialUrlTaskId = useRef<string | null>(readTaskIdFromUrl()).current;
+  const [restoringUrlTask, setRestoringUrlTask] = useState<boolean>(Boolean(initialUrlTaskId));
+
   const [connection, setConnection] = useState<SwaConnectionStatus>({
     phase: 'loading',
     capabilities: null,
@@ -242,10 +273,18 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [tasks, setTasks] = useState<TaskBrief[]>([]);
   const [activeTask, setActiveTask] = useState<Task | null>(null);
   const [library, setLibrary] = useState<{ total: number; readable: number } | null>(null);
+  const [localDisplaySummaryByTask, setLocalDisplaySummaryByTask] = useState<
+    Record<string, string>
+  >({});
 
   const [perspective, setPerspective] = useState<SwaPerspective>('process');
   const [chatCollapsedInProcess, setChatCollapsedInProcess] = useState(false);
   const [focusedRefCode, setFocusedRefCode] = useState<string | null>(null);
+
+  // Progressive query evidence panel state per task (never auto-hijacks manual user choice!)
+  const [evidenceOpenByTask, setEvidenceOpenByTask] = useState<Record<string, boolean>>({});
+  const evidenceTouchedByUserRef = useRef<Record<string, boolean>>({});
+  const autoOpenedCompareTurnRef = useRef<Record<string, string>>({});
 
   // 08-switch FIX: Per-task isolated composer text map (keyed by task.id or BLANK_COMPOSER_KEY)
   const [composerByTask, setComposerByTask] = useState<Record<string, string>>({});
@@ -259,6 +298,9 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const [turnAuth, setTurnAuth] = useState<SwaTurnAuth>(DEFAULT_AUTH);
   const [dirtyDraft, setDirtyDraft] = useState<Partial<Record<Field, string>>>({});
+  const [pendingNavGuard, setPendingNavGuard] = useState<UnsavedNavGuardPrompt | null>(null);
+  const [unconfirmedTurnTaskIds, setUnconfirmedTurnTaskIds] = useState<Record<string, boolean>>({});
+  const pendingNavActionRef = useRef<(() => void | Promise<void>) | null>(null);
 
   const [submittingAsk, setSubmittingAsk] = useState(false);
   const [stoppingTask, setStoppingTask] = useState(false);
@@ -268,7 +310,7 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Refs for strict concurrency, anti-stale rev, 10-late selection sequencing & 10-cut-check reconciliation
   const activeTaskIdRef = useRef<string | null>(null);
-  const desiredTaskIdRef = useRef<string | null>(null);
+  const desiredTaskIdRef = useRef<string | null>(initialUrlTaskId);
   const selectionSeqRef = useRef<number>(0);
   const activeRevRef = useRef<number>(0);
   const inFlightAskRef = useRef<boolean>(false);
@@ -278,6 +320,23 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const activeComposerKey = activeTask?.id || BLANK_COMPOSER_KEY;
   const composerText = composerByTask[activeComposerKey] ?? '';
+
+  const queryEvidenceOpen = Boolean(activeTask && evidenceOpenByTask[activeTask.id]);
+
+  const openQueryEvidence = useCallback((refCode?: string | null) => {
+    const tid = activeTaskIdRef.current;
+    if (!tid) return;
+    evidenceTouchedByUserRef.current[tid] = true;
+    setEvidenceOpenByTask((prev) => ({ ...prev, [tid]: true }));
+    if (refCode) setFocusedRefCode(refCode);
+  }, []);
+
+  const closeQueryEvidence = useCallback(() => {
+    const tid = activeTaskIdRef.current;
+    if (!tid) return;
+    evidenceTouchedByUserRef.current[tid] = true;
+    setEvidenceOpenByTask((prev) => ({ ...prev, [tid]: false }));
+  }, []);
 
   const setComposerTextForKey = useCallback((key: string, value: string) => {
     setComposerByTask((prev) => {
@@ -316,11 +375,15 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, []);
 
+  const hasDirtyDraft = useMemo(() => {
+    if (!activeTask) return false;
+    return SWA_FIELDS.some(
+      (f) => dirtyDraft[f] !== undefined && dirtyDraft[f] !== activeTask.draft[f],
+    );
+  }, [activeTask, dirtyDraft]);
+
   /**
    * 10-cut-check FIX: Reconcile any unconfirmed `client_turn_id` against freshly synced server messages.
-   * Once the server confirms receipt (via normal POST, auto recovery, manual sync, or poll):
-   * - Reset one-shot draft/export authorization back to default read-only discussion.
-   * - Clear composer ONLY if it still holds the exact sent text (never wipe newer user edits!).
    */
   const reconcileAcceptedTurn = useCallback(
     (task: Task) => {
@@ -337,8 +400,16 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (!check.accepted) return;
 
       delete pendingTurnsRef.current[task.id];
+      setUnconfirmedTurnTaskIds((prev) => {
+        if (!prev[task.id]) return prev;
+        const next = { ...prev };
+        delete next[task.id];
+        return next;
+      });
 
-      if (check.shouldClearComposer) {
+      if (check.nextComposerText !== null) {
+        setComposerTextForKey(pending.composerKeyAtSubmit, check.nextComposerText);
+      } else if (check.shouldClearComposer) {
         setComposerTextForKey(pending.composerKeyAtSubmit, '');
       }
       if (pending.composerKeyAtSubmit !== task.id) {
@@ -364,13 +435,39 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [setComposerTextForKey],
   );
 
+  const updateDerivedTaskSignals = useCallback((t: Task) => {
+    // Derive local summary ONLY from already-loaded first user message for generic titles (never batch-fetch!)
+    if (GENERIC_TASK_NAMES.has(t.name.trim())) {
+      const firstUser = t.messages.find((m) => m.role === 'user' && m.text.trim());
+      if (firstUser) {
+        const summary =
+          firstUser.text.trim().slice(0, 20) + (firstUser.text.trim().length > 20 ? '…' : '');
+        setLocalDisplaySummaryByTask((prev) =>
+          prev[t.id] === summary ? prev : { ...prev, [t.id]: summary },
+        );
+      }
+    }
+
+    // For query compare results with >=2 verifiable versions: auto-open evidence ONCE if user hasn't manually adjusted!
+    if (t.context.kind === 'query' && !evidenceTouchedByUserRef.current[t.id]) {
+      const latestAssistant = [...t.messages].reverse().find((m) => m.role === 'assistant');
+      if (
+        latestAssistant?.result?.kind === 'compare' &&
+        autoOpenedCompareTurnRef.current[t.id] !== latestAssistant.client_turn_id
+      ) {
+        const validVersions = new Set(
+          t.refs.filter((r) => r.valid && r.version.trim()).map((r) => r.version),
+        );
+        if (validVersions.size >= 2) {
+          autoOpenedCompareTurnRef.current[t.id] = latestAssistant.client_turn_id;
+          setEvidenceOpenByTask((prev) => ({ ...prev, [t.id]: true }));
+        }
+      }
+    }
+  }, []);
+
   /**
-   * Apply incoming server State safely:
-   * - Always refreshes `tasks` list and `library`.
-   * - 10-late FIX: When `expectedSelectionSeq` is provided, rejects late responses from older selections!
-   * - NEVER allows a late response for an old taskId to clobber the currently selected task!
-   * - NEVER allows a stale lower-rev response to overwrite a newer rev of the same task (unless `forceAcceptRev`).
-   * - 10-cut-check FIX: Always reconciles `pendingTurnsRef` whenever a matching task state arrives!
+   * Apply incoming server State safely (preserving 10-late & 10-cut-check guards!).
    */
   const applyServerState = useCallback(
     (
@@ -387,7 +484,6 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setLibrary(incoming.library);
       }
 
-      // 10-late FIX: Drop late responses belonging to superseded selection requests!
       if (opts?.expectedSelectionSeq !== undefined) {
         const ok = shouldApplySelectedTaskResponse({
           requestSeq: opts.expectedSelectionSeq,
@@ -420,17 +516,16 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setActiveTask(t);
         writeTaskIdToUrl(t.id);
         reconcileAcceptedTurn(t);
+        updateDerivedTaskSignals(t);
         return;
       }
 
-      // Guard 1: cross-task late response MUST NOT overwrite current task!
       if (activeTaskIdRef.current && t.id !== activeTaskIdRef.current) {
         return;
       }
       if (desiredTaskIdRef.current && t.id !== desiredTaskIdRef.current) {
         return;
       }
-      // Guard 2: lower-rev stale response MUST NOT overwrite newer rev!
       if (
         !opts?.forceAcceptRev &&
         activeTaskIdRef.current === t.id &&
@@ -445,8 +540,9 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setActiveTask(t);
       writeTaskIdToUrl(t.id);
       reconcileAcceptedTurn(t);
+      updateDerivedTaskSignals(t);
     },
-    [reconcileAcceptedTurn],
+    [reconcileAcceptedTurn, updateDerivedTaskSignals],
   );
 
   // Initialize transport: live HTTP directly in live builds; dynamic fixture import ONLY in fixture builds!
@@ -500,6 +596,7 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const checked = validateCapabilitiesContract(rawCaps, isLiveBuild);
       if (!checked.ok) {
         setConnection({ phase: 'offline', capabilities: null, errorMessage: checked.error });
+        setRestoringUrlTask(false);
         return;
       }
       const caps = checked.capabilities;
@@ -526,6 +623,8 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         capabilities: null,
         errorMessage: e.message,
       });
+    } finally {
+      setRestoringUrlTask(false);
     }
   }, [applyServerState, isLiveBuild]);
 
@@ -534,7 +633,7 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     void refreshCapabilitiesAndState();
   }, [fixtureReady, refreshCapabilitiesAndState]);
 
-  // Single active poller (1000ms, within 800-1500ms contract) while `activeTask?.busy === true`
+  // Single active poller (1000ms) while `activeTask?.busy === true`
   useEffect(() => {
     clearPoller();
     if (!activeTask?.busy || !transportRef.current) return;
@@ -584,10 +683,12 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const selectTask = useCallback(
     async (taskId: string | null) => {
+      if (taskId === activeTaskIdRef.current && taskId === desiredTaskIdRef.current) {
+        return;
+      }
       clearPoller();
-      // 10-late FIX: Increment selection sequence & record latest desired target BEFORE async GET!
       const mySeq = ++selectionSeqRef.current;
-      const switchingTask = taskId !== activeTaskIdRef.current;
+      const switchingTask = taskId !== activeTaskIdRef.current || taskId !== desiredTaskIdRef.current;
       desiredTaskIdRef.current = taskId;
 
       if (switchingTask) {
@@ -622,25 +723,38 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [applyServerState, clearPoller, handleApiError],
   );
 
+  const startBlankQuery = useCallback(() => {
+    const cur = activeTask;
+    // Reuse an already-empty query task without creating a duplicate or wiping other tasks!
+    if (cur && cur.context.kind === 'query' && cur.messages.length === 0) {
+      return;
+    }
+    setComposerTextForKey(BLANK_COMPOSER_KEY, '');
+    void selectTask(null);
+  }, [activeTask, selectTask, setComposerTextForKey]);
+
   const createNewTask = useCallback(
-    async (params: { name: string; context: Context }): Promise<Task | null> => {
+    async (params: {
+      name: string;
+      context: Context;
+      initialComposerText?: string;
+    }): Promise<Task | null> => {
       const tr = transportRef.current;
       if (!tr) return null;
       clearPoller();
       const mySeq = ++selectionSeqRef.current;
       setLastError(null);
       try {
-        const st = await tr.createTask(params);
+        const st = await tr.createTask({ name: params.name, context: params.context });
         if (mySeq !== selectionSeqRef.current) {
-          // User switched elsewhere while creating; refresh sidebar list only!
           setTasks(st.tasks || []);
           return st.task;
         }
         const createdId = st.task?.id ?? null;
         desiredTaskIdRef.current = createdId;
-        // 08-switch FIX: New task starts with clean empty composer (never inherits previous task text!)
         if (createdId) {
-          setComposerTextForKey(createdId, '');
+          // 08-switch FIX: New task starts cleanly empty (or with explicit preset strictly scoped to THIS new task!)
+          setComposerTextForKey(createdId, params.initialComposerText || '');
         }
         setTurnAuth({
           publicSearch: params.context.kind === 'query',
@@ -715,6 +829,7 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       try {
         let targetTask = activeTask;
         let composerKeyAtSubmit = currentKey;
+        // Reuse existing empty task of same kind, or auto-create ONCE when on blank state!
         if (!targetTask) {
           const mySeq = ++selectionSeqRef.current;
           const ctx: Context = opts?.autoCreateContext || {
@@ -728,15 +843,21 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             name: q.slice(0, 18) + (q.length > 18 ? '…' : ''),
             context: ctx,
           });
-          desiredTaskIdRef.current = created.task?.id ?? null;
+          const createdId = created.task?.id ?? null;
+          if (createdId && opts?.overrideQuestion === undefined) {
+            // Migrate draft from __blank__ to createdId so any ask failure keeps user's typed text visible!
+            setComposerTextForKey(createdId, currentDraftText);
+            setComposerTextForKey(BLANK_COMPOSER_KEY, '');
+            composerKeyAtSubmit = createdId;
+          }
+          desiredTaskIdRef.current = createdId;
           applyServerState(created, {
             selectIfReturned: true,
             forceAcceptRev: true,
             expectedSelectionSeq: mySeq,
-            expectedTaskId: created.task?.id ?? null,
+            expectedTaskId: createdId,
           });
           targetTask = created.task;
-          composerKeyAtSubmit = BLANK_COMPOSER_KEY;
         }
         if (!targetTask) {
           throw new SwaClientError('无法建立会话任务，请检查服务连接。');
@@ -745,7 +866,6 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const isQueryOnly = targetTask.context.kind === 'query' || Boolean(opts?.forceReadOnly);
         const turnId = generateClientTurnId();
 
-        // 10-cut-check FIX: Register pending turn BEFORE network call so recovery via GET state reconciles it!
         pendingTurnsRef.current[targetTask.id] = {
           taskId: targetTask.id,
           clientTurnId: turnId,
@@ -773,12 +893,21 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           expectedTaskId: targetTask.id,
         });
 
-        // Clear composer & per-turn auth immediately on confirmed acceptance
+        const latestDraft = composerByTaskRef.current[composerKeyAtSubmit] ?? '';
+        const pendingRec = pendingTurnsRef.current[targetTask.id];
         delete pendingTurnsRef.current[targetTask.id];
-        if (opts?.overrideQuestion === undefined) {
-          setComposerTextForKey(composerKeyAtSubmit, '');
-          if (composerKeyAtSubmit !== targetTask.id) {
-            setComposerTextForKey(targetTask.id, '');
+        setUnconfirmedTurnTaskIds((prev) => {
+          if (!prev[targetTask!.id]) return prev;
+          const next = { ...prev };
+          delete next[targetTask!.id];
+          return next;
+        });
+        if (opts?.overrideQuestion === undefined && pendingRec) {
+          const sameOrPrefix = latestDraft.trim();
+          if (sameOrPrefix === q) {
+            setComposerTextForKey(composerKeyAtSubmit, '');
+          } else if (sameOrPrefix.startsWith(q)) {
+            setComposerTextForKey(composerKeyAtSubmit, sameOrPrefix.slice(q.length).trimStart());
           }
         }
         if (activeTaskIdRef.current === targetTask.id) {
@@ -792,10 +921,10 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return true;
       } catch (err) {
         const e = handleApiError(err);
-        // Network / dropped-response recovery: inspect server state FIRST & reconcile accepted turn!
         const tid = activeTaskIdRef.current;
         const capturedSeq = selectionSeqRef.current;
         if (e.isNetworkOrTimeout && tid) {
+          setUnconfirmedTurnTaskIds((prev) => ({ ...prev, [tid]: true }));
           try {
             const recovered = await tr.getState(tid);
             applyServerState(recovered, {
@@ -804,8 +933,17 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               expectedTaskId: tid,
             });
           } catch {
-            /* keep original network error visible, composer preserved, and pendingTurnsRef intact for manual sync! */
+            /* preserve original error & pendingTurnsRef for later manual sync */
           }
+        } else if (tid && !e.isNetworkOrTimeout) {
+          // Definitive server rejection (e.g. 400/403/409/503) — turn was NOT silently accepted
+          delete pendingTurnsRef.current[tid];
+          setUnconfirmedTurnTaskIds((prev) => {
+            if (!prev[tid]) return prev;
+            const next = { ...prev };
+            delete next[tid];
+            return next;
+          });
         }
         return false;
       } finally {
@@ -946,13 +1084,6 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setDirtyDraft({});
   }, []);
 
-  const hasDirtyDraft = useMemo(() => {
-    if (!activeTask) return false;
-    return SWA_FIELDS.some(
-      (f) => dirtyDraft[f] !== undefined && dirtyDraft[f] !== activeTask.draft[f],
-    );
-  }, [activeTask, dirtyDraft]);
-
   const saveDirtyDraft = useCallback(
     async (explicitDelta?: Partial<Record<Field, string>>): Promise<boolean> => {
       const tr = transportRef.current;
@@ -995,6 +1126,41 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     },
     [activeTask, applyServerState, dirtyDraft, handleApiError],
   );
+
+  // Unified unsaved-edit navigation guard (task switch, new query, switch entry, transfer)
+  const requestGuardedAction = useCallback(
+    (actionLabel: string, action: () => void | Promise<void>) => {
+      if (!hasDirtyDraft) {
+        void action();
+        return;
+      }
+      pendingNavActionRef.current = action;
+      setPendingNavGuard({ actionLabel });
+    },
+    [hasDirtyDraft],
+  );
+
+  const cancelUnsavedGuard = useCallback(() => {
+    pendingNavActionRef.current = null;
+    setPendingNavGuard(null);
+  }, []);
+
+  const discardAndProceedUnsavedGuard = useCallback(() => {
+    const act = pendingNavActionRef.current;
+    pendingNavActionRef.current = null;
+    setPendingNavGuard(null);
+    setDirtyDraft({});
+    if (act) void act();
+  }, []);
+
+  const saveAndProceedUnsavedGuard = useCallback(async () => {
+    const act = pendingNavActionRef.current;
+    const saved = await saveDirtyDraft();
+    if (!saved) return; // Keep guard open & stay on original task if save failed (e.g. 409)
+    pendingNavActionRef.current = null;
+    setPendingNavGuard(null);
+    if (act) void act();
+  }, [saveDirtyDraft]);
 
   const decideProposals = useCallback(
     async (fields: Field[]): Promise<boolean> => {
@@ -1089,20 +1255,22 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [activeTask, handleApiError],
   );
 
-  // Fixture-only helpers (no-op in live build)
+  // Fixture-only helpers (100% tree-shaken to no-op in live build via compile-time constant!)
   const setFixtureFaultMode = useCallback(
     (mode: FixtureFaultMode) => {
-      if (!fixtureCtrlRef.current) return;
+      if (__SWA_APP_MODE__ !== 'fixture' || !fixtureCtrlRef.current) return;
       fixtureCtrlRef.current.setFaultMode(mode);
       setFixtureFaultModeState(mode);
-      void refreshCapabilitiesAndState();
+      if (mode !== 'delay_first_get_state' && mode !== 'drop_ask_after_accept') {
+        void refreshCapabilitiesAndState();
+      }
     },
     [refreshCapabilitiesAndState],
   );
 
   const loadFixtureSample = useCallback(
     async (sampleId: string) => {
-      if (!fixtureCtrlRef.current) return;
+      if (__SWA_APP_MODE__ !== 'fixture' || !fixtureCtrlRef.current) return;
       const mySeq = ++selectionSeqRef.current;
       setLastError(null);
       const st = fixtureCtrlRef.current.loadSampleSnapshot(sampleId);
@@ -1121,7 +1289,7 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   const seedFixtureDrillFiles = useCallback(async () => {
-    if (!fixtureCtrlRef.current || !activeTask) return;
+    if (__SWA_APP_MODE__ !== 'fixture' || !fixtureCtrlRef.current || !activeTask) return;
     const tid = activeTask.id;
     const capturedSeq = selectionSeqRef.current;
     setLastError(null);
@@ -1134,19 +1302,25 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [activeTask, applyServerState, handleApiError]);
 
   const resetFixtureWorkspace = useCallback(() => {
-    if (!fixtureCtrlRef.current) return;
+    if (__SWA_APP_MODE__ !== 'fixture' || !fixtureCtrlRef.current) return;
     clearPoller();
     const mySeq = ++selectionSeqRef.current;
     desiredTaskIdRef.current = null;
     pendingTurnsRef.current = {};
+    evidenceTouchedByUserRef.current = {};
+    autoOpenedCompareTurnRef.current = {};
     const st = fixtureCtrlRef.current.resetFixtureWorkspace();
     setFixtureFaultModeState('none');
     setTurnAuth(DEFAULT_AUTH);
     setDirtyDraft({});
     setComposerByTask({});
     composerByTaskRef.current = {};
+    setEvidenceOpenByTask({});
+    setLocalDisplaySummaryByTask({});
     setFocusedRefCode(null);
     setLastError(null);
+    setPendingNavGuard(null);
+    setUnconfirmedTurnTaskIds({});
     applyServerState(st, {
       selectIfReturned: true,
       forceAcceptRev: true,
@@ -1159,19 +1333,31 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     () => ({
       isLiveBuild,
       connection,
+      restoringUrlTask,
       refreshCapabilitiesAndState,
       tasks,
       activeTask,
       library,
+      localDisplaySummaryByTask,
       selectTask,
+      startBlankQuery,
       createNewTask,
       refreshActiveTask,
+      hasUnconfirmedPendingTurn: Boolean(activeTask && unconfirmedTurnTaskIds[activeTask.id]),
+      pendingNavGuard,
+      requestGuardedAction,
+      cancelUnsavedGuard,
+      discardAndProceedUnsavedGuard,
+      saveAndProceedUnsavedGuard,
       activeTransferProvenance,
       recordTransferProvenance,
       perspective,
       setPerspective,
       chatCollapsedInProcess,
       setChatCollapsedInProcess,
+      queryEvidenceOpen,
+      openQueryEvidence,
+      closeQueryEvidence,
       focusedRefCode,
       setFocusedRefCode,
       composerText,
@@ -1209,17 +1395,29 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [
       isLiveBuild,
       connection,
+      restoringUrlTask,
       refreshCapabilitiesAndState,
       tasks,
       activeTask,
       library,
+      localDisplaySummaryByTask,
       selectTask,
+      startBlankQuery,
       createNewTask,
       refreshActiveTask,
+      unconfirmedTurnTaskIds,
+      pendingNavGuard,
+      requestGuardedAction,
+      cancelUnsavedGuard,
+      discardAndProceedUnsavedGuard,
+      saveAndProceedUnsavedGuard,
       activeTransferProvenance,
       recordTransferProvenance,
       perspective,
       chatCollapsedInProcess,
+      queryEvidenceOpen,
+      openQueryEvidence,
+      closeQueryEvidence,
       focusedRefCode,
       composerText,
       setComposerText,

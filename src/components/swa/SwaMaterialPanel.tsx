@@ -4,12 +4,15 @@ import {
   AlertTriangle,
   BookOpen,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   ClipboardCheck,
   Download,
   FilePlus2,
   FileText,
   History,
   Loader2,
+  PanelRightClose,
   Paperclip,
   RotateCcw,
   Save,
@@ -35,20 +38,31 @@ interface Props {
   entryKind: 'query' | 'inspection';
   /** Optional explicit callback to bring verified items into local V3 draft (explicit diff-reviewed only!) */
   onBackfillToLocalDraft?: () => void;
-  /** Optional V3 legacy content rendered when activeTask is null or inside Process-First entry */
-  emptyStateSlot?: React.ReactNode;
+  /** Optional collapse button callback (shown in Query split evidence view to return to wide conversation!) */
+  onClosePanel?: () => void;
 }
+
+/** Field ordering prioritizing field facts, pending conditions & next actions upfront for Process-First workflow */
+const ORDERED_DRAFT_FIELDS: Field[] = [
+  'facts',
+  'location',
+  'pending',
+  'next',
+  'division',
+  'origin',
+  'notes',
+];
 
 const GRADE_STYLE: Record<Ref['grade'], { label: string; cls: string }> = {
   full: { label: '本次材料可完整回读', cls: 'bg-[#ECFDF5] text-[#15803D] border border-[#BBF7D0]' },
   excerpt: { label: '节选材料（非全文）', cls: 'bg-[#FFF4F0] text-[#DF5A2B] border border-[#F5D0C5]' },
-  clue: { label: '参考线索', cls: 'bg-[#F3F3F1] text-[#52525B] border border-[#E5E5E3]' },
+  clue: { label: '仅题录/参考线索', cls: 'bg-[#F3F3F1] text-[#52525B] border border-[#E5E5E3]' },
   unavailable: { label: '已失效 / 不可用', cls: 'bg-[#FEF2F2] text-[#B91C1C] border border-[#FECACA]' },
 };
 
 /**
  * Contextual Material, Evidence Comparison, Draft Diff Approval, Attachment Parts & Word Export Panel.
- * - Mounted ONCE across both "流程为主 (72% left)" and "助手为主 (60% right)" so unsaved edits,
+ * - Mounted ONCE across `流程为主 (72% left)` and `助手为主 (60% right)` so unsaved edits,
  *   selected attachment parts, and scroll state survive perspective flips untouched!
  */
 export const SwaMaterialPanel: React.FC<Props> = ({
@@ -56,7 +70,7 @@ export const SwaMaterialPanel: React.FC<Props> = ({
   onTabChange,
   entryKind,
   onBackfillToLocalDraft,
-  emptyStateSlot,
+  onClosePanel,
 }) => {
   const {
     isLiveBuild,
@@ -64,7 +78,7 @@ export const SwaMaterialPanel: React.FC<Props> = ({
     activeTask,
     activeTransferProvenance,
     selectTask,
-    library,
+    requestGuardedAction,
     focusedRefCode,
     setFocusedRefCode,
     dirtyDraft,
@@ -86,9 +100,12 @@ export const SwaMaterialPanel: React.FC<Props> = ({
   } = useSwa();
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const refCardElsRef = useRef<Record<string, HTMLDivElement | null>>({});
+
   const [selectedProposalFields, setSelectedProposalFields] = useState<Field[]>([]);
   const [confirmRestoreNum, setConfirmRestoreNum] = useState<number | null>(null);
   const [confirmRemoveAttId, setConfirmRemoveAttId] = useState<string | null>(null);
+  const [versionsExpanded, setVersionsExpanded] = useState(false);
   const [partsModalData, setPartsModalData] = useState<{
     attId: string;
     attName: string;
@@ -117,10 +134,19 @@ export const SwaMaterialPanel: React.FC<Props> = ({
     [activeTask],
   );
 
-  // Sync selectedProposalFields when proposals arrive
+  // Sync selectedProposalFields when proposals change
   useEffect(() => {
     setSelectedProposalFields(proposalFields);
   }, [activeTask?.id, activeTask?.rev, proposalFields.join(',')]);
+
+  // Smoothly locate the clicked ref card ONLY when focusedRefCode changes explicitly
+  useEffect(() => {
+    if (!focusedRefCode || activeTab !== 'evidence') return;
+    const el = refCardElsRef.current[focusedRefCode];
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  }, [focusedRefCode, activeTab]);
 
   const latestAssistantMsg = useMemo(() => {
     if (!activeTask) return null;
@@ -139,52 +165,31 @@ export const SwaMaterialPanel: React.FC<Props> = ({
   const hasInvalidatedRefs = Boolean(activeTask?.refs.some((r) => !r.valid));
 
   if (!activeTask) {
-    return (
-      <div className="flex-1 min-h-0 overflow-y-auto p-5 bg-[#F7F7F5]">
-        {emptyStateSlot || (
-          <div className="max-w-[780px] mx-auto bg-white border border-[#E5E5E3] rounded-2xl p-6 space-y-3">
-            <h2 className="text-[18px] font-semibold text-[#18181B]">
-              {entryKind === 'query' ? '隐患与法规查询（只读）' : '隐患录入与核查工作区'}
-            </h2>
-            <p className="text-[13.5px] text-[#52525B] leading-relaxed">
-              {entryKind === 'query'
-                ? '直接在右侧或左侧对话栏输入问题，或选择左侧已有任务继续查询。查询默认只读，不会自动创建检查单或台账。'
-                : '选择左侧已有核查任务，或新建核查任务后上传资料、编辑底稿并按轮授权助手协助梳理。'}
-            </p>
-            {library && (
-              <div className="rounded-xl bg-[#FAFAFA] border border-[#E5E5E3] px-3.5 py-2.5 text-[12.5px] text-[#52525B]">
-                本机资料库状态：共登记 <strong>{library.total}</strong> 份条目，其中{' '}
-                <strong>{library.readable}</strong> 份具备可检索副本（含多版本与附件，不等同独立现行法规数量，效力以具体条文和适用期间为准）。
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-    );
+    return null;
   }
 
   const tabs: { key: MaterialTabKey; label: string; count?: number; show: boolean }[] = [
     {
-      key: 'evidence',
-      label: isCompareMode ? '版本对比与原文' : '原文与证据定位',
-      count: activeTask.refs.length,
-      show: true,
-    },
-    {
       key: 'draft',
-      label: '核查底稿与建议',
+      label: '核查底稿',
       count: proposalFields.length > 0 ? proposalFields.length : undefined,
       show: Boolean(features?.draft ?? true) && (isInspection || proposalFields.length > 0),
     },
     {
+      key: 'evidence',
+      label: isCompareMode ? '版本对比与原文' : '原文依据',
+      count: activeTask.refs.length,
+      show: true,
+    },
+    {
       key: 'attachments',
-      label: '任务资料附件',
+      label: '任务资料',
       count: activeTask.attachments.length,
       show: Boolean(features?.attachments ?? true),
     },
     {
       key: 'exports',
-      label: 'Word 版本与下载',
+      label: 'Word 版本',
       count: activeTask.exports.length,
       show: Boolean(features?.word ?? true) && (isInspection || activeTask.exports.length > 0),
     },
@@ -193,7 +198,7 @@ export const SwaMaterialPanel: React.FC<Props> = ({
   const visibleTabs = tabs.filter((t) => t.show);
   const effectiveTab: MaterialTabKey = visibleTabs.some((t) => t.key === activeTab)
     ? activeTab
-    : 'evidence';
+    : visibleTabs[0]?.key || 'evidence';
 
   const handleOpenParts = async (attId: string, attName: string) => {
     setLoadingPartsId(attId);
@@ -207,12 +212,14 @@ export const SwaMaterialPanel: React.FC<Props> = ({
   const affectedRefsForRemoval = confirmRemoveAttId
     ? activeTask.refs.filter((r) => {
         const att = activeTask.attachments.find((a) => a.id === confirmRemoveAttId);
-        return (
-          r.source_id === confirmRemoveAttId ||
-          (att && r.title === att.name)
-        );
+        return r.source_id === confirmRemoveAttId || (att && r.title === att.name);
       })
     : [];
+
+  const effectiveFacts = dirtyDraft.facts !== undefined ? dirtyDraft.facts : activeTask.draft.facts;
+  const effectivePending =
+    dirtyDraft.pending !== undefined ? dirtyDraft.pending : activeTask.draft.pending;
+  const effectiveNext = dirtyDraft.next !== undefined ? dirtyDraft.next : activeTask.draft.next;
 
   return (
     <div className="flex flex-col h-full min-h-0 bg-[#F7F7F5] overflow-hidden">
@@ -225,8 +232,9 @@ export const SwaMaterialPanel: React.FC<Props> = ({
               <button
                 key={t.key}
                 type="button"
+                data-testid={`material-tab-${t.key}`}
                 onClick={() => onTabChange(t.key)}
-                className={`px-3 py-1.5 rounded-lg text-[13px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
+                className={`px-3 py-1.5 rounded-lg text-[13.5px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
                   active
                     ? 'bg-[#FFF4F0] text-[#DF5A2B]'
                     : 'text-[#52525B] hover:bg-[#F7F7F5] hover:text-[#18181B]'
@@ -235,10 +243,8 @@ export const SwaMaterialPanel: React.FC<Props> = ({
                 <span>{t.label}</span>
                 {t.count !== undefined && t.count > 0 && (
                   <span
-                    className={`px-1.5 py-0.2 rounded text-[11px] tabular-nums ${
-                      active
-                        ? 'bg-[#DF5A2B] text-white'
-                        : 'bg-[#F3F3F1] text-[#52525B]'
+                    className={`px-1.5 py-0.2 rounded text-[11.5px] tabular-nums ${
+                      active ? 'bg-[#DF5A2B] text-white' : 'bg-[#F3F3F1] text-[#52525B]'
                     }`}
                   >
                     {t.count}
@@ -249,22 +255,25 @@ export const SwaMaterialPanel: React.FC<Props> = ({
           })}
         </div>
 
-        {library && (
-          <span
-            className="text-[11.5px] text-[#71717A] tabular-nums hidden xl:inline"
-            title="登记资料总数包含同一法规的不同版本与演练附件，不代表独立现行法规数量"
+        {onClosePanel && (
+          <button
+            type="button"
+            data-testid="material-close-btn"
+            onClick={onClosePanel}
+            className="h-8 px-2.5 rounded-lg border border-[#E5E5E3] bg-white hover:bg-[#EFEFED] text-[13px] text-[#52525B] hover:text-[#18181B] inline-flex items-center gap-1 cursor-pointer shrink-0"
           >
-            资料库登记 {library.total} 份 · 可读副本 {library.readable} 份
-          </span>
+            <PanelRightClose className="w-3.5 h-3.5" />
+            收起资料
+          </button>
         )}
       </div>
 
-      {/* Persistent Independent Task Warnings Strip (NEVER auto-cleared by flip/export!) */}
+      {/* Persistent Independent Task Warnings Strip */}
       {activeTask.warnings.length > 0 && (
-        <div className="mx-4 mt-3 rounded-xl border border-[#F5D0C5] bg-[#FFFBF9] px-3.5 py-2.5 space-y-1 text-[12.5px] text-[#B91C1C] shrink-0">
+        <div className="mx-4 mt-3 rounded-xl border border-[#F5D0C5] bg-[#FFFBF9] px-3.5 py-2.5 space-y-1 text-[13px] text-[#B91C1C] shrink-0">
           <div className="font-semibold inline-flex items-center gap-1.5">
-            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-            当前任务未解决事项与风险提示（共 {activeTask.warnings.length} 条 · 独立于底稿字段）
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            待核事项与提示（{activeTask.warnings.length}）
           </div>
           {activeTask.warnings.map((w, i) => (
             <div key={i} className="leading-snug pl-5">
@@ -276,24 +285,24 @@ export const SwaMaterialPanel: React.FC<Props> = ({
 
       {/* Scrollable Main Content */}
       <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-4">
-        {/* 02-transfer FIX: Persistent Independent Read-Only Transfer Provenance Card (survives refresh!) */}
+        {/* 02-transfer: Persistent Independent Read-Only Transfer Provenance Card */}
         {activeTransferProvenance && (
           <section
             data-testid="transfer-provenance-card"
-            className="rounded-2xl border border-[#F5D0C5] bg-white p-4 space-y-2.5 text-[12.5px]"
+            className="rounded-2xl border border-[#F5D0C5] bg-white p-4 space-y-2.5 text-[13.5px]"
           >
             <div className="flex items-start justify-between gap-2 flex-wrap">
               <div className="space-y-0.5">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <span className="px-2 py-0.5 rounded bg-[#FFF4F0] text-[#DF5A2B] font-semibold text-[11.5px]">
+                  <span className="px-2 py-0.5 rounded bg-[#FFF4F0] text-[#DF5A2B] font-semibold text-[12px]">
                     来源查询只读追溯
                   </span>
-                  <span className="font-mono text-[11.5px] text-[#71717A]">
+                  <span className="font-mono text-[12px] text-[#71717A]">
                     源任务 {activeTransferProvenance.sourceTaskId.slice(0, 8)} · 轮次{' '}
                     {activeTransferProvenance.sourceTurnId.slice(0, 8)}
                   </span>
                 </div>
-                <div className="text-[13.5px] font-semibold text-[#18181B]">
+                <div className="text-[14.5px] font-semibold text-[#18181B]">
                   关联原问题：{activeTransferProvenance.sourceQuestion}
                 </div>
               </div>
@@ -301,8 +310,12 @@ export const SwaMaterialPanel: React.FC<Props> = ({
               <div className="flex items-center gap-1.5 flex-wrap shrink-0">
                 <button
                   type="button"
-                  onClick={() => void selectTask(activeTransferProvenance.sourceTaskId)}
-                  className="h-7.5 px-2.5 rounded-lg border border-[#E5E5E3] bg-[#FAFAFA] hover:border-[#DF5A2B] text-[12px] text-[#18181B] cursor-pointer"
+                  onClick={() =>
+                    requestGuardedAction('回看源查询任务', () =>
+                      selectTask(activeTransferProvenance.sourceTaskId),
+                    )
+                  }
+                  className="h-8 px-3 rounded-lg border border-[#E5E5E3] bg-[#FAFAFA] hover:border-[#DF5A2B] text-[12.5px] text-[#18181B] cursor-pointer"
                 >
                   回看源查询任务
                 </button>
@@ -321,17 +334,23 @@ export const SwaMaterialPanel: React.FC<Props> = ({
                         '（原查询只读来源，新任务须重新核引）。';
                       void saveDirtyDraft({ origin: originText });
                     }}
-                    className="h-7.5 px-2.5 rounded-lg border border-[#DF5A2B] bg-[#FFF4F0] hover:bg-[#FDE8E0] text-[12px] text-[#DF5A2B] font-medium cursor-pointer"
+                    className="h-8 px-3 rounded-lg border border-[#DF5A2B] bg-[#FFF4F0] hover:bg-[#FDE8E0] text-[12.5px] text-[#DF5A2B] font-medium cursor-pointer"
                   >
-                    手工写入「问题来源」存服务端
+                    写入「问题来源」
                   </button>
                 )}
               </div>
             </div>
 
+            {activeTransferProvenance.sourceAnswerSummary && (
+              <div className="rounded-xl bg-[#FAFAFA] border border-[#E5E5E3] px-3 py-2 text-[13px] text-[#3F3F46] leading-relaxed">
+                原查询回答摘要：{activeTransferProvenance.sourceAnswerSummary}
+              </div>
+            )}
+
             {activeTransferProvenance.sourceRefs.length > 0 && (
               <div className="space-y-1.5">
-                <div className="text-[11.5px] font-semibold text-[#71717A]">
+                <div className="text-[12.5px] font-semibold text-[#71717A]">
                   来源题名、版本与定位（仅只读摘录，未沿用旧 E 编号，新任务须重新核引）：
                 </div>
                 <div className="space-y-1.5">
@@ -340,14 +359,14 @@ export const SwaMaterialPanel: React.FC<Props> = ({
                       key={i}
                       className="rounded-xl border border-[#E5E5E3] bg-[#FAFAFA] px-3 py-2 space-y-1"
                     >
-                      <div className="flex items-center justify-between gap-2 flex-wrap text-[12px]">
+                      <div className="flex items-center justify-between gap-2 flex-wrap text-[13px]">
                         <span className="font-semibold text-[#18181B]">
                           {sr.title} · {sr.version}
                         </span>
                         <span className="text-[#71717A]">{sr.location}</span>
                       </div>
                       {sr.quote && (
-                        <div className="text-[12px] text-[#52525B] whitespace-pre-wrap leading-relaxed">
+                        <div className="text-[13px] text-[#52525B] whitespace-pre-wrap leading-relaxed">
                           “{sr.quote}”
                         </div>
                       )}
@@ -358,7 +377,7 @@ export const SwaMaterialPanel: React.FC<Props> = ({
             )}
 
             {activeTransferProvenance.pendingConditions.length > 0 && (
-              <div className="rounded-xl bg-[#FFFBF9] border border-[#F5D0C5] px-3 py-2 text-[12px] text-[#B91C1C] space-y-0.5">
+              <div className="rounded-xl bg-[#FFFBF9] border border-[#F5D0C5] px-3 py-2 text-[13px] text-[#B91C1C] space-y-0.5">
                 <div className="font-semibold">待核条件：</div>
                 {activeTransferProvenance.pendingConditions.map((pc, idx) => (
                   <div key={idx}>• {pc}</div>
@@ -366,8 +385,8 @@ export const SwaMaterialPanel: React.FC<Props> = ({
               </div>
             )}
 
-            <div className="text-[11.5px] text-[#71717A] leading-snug">
-              说明：本只读追溯卡保存在本机浏览器本地（未扩展 SWA-4.1 后端 /new 字段，不跨浏览器同步；如需服务端持久化，可点击上方按钮手工写入「问题来源」）。新任务不沿用旧 E 编号，也不自动跨任务复制照片。
+            <div className="text-[12.5px] text-[#71717A] leading-snug">
+              本只读追溯卡片保存在当前浏览器本地，刷新仍可查看；如需同步服务端，可点击上方「写入问题来源」。新任务不沿用旧引用编号，也不自动复制照片。
             </div>
           </section>
         )}
@@ -378,39 +397,39 @@ export const SwaMaterialPanel: React.FC<Props> = ({
             {/* Missing Material Explicit Card */}
             {latestAssistantMsg?.result?.kind === 'missing' && (
               <div className="rounded-2xl border border-[#FECACA] bg-white p-4 space-y-2">
-                <div className="flex items-center gap-2 text-[#B91C1C] font-semibold text-[14px]">
+                <div className="flex items-center gap-2 text-[#B91C1C] font-semibold text-[15px]">
                   <AlertCircle className="w-4 h-4 shrink-0" />
-                  所查版本缺少可核对正文（未用其他版本顶替）
+                  所查版本缺少可核对正文（不代表没有规定，也不以其他版本顶替）
                 </div>
-                <p className="text-[13px] text-[#52525B] leading-relaxed">
+                <p className="text-[14px] text-[#3F3F46] leading-relaxed">
                   {latestAssistantMsg.text}
                 </p>
-                <div className="text-[12px] text-[#71717A] bg-[#FAFAFA] border border-[#E5E5E3] rounded-lg px-3 py-2">
-                  下一步建议：如需核对该版本具体条款，请上传对应版本的 TXT/DOCX/PDF 原件，或在对话中明确改查已有全文副本的其他版本。
+                <div className="text-[13px] text-[#52525B] bg-[#FAFAFA] border border-[#E5E5E3] rounded-xl px-3.5 py-2.5 leading-relaxed">
+                  <strong>补充后能判断什么：</strong>上传对应版本的 TXT/DOCX/PDF 原件，或在对话中明确改查已有全文副本的其他版本后，即可核对具体条款原文与适用条件。
                 </div>
               </div>
             )}
 
-            {/* Side-by-Side Comparison Panel when compare */}
+            {/* Side-by-Side Comparison Panel when compare (auto-stacks below xl / narrow columns!) */}
             {isCompareMode && activeTask.refs.length >= 2 && (
               <div className="bg-white border border-[#E5E5E3] rounded-2xl p-4 space-y-3">
                 <div className="flex items-start justify-between gap-2 flex-wrap">
                   <div>
-                    <h3 className="text-[14.5px] font-semibold text-[#18181B]">
+                    <h3 className="text-[15px] font-semibold text-[#18181B]">
                       并排原文与版本比对
                     </h3>
-                    <p className="text-[12px] text-[#71717A] mt-0.5">
-                      仅展示本次服务端返回的已核对位置，未提及的条文不代表已比对完成。
+                    <p className="text-[13px] text-[#71717A] mt-0.5">
+                      按同一事项对齐本次核对到的版本位置；未提及条款不代表已比对完成，缺失版本不以他版补齐。
                     </p>
                   </div>
                   {activeTask.refs.some((r) => r.grade !== 'full') && (
-                    <span className="px-2 py-0.5 rounded bg-[#FFF4F0] border border-[#F5D0C5] text-[#DF5A2B] text-[11.5px] font-medium">
-                      含节选材料 · 非全文比对
+                    <span className="px-2.5 py-0.5 rounded-md bg-[#FFF4F0] border border-[#F5D0C5] text-[#DF5A2B] text-[12px] font-medium">
+                      含节选或题录材料 · 非全文比对
                     </span>
                   )}
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
                   {activeTask.refs.map((r) => {
                     const gs = GRADE_STYLE[r.valid ? r.grade : 'unavailable'];
                     return (
@@ -425,22 +444,22 @@ export const SwaMaterialPanel: React.FC<Props> = ({
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2 flex-wrap">
-                          <span className="px-2 py-0.5 rounded bg-[#18181B] text-white text-[11.5px] font-semibold">
+                          <span className="px-2 py-0.5 rounded bg-[#18181B] text-white text-[12px] font-semibold">
                             [{r.ref}] {r.version}
                           </span>
-                          <span className={`px-2 py-0.5 rounded text-[11px] font-medium ${gs.cls}`}>
+                          <span className={`px-2 py-0.5 rounded text-[11.5px] font-medium ${gs.cls}`}>
                             {gs.label}
                           </span>
                         </div>
-                        <div className="text-[13px] font-semibold text-[#18181B]">{r.title}</div>
-                        <div className="text-[12px] text-[#71717A]">
-                          定位：{r.location} ｜ 分类：{r.category}
+                        <div className="text-[14px] font-semibold text-[#18181B]">{r.title}</div>
+                        <div className="text-[13px] text-[#71717A]">
+                          条款定位：{r.location} ｜ 分类：{r.category}
                         </div>
-                        <div className="rounded-lg bg-white border border-[#E5E5E3] p-3 text-[13px] text-[#18181B] leading-relaxed whitespace-pre-wrap">
-                          {r.quote || '（无原文引文）'}
+                        <div className="rounded-lg bg-white border border-[#E5E5E3] p-3 text-[14px] text-[#18181B] leading-relaxed whitespace-pre-wrap">
+                          {r.quote || '（该条仅有题录信息，无可用原文引文）'}
                         </div>
                         {r.restriction && (
-                          <div className="text-[12px] text-[#B91C1C]">{r.restriction}</div>
+                          <div className="text-[13px] text-[#B91C1C]">{r.restriction}</div>
                         )}
                       </div>
                     );
@@ -452,69 +471,72 @@ export const SwaMaterialPanel: React.FC<Props> = ({
             {/* Full Reference Evidence Cards */}
             <div className="bg-white border border-[#E5E5E3] rounded-2xl p-4 space-y-3">
               <div className="flex items-center justify-between gap-2 flex-wrap">
-                <h3 className="text-[14.5px] font-semibold text-[#18181B] inline-flex items-center gap-1.5">
+                <h3 className="text-[15px] font-semibold text-[#18181B] inline-flex items-center gap-1.5">
                   <BookOpen className="w-4 h-4 text-[#DF5A2B]" />
-                  本任务已绑定证据与原件定位（{activeTask.refs.length}）
+                  依据与原件定位（{activeTask.refs.length}）
                 </h3>
-                <span className="text-[12px] text-[#71717A]">
-                  逐字展示服务端返回 quote；缺可打开 PDF 时显示可核页码/副本行号，不虚造链接
+                <span className="text-[12.5px] text-[#71717A]">
+                  展示来源、版本、条款位置、可用原文与有效性限制
                 </span>
               </div>
 
               {activeTask.refs.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-[#D4D4D2] bg-[#FAFAFA] p-6 text-center text-[13px] text-[#71717A]">
-                  本任务暂无已绑定的原件引用。在对话中查具体条款或基于已上传资料提问后，服务端核验的引文将显示在此处。
+                <div className="rounded-xl border border-dashed border-[#D4D4D2] bg-[#FAFAFA] p-6 text-center text-[14px] text-[#71717A]">
+                  当前暂无已绑定的原件引用。查询具体条款或基于本任务已上传资料提问后，核验依据会显示在此处。
                 </div>
               ) : (
-                <div className="space-y-2.5">
+                <div className="space-y-3">
                   {activeTask.refs.map((r) => {
                     const gs = GRADE_STYLE[r.valid ? r.grade : 'unavailable'];
                     const focused = focusedRefCode === r.ref;
                     return (
                       <div
                         key={r.ref}
+                        ref={(el) => {
+                          refCardElsRef.current[r.ref] = el;
+                        }}
+                        data-testid={`ref-card-${r.ref}`}
                         onClick={() => setFocusedRefCode(r.ref)}
-                        className={`rounded-xl border p-3.5 space-y-2 transition-colors cursor-pointer ${
+                        className={`rounded-xl border p-4 space-y-2.5 transition-colors cursor-pointer ${
                           !r.valid
                             ? 'border-[#FECACA] bg-[#FEF2F2]/50'
                             : focused
-                              ? 'border-[#DF5A2B] bg-[#FFFBF9]'
+                              ? 'border-[#DF5A2B] bg-[#FFFBF9] ring-1 ring-[#DF5A2B]/30'
                               : 'border-[#E5E5E3] bg-[#FAFAFA] hover:border-[#18181B]'
                         }`}
                       >
                         <div className="flex items-start justify-between gap-2 flex-wrap">
-                          <div className="space-y-0.5 min-w-0">
+                          <div className="space-y-1 min-w-0">
                             <div className="flex items-center gap-2 flex-wrap">
-                              <span className="font-mono text-[12px] font-semibold px-1.5 py-0.5 rounded bg-[#18181B] text-white">
+                              <span className="font-mono text-[12.5px] font-semibold px-1.5 py-0.5 rounded bg-[#18181B] text-white">
                                 {r.ref}
                               </span>
                               <span
-                                className={`text-[14px] font-semibold ${
+                                className={`text-[15px] font-semibold ${
                                   r.valid ? 'text-[#18181B]' : 'text-[#B91C1C] line-through'
                                 }`}
                               >
                                 {r.title}
                               </span>
-                              <span className="px-2 py-0.5 rounded bg-white border border-[#E5E5E3] text-[12px] text-[#52525B]">
+                              <span className="px-2 py-0.5 rounded bg-white border border-[#E5E5E3] text-[12.5px] text-[#52525B]">
                                 {r.version || '版本待核'}
                               </span>
                             </div>
-                            <div className="text-[12px] text-[#71717A]">
-                              可核定位：{r.location} ｜ 类别：{r.category}
-                              {r.sha256 ? ` ｜ SHA256: ${r.sha256.slice(0, 12)}…` : ''}
+                            <div className="text-[13px] text-[#71717A]">
+                              条款位置：{r.location} ｜ 类别：{r.category}
                             </div>
                           </div>
-                          <span className={`px-2 py-0.5 rounded text-[11.5px] font-medium shrink-0 ${gs.cls}`}>
+                          <span className={`px-2 py-0.5 rounded text-[12px] font-medium shrink-0 ${gs.cls}`}>
                             {gs.label}
                           </span>
                         </div>
 
-                        <div className="rounded-lg bg-white border border-[#E5E5E3] p-3 text-[13px] text-[#18181B] leading-relaxed whitespace-pre-wrap">
-                          {r.quote}
+                        <div className="rounded-lg bg-white border border-[#E5E5E3] p-3.5 text-[14.5px] text-[#18181B] leading-relaxed whitespace-pre-wrap">
+                          {r.quote || '（无可用原文内容）'}
                         </div>
 
-                        {!r.valid && (
-                          <div className="text-[12px] text-[#B91C1C] font-medium">
+                        {(r.restriction || !r.valid) && (
+                          <div className="text-[13px] text-[#B91C1C] font-medium">
                             {r.restriction || '该引用已失效，禁止继续作为有效原件使用或用于导出。'}
                           </div>
                         )}
@@ -530,19 +552,57 @@ export const SwaMaterialPanel: React.FC<Props> = ({
         {/* ==================== TAB 2: 核查底稿与建议差异审批 ==================== */}
         {effectiveTab === 'draft' && (
           <div className="space-y-4">
+            {/* Process-First Priority Summary Strip: 现场描述 · 已确认内容 · 待核条件 · 附件与下一步 */}
+            <div className="bg-white border border-[#E5E5E3] rounded-2xl p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <h3 className="text-[15px] font-semibold text-[#18181B]">当前核查要点</h3>
+                <div className="flex items-center gap-2 text-[12.5px] text-[#71717A] flex-wrap">
+                  <span>已上传资料 {activeTask.attachments.length} 份</span>
+                  <span>·</span>
+                  <span>已确认字段 {activeTask.confirmed.length} 项</span>
+                  {!features?.images && (
+                    <>
+                      <span>·</span>
+                      <span className="text-[#B45309]">未接入视觉识图（口述照片须人工核验）</span>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-[13.5px]">
+                <div className="rounded-xl border border-[#E5E5E3] bg-[#FAFAFA] p-3 space-y-1">
+                  <div className="text-[12px] font-semibold text-[#71717A]">现场描述（事实）</div>
+                  <div className="text-[#18181B] leading-relaxed whitespace-pre-wrap">
+                    {effectiveFacts || '尚未填写现场事实（仅对话口述或假设不会自动写入底稿）'}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-[#E5E5E3] bg-[#FAFAFA] p-3 space-y-1">
+                  <div className="text-[12px] font-semibold text-[#71717A]">待核条件与下一步</div>
+                  <div className="text-[#18181B] leading-relaxed whitespace-pre-wrap">
+                    {effectivePending || effectiveNext
+                      ? [effectivePending ? `待核：${effectivePending}` : '', effectiveNext ? `下一步：${effectiveNext}` : '']
+                          .filter(Boolean)
+                          .join('\n')
+                      : '暂无待核条件，可结合右侧助手梳理缺口后人工确认。'}
+                  </div>
+                </div>
+              </div>
+            </div>
+
             {/* Pending Assistant Proposals Diff & Approval Card */}
             {proposalFields.length > 0 && (
-              <div className="rounded-2xl border-2 border-[#DF5A2B] bg-white p-4 space-y-3">
-                <div className="flex items-start justify-between gap-2 flex-wrap">
-                  <div>
-                    <h3 className="text-[14.5px] font-semibold text-[#18181B] inline-flex items-center gap-1.5">
-                      <ClipboardCheck className="w-4 h-4 text-[#DF5A2B]" />
-                      待人工决定的助手修改建议（{proposalFields.length} 个字段）
-                    </h3>
-                    <p className="text-[12px] text-[#71717A] mt-0.5">
-                      采纳所选字段后，未勾选的其余建议将被清除并保留原值；选择“全部保留原值”则清空本次全部建议。
-                    </p>
-                  </div>
+              <div
+                data-testid="pending-proposals-card"
+                className="rounded-2xl border-2 border-[#DF5A2B] bg-white p-4 space-y-3"
+              >
+                <div>
+                  <h3 className="text-[15px] font-semibold text-[#18181B] inline-flex items-center gap-1.5">
+                    <ClipboardCheck className="w-4 h-4 text-[#DF5A2B]" />
+                    本轮助手修改建议（{proposalFields.length} 项待决定）
+                  </h3>
+                  <p className="text-[13px] text-[#71717A] mt-0.5">
+                    仅在您勾选采纳后写入底稿；选择「全部保留原值」将拒绝并清空本轮建议，已确认字段不会被自动覆盖。
+                  </p>
                 </div>
 
                 <div className="space-y-2.5">
@@ -554,7 +614,7 @@ export const SwaMaterialPanel: React.FC<Props> = ({
                     return (
                       <div
                         key={f}
-                        className="rounded-xl border border-[#E5E5E3] bg-[#FAFAFA] p-3 space-y-2 text-[13px]"
+                        className="rounded-xl border border-[#E5E5E3] bg-[#FAFAFA] p-3.5 space-y-2 text-[14px]"
                       >
                         <label className="flex items-center justify-between gap-2 cursor-pointer">
                           <span className="inline-flex items-center gap-2 font-semibold text-[#18181B]">
@@ -570,26 +630,28 @@ export const SwaMaterialPanel: React.FC<Props> = ({
                             />
                             {SWA_FIELD_META[f].label}
                             {isConfirmed && (
-                              <span className="px-1.5 py-0.2 rounded bg-[#ECFDF5] text-[#15803D] text-[11px] font-medium">
+                              <span className="px-2 py-0.5 rounded bg-[#ECFDF5] text-[#15803D] text-[12px] font-medium">
                                 原值已人工确认
                               </span>
                             )}
                           </span>
-                          <span className="text-[11.5px] text-[#DF5A2B]">
-                            {checked ? '将采纳此建议' : '将保留原值'}
+                          <span className="text-[12.5px] text-[#DF5A2B]">
+                            {checked ? '将采纳建议' : '将保留原值'}
                           </span>
                         </label>
 
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-[12.5px]">
-                          <div className="rounded-lg border border-[#E5E5E3] bg-white p-2.5 space-y-1">
-                            <div className="text-[11px] font-semibold text-[#71717A]">当前原值</div>
-                            <div className="text-[#52525B] whitespace-pre-wrap">
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-[13.5px]">
+                          <div className="rounded-lg border border-[#E5E5E3] bg-white p-3 space-y-1">
+                            <div className="text-[12px] font-semibold text-[#71717A]">当前原值</div>
+                            <div className="text-[#52525B] whitespace-pre-wrap leading-relaxed">
                               {originalVal || '（空白）'}
                             </div>
                           </div>
-                          <div className="rounded-lg border border-[#F5D0C5] bg-[#FFFBF9] p-2.5 space-y-1">
-                            <div className="text-[11px] font-semibold text-[#DF5A2B]">助手建议值</div>
-                            <div className="text-[#18181B] whitespace-pre-wrap">{proposedVal}</div>
+                          <div className="rounded-lg border border-[#F5D0C5] bg-[#FFFBF9] p-3 space-y-1">
+                            <div className="text-[12px] font-semibold text-[#DF5A2B]">助手建议值</div>
+                            <div className="text-[#18181B] whitespace-pre-wrap leading-relaxed">
+                              {proposedVal}
+                            </div>
                           </div>
                         </div>
                       </div>
@@ -600,16 +662,18 @@ export const SwaMaterialPanel: React.FC<Props> = ({
                 <div className="flex items-center justify-end gap-2 flex-wrap pt-1">
                   <button
                     type="button"
+                    data-testid="reject-all-proposals-btn"
                     onClick={() => void decideProposals([])}
-                    className="h-9 px-3.5 rounded-xl border border-[#E5E5E3] bg-white hover:bg-[#EFEFED] text-[13px] font-medium text-[#18181B] cursor-pointer"
+                    className="h-9.5 px-4 rounded-xl border border-[#E5E5E3] bg-white hover:bg-[#EFEFED] text-[13.5px] font-medium text-[#18181B] cursor-pointer"
                   >
                     全部保留原值
                   </button>
                   <button
                     type="button"
+                    data-testid="accept-selected-proposals-btn"
                     disabled={selectedProposalFields.length === 0}
                     onClick={() => void decideProposals(selectedProposalFields)}
-                    className="h-9 px-4 rounded-xl bg-[#DF5A2B] hover:bg-[#C94B20] disabled:bg-[#D4D4D2] text-white text-[13px] font-medium cursor-pointer"
+                    className="h-9.5 px-4 rounded-xl bg-[#DF5A2B] hover:bg-[#C94B20] disabled:bg-[#D4D4D2] text-white text-[13.5px] font-medium cursor-pointer"
                   >
                     采纳所选建议（{selectedProposalFields.length} 项）
                   </button>
@@ -621,11 +685,9 @@ export const SwaMaterialPanel: React.FC<Props> = ({
             <div className="bg-white border border-[#E5E5E3] rounded-2xl p-4 space-y-3.5">
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div>
-                  <h3 className="text-[15px] font-semibold text-[#18181B]">
-                    核查底稿字段（手工保存仅提交改动字段）
-                  </h3>
-                  <p className="text-[12px] text-[#71717A] mt-0.5">
-                    手工保存的字段会自动标记为「人工已确认」，后续助手建议不会直接覆盖您的确认值。
+                  <h3 className="text-[15px] font-semibold text-[#18181B]">核查底稿编辑</h3>
+                  <p className="text-[13px] text-[#71717A] mt-0.5">
+                    保存时仅提交改动字段并标记为「人工已确认」，保留随后继续编辑能力。
                   </p>
                 </div>
                 <div className="flex items-center gap-2 flex-wrap">
@@ -633,39 +695,40 @@ export const SwaMaterialPanel: React.FC<Props> = ({
                     <button
                       type="button"
                       onClick={onBackfillToLocalDraft}
-                      className="h-9 px-3 rounded-xl border border-[#E5E5E3] bg-[#FAFAFA] hover:bg-[#EFEFED] text-[12.5px] font-medium text-[#18181B] inline-flex items-center gap-1 cursor-pointer"
+                      className="h-9 px-3 rounded-xl border border-[#E5E5E3] bg-[#FAFAFA] hover:bg-[#EFEFED] text-[13px] font-medium text-[#18181B] inline-flex items-center gap-1 cursor-pointer"
                     >
                       <FilePlus2 className="w-3.5 h-3.5 text-[#DF5A2B]" />
-                      回填至本地检查草稿
+                      回填至本地草稿
                     </button>
                   )}
                   {hasDirtyDraft && (
                     <button
                       type="button"
                       onClick={clearDirtyDraft}
-                      className="h-9 px-3 rounded-xl border border-[#E5E5E3] bg-white text-[12.5px] text-[#71717A] cursor-pointer"
+                      className="h-9 px-3 rounded-xl border border-[#E5E5E3] bg-white text-[13px] text-[#71717A] cursor-pointer"
                     >
                       放弃未保存改动
                     </button>
                   )}
                   <button
                     type="button"
+                    data-testid="save-draft-btn"
                     disabled={!hasDirtyDraft || savingDraft || activeTask.busy}
                     onClick={() => void saveDirtyDraft()}
-                    className="h-9 px-4 rounded-xl bg-[#18181B] hover:bg-[#27272A] disabled:bg-[#D4D4D2] text-white text-[13px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                    className="h-9 px-4 rounded-xl bg-[#18181B] hover:bg-[#27272A] disabled:bg-[#D4D4D2] text-white text-[13.5px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     {savingDraft ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
                     ) : (
                       <Save className="w-3.5 h-3.5" />
                     )}
-                    仅保存已修改字段
+                    保存已修改字段
                   </button>
                 </div>
               </div>
 
               <div className="grid grid-cols-1 gap-3">
-                {SWA_FIELDS.map((f) => {
+                {ORDERED_DRAFT_FIELDS.map((f) => {
                   const serverVal = activeTask.draft[f] || '';
                   const currentVal = dirtyDraft[f] !== undefined ? dirtyDraft[f]! : serverVal;
                   const isDirty = dirtyDraft[f] !== undefined && dirtyDraft[f] !== serverVal;
@@ -674,40 +737,41 @@ export const SwaMaterialPanel: React.FC<Props> = ({
                   return (
                     <label
                       key={f}
-                      className={`block rounded-xl border p-3 space-y-1.5 ${
+                      className={`block rounded-xl border p-3.5 space-y-1.5 ${
                         isDirty
                           ? 'border-[#DF5A2B] bg-[#FFFBF9]'
                           : 'border-[#E5E5E3] bg-[#FAFAFA]/60'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2 flex-wrap">
-                        <span className="text-[13px] font-semibold text-[#18181B]">
+                        <span className="text-[14px] font-semibold text-[#18181B]">
                           {SWA_FIELD_META[f].label}
                         </span>
-                        <div className="flex items-center gap-1.5 text-[11px]">
+                        <div className="flex items-center gap-1.5 text-[12px]">
                           {isConfirmed && (
-                            <span className="px-1.5 py-0.2 rounded bg-[#ECFDF5] text-[#15803D] font-medium inline-flex items-center gap-0.5">
-                              <CheckCircle2 className="w-3 h-3" /> 人工已确认
+                            <span className="px-2 py-0.5 rounded bg-[#ECFDF5] text-[#15803D] font-medium inline-flex items-center gap-0.5">
+                              <CheckCircle2 className="w-3.5 h-3.5" /> 人工已确认
                             </span>
                           )}
                           {hasProposal && (
-                            <span className="px-1.5 py-0.2 rounded bg-[#FFF4F0] text-[#DF5A2B] font-medium">
+                            <span className="px-2 py-0.5 rounded bg-[#FFF4F0] text-[#DF5A2B] font-medium">
                               有待审建议
                             </span>
                           )}
                           {isDirty && (
-                            <span className="px-1.5 py-0.2 rounded bg-[#18181B] text-white font-medium">
+                            <span className="px-2 py-0.5 rounded bg-[#18181B] text-white font-medium">
                               未保存修改
                             </span>
                           )}
                         </div>
                       </div>
                       <textarea
+                        data-testid={`draft-field-${f}`}
                         rows={f === 'location' || f === 'origin' ? 1 : 2}
                         value={currentVal}
                         onChange={(e) => setDirtyDraftField(f, e.target.value)}
                         placeholder={SWA_FIELD_META[f].placeholder}
-                        className="w-full px-3 py-2 rounded-lg border border-[#E5E5E3] bg-white focus:border-[#18181B] focus:outline-none text-[13px] text-[#18181B] leading-relaxed"
+                        className="w-full px-3 py-2 rounded-lg border border-[#E5E5E3] bg-white focus:border-[#18181B] focus:outline-none text-[14.5px] text-[#18181B] leading-relaxed"
                       />
                     </label>
                   );
@@ -715,78 +779,94 @@ export const SwaMaterialPanel: React.FC<Props> = ({
               </div>
             </div>
 
-            {/* Historical Draft Versions & Protected Restore */}
+            {/* Collapsible Historical Draft Versions & Protected Restore */}
             {activeTask.versions.length > 0 && (
               <div className="bg-white border border-[#E5E5E3] rounded-2xl p-4 space-y-2.5">
-                <div className="text-[14px] font-semibold text-[#18181B] inline-flex items-center gap-1.5">
-                  <History className="w-4 h-4 text-[#DF5A2B]" />
-                  历史稿件版本（{activeTask.versions.length}）
-                </div>
-                <div className="space-y-2">
-                  {[...activeTask.versions].reverse().map((v) => (
-                    <div
-                      key={v.number}
-                      className="rounded-xl border border-[#E5E5E3] bg-[#FAFAFA] px-3.5 py-2.5 flex items-center justify-between gap-2 flex-wrap text-[12.5px]"
-                    >
-                      <div>
-                        <span className="font-mono font-semibold text-[#18181B] mr-2">
-                          v{v.number}
-                        </span>
-                        <span className="text-[#18181B]">{v.label}</span>
-                        <span className="text-[#A1A1AA] ml-2 tabular-nums">{v.created.slice(0, 16)}</span>
-                      </div>
-                      {confirmRestoreNum === v.number ? (
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-[#B91C1C]">
-                            {hasDirtyDraft ? '存在未保存改动，确认覆盖恢复？' : '确认恢复到此版？'}
+                <button
+                  type="button"
+                  onClick={() => setVersionsExpanded((v) => !v)}
+                  className="w-full flex items-center justify-between gap-2 text-[14.5px] font-semibold text-[#18181B] cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <History className="w-4 h-4 text-[#DF5A2B]" />
+                    历史稿件版本（{activeTask.versions.length}）
+                  </span>
+                  {versionsExpanded ? (
+                    <ChevronUp className="w-4 h-4 text-[#71717A]" />
+                  ) : (
+                    <ChevronDown className="w-4 h-4 text-[#71717A]" />
+                  )}
+                </button>
+
+                {versionsExpanded && (
+                  <div className="space-y-2 pt-1">
+                    {[...activeTask.versions].reverse().map((v) => (
+                      <div
+                        key={v.number}
+                        className="rounded-xl border border-[#E5E5E3] bg-[#FAFAFA] px-3.5 py-2.5 flex items-center justify-between gap-2 flex-wrap text-[13.5px]"
+                      >
+                        <div>
+                          <span className="font-mono font-semibold text-[#18181B] mr-2">
+                            v{v.number}
                           </span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setConfirmRestoreNum(null);
-                              void restoreVersion(v.number);
-                            }}
-                            className="px-2.5 py-1 rounded-lg bg-[#B91C1C] text-white text-[12px] font-medium cursor-pointer"
-                          >
-                            确认恢复
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setConfirmRestoreNum(null)}
-                            className="px-2 py-1 rounded-lg border border-[#E5E5E3] bg-white text-[12px] cursor-pointer"
-                          >
-                            取消
-                          </button>
+                          <span className="text-[#18181B]">{v.label}</span>
+                          <span className="text-[#A1A1AA] ml-2 tabular-nums">
+                            {v.created.slice(0, 16)}
+                          </span>
                         </div>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => setConfirmRestoreNum(v.number)}
-                          className="px-2.5 py-1 rounded-lg border border-[#E5E5E3] bg-white hover:border-[#DF5A2B] text-[#52525B] inline-flex items-center gap-1 cursor-pointer"
-                        >
-                          <RotateCcw className="w-3 h-3" /> 恢复此版
-                        </button>
-                      )}
-                    </div>
-                  ))}
-                </div>
+                        {confirmRestoreNum === v.number ? (
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-[#B91C1C]">
+                              {hasDirtyDraft ? '存在未保存改动，确认覆盖恢复？' : '确认恢复到此版？'}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setConfirmRestoreNum(null);
+                                void restoreVersion(v.number);
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-[#B91C1C] text-white text-[12.5px] font-medium cursor-pointer"
+                            >
+                              确认恢复
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmRestoreNum(null)}
+                              className="px-2.5 py-1 rounded-lg border border-[#E5E5E3] bg-white text-[12.5px] cursor-pointer"
+                            >
+                              取消
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmRestoreNum(v.number)}
+                            className="px-2.5 py-1 rounded-lg border border-[#E5E5E3] bg-white hover:border-[#DF5A2B] text-[#52525B] inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" /> 恢复此版
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
           </div>
         )}
 
-        {/* ==================== TAB 3: 任务资料附件（TXT/DOCX/PDF + 粘贴 + 原文片段 + 影响预警移除） ==================== */}
+        {/* ==================== TAB 3: 任务资料附件 ==================== */}
         {effectiveTab === 'attachments' && (
           <div className="space-y-4">
             <div className="bg-white border border-[#E5E5E3] rounded-2xl p-4 space-y-3">
               <div className="flex items-start justify-between gap-3 flex-wrap">
                 <div>
-                  <h3 className="text-[14.5px] font-semibold text-[#18181B] inline-flex items-center gap-1.5">
+                  <h3 className="text-[15px] font-semibold text-[#18181B] inline-flex items-center gap-1.5">
                     <Paperclip className="w-4 h-4 text-[#DF5A2B]" />
                     本任务资料附件（{activeTask.attachments.length} / 30）
                   </h3>
-                  <p className="text-[12px] text-[#71717A] mt-0.5">
-                    支持 TXT、DOCX、PDF（单次 1–12 件，单件 ≤ 10 MiB，合计 ≤ 32 MiB）。图片、Excel、ZIP 暂不支持上传至助手资料库。
+                  <p className="text-[13px] text-[#71717A] mt-0.5">
+                    支持 TXT、DOCX、PDF（单次 1–12 件，单件 ≤ 10 MiB，合计 ≤ 32 MiB）。图片、Excel、ZIP 暂不支持上传。
                   </p>
                 </div>
 
@@ -794,7 +874,7 @@ export const SwaMaterialPanel: React.FC<Props> = ({
                   <button
                     type="button"
                     onClick={() => void seedFixtureDrillFiles()}
-                    className="h-8.5 px-3 rounded-xl border border-[#DF5A2B] bg-[#FFF4F0] hover:bg-[#FDE8E0] text-[#DF5A2B] text-[12.5px] font-medium cursor-pointer shrink-0"
+                    className="h-9 px-3 rounded-xl border border-[#DF5A2B] bg-[#FFF4F0] hover:bg-[#FDE8E0] text-[#DF5A2B] text-[13px] font-medium cursor-pointer shrink-0"
                   >
                     载入 3 份企业演练材料
                   </button>
@@ -806,7 +886,7 @@ export const SwaMaterialPanel: React.FC<Props> = ({
                   aria-label="资料类别"
                   value={attCategory}
                   onChange={(e) => setAttCategory(e.target.value as Category)}
-                  className="h-9 px-2.5 rounded-xl border border-[#E5E5E3] bg-[#FAFAFA] text-[13px]"
+                  className="h-9.5 px-2.5 rounded-xl border border-[#E5E5E3] bg-[#FAFAFA] text-[13.5px]"
                 >
                   {SWA_CATEGORIES.map((c) => (
                     <option key={c} value={c}>
@@ -817,8 +897,8 @@ export const SwaMaterialPanel: React.FC<Props> = ({
                 <input
                   value={attVersion}
                   onChange={(e) => setAttVersion(e.target.value)}
-                  placeholder="版本号/标识（如 V1.2 草案）"
-                  className="h-9 w-44 px-3 rounded-xl border border-[#E5E5E3] bg-[#FAFAFA] focus:bg-white text-[13px]"
+                  placeholder="版本号/标识（如 V1.2）"
+                  className="h-9.5 w-44 px-3 rounded-xl border border-[#E5E5E3] bg-[#FAFAFA] focus:bg-white text-[13.5px]"
                 />
                 <input
                   ref={fileInputRef}
@@ -840,33 +920,33 @@ export const SwaMaterialPanel: React.FC<Props> = ({
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  className="h-9 px-3.5 rounded-xl bg-[#DF5A2B] hover:bg-[#C94B20] text-white text-[13px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                  className="h-9.5 px-3.5 rounded-xl bg-[#DF5A2B] hover:bg-[#C94B20] text-white text-[13.5px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   <Upload className="w-3.5 h-3.5" /> 选择文件上传
                 </button>
                 <button
                   type="button"
                   onClick={() => setShowPasteForm((v) => !v)}
-                  className="h-9 px-3 rounded-xl border border-[#E5E5E3] bg-white hover:bg-[#EFEFED] text-[13px] text-[#18181B] cursor-pointer"
+                  className="h-9.5 px-3 rounded-xl border border-[#E5E5E3] bg-white hover:bg-[#EFEFED] text-[13.5px] text-[#18181B] cursor-pointer"
                 >
                   {showPasteForm ? '收起粘贴区' : '粘贴文本资料'}
                 </button>
               </div>
 
               {showPasteForm && (
-                <div className="rounded-xl border border-[#E5E5E3] bg-[#FAFAFA] p-3 space-y-2">
+                <div className="rounded-xl border border-[#E5E5E3] bg-[#FAFAFA] p-3.5 space-y-2">
                   <input
                     value={pasteName}
                     onChange={(e) => setPasteName(e.target.value)}
                     placeholder="资料名称（例：现场记录-01.txt）"
-                    className="w-full h-9 px-3 rounded-lg border border-[#E5E5E3] bg-white text-[13px]"
+                    className="w-full h-9.5 px-3 rounded-lg border border-[#E5E5E3] bg-white text-[13.5px]"
                   />
                   <textarea
                     rows={3}
                     value={pasteText}
                     onChange={(e) => setPasteText(e.target.value)}
-                    placeholder="粘贴文本内容作为本任务可检索资料（不会拼入聊天记录）…"
-                    className="w-full p-2.5 rounded-lg border border-[#E5E5E3] bg-white text-[13px]"
+                    placeholder="粘贴文本内容作为本任务可检索资料…"
+                    className="w-full p-2.5 rounded-lg border border-[#E5E5E3] bg-white text-[14px]"
                   />
                   <div className="flex justify-end">
                     <button
@@ -884,7 +964,7 @@ export const SwaMaterialPanel: React.FC<Props> = ({
                           setShowPasteForm(false);
                         }
                       }}
-                      className="h-8.5 px-3.5 rounded-lg bg-[#18181B] text-white text-[12.5px] font-medium cursor-pointer"
+                      className="h-9 px-4 rounded-lg bg-[#18181B] text-white text-[13px] font-medium cursor-pointer"
                     >
                       保存为本任务资料
                     </button>
@@ -892,15 +972,14 @@ export const SwaMaterialPanel: React.FC<Props> = ({
                 </div>
               )}
 
-              {/* Remove Confirmation Banner listing impacted refs! */}
               {confirmRemoveAttId && (
-                <div className="rounded-xl border-2 border-[#B91C1C] bg-[#FEF2F2] p-3.5 space-y-2 text-[12.5px] text-[#B91C1C]">
+                <div className="rounded-xl border-2 border-[#B91C1C] bg-[#FEF2F2] p-3.5 space-y-2 text-[13px] text-[#B91C1C]">
                   <div className="font-semibold inline-flex items-center gap-1.5">
                     <ShieldAlert className="w-4 h-4 shrink-0" />
                     确认移除附件（移除后关联引用将立即失效并阻止导出）
                   </div>
                   <div>
-                    受影响的当前任务引用：
+                    受影响的引用：
                     {affectedRefsForRemoval.length > 0
                       ? affectedRefsForRemoval.map((r) => `[${r.ref}] ${r.title} (${r.location})`).join('；')
                       : '当前无已生成引用依赖此附件。'}
@@ -913,14 +992,14 @@ export const SwaMaterialPanel: React.FC<Props> = ({
                         setConfirmRemoveAttId(null);
                         void removeAttachment(id);
                       }}
-                      className="h-8 px-3 rounded-lg bg-[#B91C1C] text-white font-medium cursor-pointer"
+                      className="h-8.5 px-3 rounded-lg bg-[#B91C1C] text-white font-medium cursor-pointer"
                     >
                       确认移除
                     </button>
                     <button
                       type="button"
                       onClick={() => setConfirmRemoveAttId(null)}
-                      className="h-8 px-3 rounded-lg border border-[#FECACA] bg-white text-[#18181B] cursor-pointer"
+                      className="h-8.5 px-3 rounded-lg border border-[#FECACA] bg-white text-[#18181B] cursor-pointer"
                     >
                       取消
                     </button>
@@ -928,9 +1007,8 @@ export const SwaMaterialPanel: React.FC<Props> = ({
                 </div>
               )}
 
-              {/* Attachments List */}
               {activeTask.attachments.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-[#D4D4D2] bg-[#FAFAFA] p-6 text-center text-[13px] text-[#71717A]">
+                <div className="rounded-xl border border-dashed border-[#D4D4D2] bg-[#FAFAFA] p-6 text-center text-[14px] text-[#71717A]">
                   本任务尚未上传资料附件。可直接拖拽 TXT/DOCX/PDF 到对话区，或点击上方上传。
                 </div>
               ) : (
@@ -938,20 +1016,20 @@ export const SwaMaterialPanel: React.FC<Props> = ({
                   {activeTask.attachments.map((att) => (
                     <div
                       key={att.id}
-                      className="p-3 bg-white flex items-center justify-between gap-3 flex-wrap text-[13px]"
+                      className="p-3.5 bg-white flex items-center justify-between gap-3 flex-wrap text-[14px]"
                     >
                       <div className="min-w-0 space-y-0.5">
                         <div className="flex items-center gap-2 flex-wrap">
                           <FileText className="w-4 h-4 text-[#DF5A2B] shrink-0" />
                           <span className="font-semibold text-[#18181B] truncate">{att.name}</span>
-                          <span className="px-2 py-0.5 rounded bg-[#F3F3F1] text-[#52525B] text-[11.5px]">
+                          <span className="px-2 py-0.5 rounded bg-[#F3F3F1] text-[#52525B] text-[12px]">
                             {att.category}
                           </span>
-                          <span className="px-2 py-0.5 rounded bg-[#FFF4F0] text-[#DF5A2B] text-[11.5px]">
+                          <span className="px-2 py-0.5 rounded bg-[#FFF4F0] text-[#DF5A2B] text-[12px]">
                             {att.version}
                           </span>
                         </div>
-                        <div className="text-[12px] text-[#71717A]">
+                        <div className="text-[13px] text-[#71717A]">
                           状态：{att.status} · {att.message} · 片段 {att.count} 段
                         </div>
                       </div>
@@ -961,14 +1039,14 @@ export const SwaMaterialPanel: React.FC<Props> = ({
                           type="button"
                           disabled={loadingPartsId === att.id}
                           onClick={() => void handleOpenParts(att.id, att.name)}
-                          className="h-8 px-2.5 rounded-lg border border-[#E5E5E3] bg-[#FAFAFA] hover:border-[#DF5A2B] text-[12px] text-[#18181B] cursor-pointer"
+                          className="h-8.5 px-3 rounded-lg border border-[#E5E5E3] bg-[#FAFAFA] hover:border-[#DF5A2B] text-[13px] text-[#18181B] cursor-pointer"
                         >
                           {loadingPartsId === att.id ? '读取中…' : '核对分段原文'}
                         </button>
                         <button
                           type="button"
                           onClick={() => setConfirmRemoveAttId(att.id)}
-                          className="h-8 px-2 rounded-lg border border-[#E5E5E3] bg-white hover:bg-[#FEF2F2] text-[#71717A] hover:text-[#B91C1C] cursor-pointer"
+                          className="h-8.5 px-2.5 rounded-lg border border-[#E5E5E3] bg-white hover:bg-[#FEF2F2] text-[#71717A] hover:text-[#B91C1C] cursor-pointer"
                           title="移除附件"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -980,17 +1058,16 @@ export const SwaMaterialPanel: React.FC<Props> = ({
               )}
             </div>
 
-            {/* Inline Server Parts Viewer (`GET /inspection/api/parts`) */}
             {partsModalData && (
               <div className="bg-white border border-[#18181B] rounded-2xl p-4 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
-                  <div className="text-[14px] font-semibold text-[#18181B]">
+                  <div className="text-[14.5px] font-semibold text-[#18181B]">
                     服务端原始分段：{partsModalData.attName}（共 {partsModalData.parts.length} 段）
                   </div>
                   <button
                     type="button"
                     onClick={() => setPartsModalData(null)}
-                    className="text-[12px] text-[#71717A] hover:text-[#18181B] cursor-pointer"
+                    className="text-[13px] text-[#71717A] hover:text-[#18181B] cursor-pointer"
                   >
                     关闭预览
                   </button>
@@ -999,9 +1076,9 @@ export const SwaMaterialPanel: React.FC<Props> = ({
                   {partsModalData.parts.map((p, idx) => (
                     <div
                       key={idx}
-                      className="rounded-lg border border-[#E5E5E3] bg-[#FAFAFA] p-2.5 text-[12.5px] space-y-0.5"
+                      className="rounded-lg border border-[#E5E5E3] bg-[#FAFAFA] p-3 text-[13.5px] space-y-1"
                     >
-                      <div className="font-mono text-[11px] text-[#71717A]">{p.part}</div>
+                      <div className="font-mono text-[12px] text-[#71717A]">{p.part}</div>
                       <div className="text-[#18181B] whitespace-pre-wrap leading-relaxed">
                         {p.text}
                       </div>
@@ -1019,17 +1096,17 @@ export const SwaMaterialPanel: React.FC<Props> = ({
             <div className="flex items-start justify-between gap-3 flex-wrap">
               <div>
                 <h3 className="text-[15px] font-semibold text-[#18181B]">
-                  Word 核查草稿版本区（由后端生成与回读校验）
+                  Word 核查草稿版本区（由服务端生成与回读校验）
                 </h3>
-                <p className="text-[12.5px] text-[#71717A] mt-0.5">
-                  仅由您手动触发「生成 Word」，不会顺带改动任何草稿字段；历史版本只读保留，前端绝不本地拼造假 DOCX。
+                <p className="text-[13px] text-[#71717A] mt-0.5">
+                  仅由您手动触发「生成 Word」，不会顺带改动任何底稿字段；历史版本只读保留。
                 </p>
               </div>
               <button
                 type="button"
                 disabled={exportingWord || activeTask.busy || hasInvalidatedRefs}
                 onClick={() => void triggerManualExport()}
-                className="h-9.5 px-4 rounded-xl bg-[#DF5A2B] hover:bg-[#C94B20] disabled:bg-[#D4D4D2] disabled:cursor-not-allowed text-white text-[13px] font-medium inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                className="h-9.5 px-4 rounded-xl bg-[#DF5A2B] hover:bg-[#C94B20] disabled:bg-[#D4D4D2] disabled:cursor-not-allowed text-white text-[13.5px] font-medium inline-flex items-center gap-1.5 cursor-pointer shrink-0"
               >
                 {exportingWord ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
@@ -1041,21 +1118,21 @@ export const SwaMaterialPanel: React.FC<Props> = ({
             </div>
 
             {hasInvalidatedRefs && (
-              <div className="rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-3.5 py-2.5 text-[12.5px] text-[#B91C1C]">
-                当前任务存在已失效引用（原附件已移除或过期），已禁止生成声称有效的 Word 稿件；请先补全有效原件并重新核实。
+              <div className="rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-3.5 py-2.5 text-[13px] text-[#B91C1C]">
+                当前任务存在已失效引用，已禁止生成 Word 稿件；请先补全有效原件并重新核实。
               </div>
             )}
 
             {activeTask.exports.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-[#D4D4D2] bg-[#FAFAFA] p-6 text-center text-[13px] text-[#71717A]">
-                尚未生成 Word 版本。核对完底稿字段与待核提示后，可点击上方按钮由后端生成真实版本。
+              <div className="rounded-xl border border-dashed border-[#D4D4D2] bg-[#FAFAFA] p-6 text-center text-[14px] text-[#71717A]">
+                尚未生成 Word 版本。核对完底稿字段与待核提示后，可点击上方按钮生成正式版本。
               </div>
             ) : (
               <div className="space-y-2">
                 {[...activeTask.exports].reverse().map((exp) => (
                   <div
                     key={exp.number}
-                    className="rounded-xl border border-[#E5E5E3] bg-[#FAFAFA] px-4 py-3 flex items-center justify-between gap-3 flex-wrap text-[13px]"
+                    className="rounded-xl border border-[#E5E5E3] bg-[#FAFAFA] px-4 py-3 flex items-center justify-between gap-3 flex-wrap text-[14px]"
                   >
                     <div className="min-w-0 space-y-0.5">
                       <div className="flex items-center gap-2 flex-wrap">
@@ -1066,16 +1143,16 @@ export const SwaMaterialPanel: React.FC<Props> = ({
                           {exp.filename}
                         </span>
                         <span
-                          className={`px-2 py-0.5 rounded text-[11px] font-medium ${
+                          className={`px-2 py-0.5 rounded text-[12px] font-medium ${
                             exp.exact
                               ? 'bg-[#ECFDF5] text-[#15803D]'
                               : 'bg-[#FEF2F2] text-[#B91C1C]'
                           }`}
                         >
-                          {exp.exact ? '服务端回读校验通过' : '未通过校验'}
+                          {exp.exact ? '服务端校验通过' : '未通过校验'}
                         </span>
                       </div>
-                      <div className="text-[11.5px] text-[#71717A] tabular-nums">
+                      <div className="text-[12px] text-[#71717A] tabular-nums">
                         {exp.sha256 ? `SHA256: ${exp.sha256}` : ''}
                         {!isLiveBuild ? ' 演练文件状态样例（无真实 DOCX 字节）' : ''}
                       </div>
@@ -1085,7 +1162,7 @@ export const SwaMaterialPanel: React.FC<Props> = ({
                       type="button"
                       disabled={!exp.exact}
                       onClick={() => void downloadExport(exp.number)}
-                      className="h-8.5 px-3.5 rounded-lg bg-[#18181B] hover:bg-[#27272A] disabled:bg-[#D4D4D2] text-white text-[12.5px] font-medium inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                      className="h-9 px-3.5 rounded-lg bg-[#18181B] hover:bg-[#27272A] disabled:bg-[#D4D4D2] text-white text-[13px] font-medium inline-flex items-center gap-1.5 cursor-pointer shrink-0"
                     >
                       <Download className="w-3.5 h-3.5" /> 下载 DOCX
                     </button>

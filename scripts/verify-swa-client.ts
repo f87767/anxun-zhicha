@@ -507,6 +507,20 @@ const recordedCases: { id: string; ask: Ask; state: State }[] = [];
     accepted: true,
     shouldResetAuth: true,
     shouldClearComposer: true,
+    nextComposerText: '',
+  });
+
+  // Case 1b: User appended extra text after cut -> strip ONLY the sent prefix, preserve newly appended text!
+  const recAppended = evaluatePendingTurnReconciliation({
+    pending: { taskId: taskWithEchoedCutTurn.id, clientTurnId: cutTurnId, submittedText: cutSentText },
+    task: taskWithEchoedCutTurn,
+    currentComposerText: `${cutSentText}\n补一句：再查清扫记录`,
+  });
+  assert.deepEqual(recAppended, {
+    accepted: true,
+    shouldResetAuth: true,
+    shouldClearComposer: false,
+    nextComposerText: '补一句：再查清扫记录',
   });
 
   // Case 2: User already typed a brand new message during recovery -> auth STILL resets, new message PRESERVED!
@@ -519,6 +533,7 @@ const recordedCases: { id: string; ask: Ask; state: State }[] = [];
     accepted: true,
     shouldResetAuth: true,
     shouldClearComposer: false,
+    nextComposerText: null,
   });
 
   // Case 3: Server has NOT received the turn yet -> keep pending auth & composer untouched!
@@ -531,7 +546,54 @@ const recordedCases: { id: string; ask: Ask; state: State }[] = [];
     accepted: false,
     shouldResetAuth: false,
     shouldClearComposer: false,
+    nextComposerText: null,
   });
+
+  // Case 4: Dust field report & Hypothesis guard ("假设二号工位也有积尘" MUST NOT write draft/proposals!)
+  const dustCreated = await tr.createTask({
+    name: '二号车间积尘核查演练',
+    context: {
+      kind: 'inspection',
+      enterprise_id: null,
+      case_id: null,
+      item_id: null,
+      condition_version: null,
+    },
+  });
+  const dustId = dustCreated.task!.id;
+  const askDust: Ask = {
+    task: dustId,
+    rev: dustCreated.task!.rev,
+    client_turn_id: generateClientTurnId(),
+    question: '二号车间一号工位地面积尘，照片是今天上午拍的',
+    model: 'local',
+    public: true,
+    allow_draft: false,
+    draft_fields: [],
+    allow_export: false,
+  };
+  await tr.ask(askDust);
+  const stDust = await pollUntilIdle(tr.getState, dustId);
+  assert.equal(Object.keys(stDust.task!.proposals).length, 0);
+  assert.ok(stDust.task!.messages.at(-1)?.text.includes('未接入视觉识图'));
+  recordedCases.push({ id: 'r4_layout_dust_distinguish_oral_vs_attachment', ask: askDust, state: stDust });
+
+  const askHypo: Ask = {
+    task: dustId,
+    rev: stDust.task!.rev,
+    client_turn_id: generateClientTurnId(),
+    question: '假设二号工位也有积尘',
+    model: 'local',
+    public: true,
+    allow_draft: true,
+    draft_fields: ['facts'],
+    allow_export: false,
+  };
+  await tr.ask(askHypo);
+  const stHypo = await pollUntilIdle(tr.getState, dustId);
+  assert.equal(Object.keys(stHypo.task!.proposals).length, 0, 'Hypothesis MUST NOT generate draft proposals!');
+  assert.equal(stHypo.task!.draft.facts, '', 'Hypothesis MUST NOT write into draft.facts!');
+  recordedCases.push({ id: 'r4_layout_hypothesis_no_draft_write', ask: askHypo, state: stHypo });
 }
 
 // Save sanitized captures.json for `node shared/check.mjs` verification if output path passed

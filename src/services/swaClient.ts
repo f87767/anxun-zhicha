@@ -545,22 +545,52 @@ export function evaluatePendingTurnReconciliation(params: PendingTurnCheckInput)
   accepted: boolean;
   shouldResetAuth: boolean;
   shouldClearComposer: boolean;
+  /** When non-null, exact next composer text ("" if identical, or newly appended suffix if user kept typing after cut). */
+  nextComposerText: string | null;
 } {
   if (!params.pending || params.pending.taskId !== params.task.id) {
-    return { accepted: false, shouldResetAuth: false, shouldClearComposer: false };
+    return {
+      accepted: false,
+      shouldResetAuth: false,
+      shouldClearComposer: false,
+      nextComposerText: null,
+    };
   }
   const seenOnServer = params.task.messages.some(
     (m) => m.client_turn_id === params.pending!.clientTurnId,
   );
   if (!seenOnServer) {
-    return { accepted: false, shouldResetAuth: false, shouldClearComposer: false };
+    return {
+      accepted: false,
+      shouldResetAuth: false,
+      shouldClearComposer: false,
+      nextComposerText: null,
+    };
   }
-  const sameText =
-    params.currentComposerText.trim() === params.pending.submittedText.trim();
+  const submittedTrimmed = params.pending.submittedText.trim();
+  const currentTrimmed = params.currentComposerText.trim();
+  if (currentTrimmed === submittedTrimmed) {
+    return {
+      accepted: true,
+      shouldResetAuth: true,
+      shouldClearComposer: true,
+      nextComposerText: '',
+    };
+  }
+  if (submittedTrimmed.length > 0 && currentTrimmed.startsWith(submittedTrimmed)) {
+    const suffix = currentTrimmed.slice(submittedTrimmed.length).trimStart();
+    return {
+      accepted: true,
+      shouldResetAuth: true,
+      shouldClearComposer: false,
+      nextComposerText: suffix,
+    };
+  }
   return {
     accepted: true,
     shouldResetAuth: true,
-    shouldClearComposer: sameText,
+    shouldClearComposer: false,
+    nextComposerText: null,
   };
 }
 
