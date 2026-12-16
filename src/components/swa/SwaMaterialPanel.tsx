@@ -62,6 +62,8 @@ export const SwaMaterialPanel: React.FC<Props> = ({
     isLiveBuild,
     connection,
     activeTask,
+    activeTransferProvenance,
+    selectTask,
     library,
     focusedRefCode,
     setFocusedRefCode,
@@ -274,6 +276,102 @@ export const SwaMaterialPanel: React.FC<Props> = ({
 
       {/* Scrollable Main Content */}
       <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-4">
+        {/* 02-transfer FIX: Persistent Independent Read-Only Transfer Provenance Card (survives refresh!) */}
+        {activeTransferProvenance && (
+          <section
+            data-testid="transfer-provenance-card"
+            className="rounded-2xl border border-[#F5D0C5] bg-white p-4 space-y-2.5 text-[12.5px]"
+          >
+            <div className="flex items-start justify-between gap-2 flex-wrap">
+              <div className="space-y-0.5">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="px-2 py-0.5 rounded bg-[#FFF4F0] text-[#DF5A2B] font-semibold text-[11.5px]">
+                    来源查询只读追溯
+                  </span>
+                  <span className="font-mono text-[11.5px] text-[#71717A]">
+                    源任务 {activeTransferProvenance.sourceTaskId.slice(0, 8)} · 轮次{' '}
+                    {activeTransferProvenance.sourceTurnId.slice(0, 8)}
+                  </span>
+                </div>
+                <div className="text-[13.5px] font-semibold text-[#18181B]">
+                  关联原问题：{activeTransferProvenance.sourceQuestion}
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void selectTask(activeTransferProvenance.sourceTaskId)}
+                  className="h-7.5 px-2.5 rounded-lg border border-[#E5E5E3] bg-[#FAFAFA] hover:border-[#DF5A2B] text-[12px] text-[#18181B] cursor-pointer"
+                >
+                  回看源查询任务
+                </button>
+                {Boolean(features?.draft ?? true) && (
+                  <button
+                    type="button"
+                    disabled={savingDraft || activeTask.busy}
+                    onClick={() => {
+                      const refSummary = activeTransferProvenance.sourceRefs
+                        .map((r) => `《${r.title}》（${r.version}，${r.location}）`)
+                        .join('；');
+                      const originText =
+                        `来源查询任务 ${activeTransferProvenance.sourceTaskId.slice(0, 8)}（轮次 ${activeTransferProvenance.sourceTurnId.slice(0, 8)}）：` +
+                        `原问题「${activeTransferProvenance.sourceQuestion}」` +
+                        (refSummary ? `；参考线索：${refSummary}` : '') +
+                        '（原查询只读来源，新任务须重新核引）。';
+                      void saveDirtyDraft({ origin: originText });
+                    }}
+                    className="h-7.5 px-2.5 rounded-lg border border-[#DF5A2B] bg-[#FFF4F0] hover:bg-[#FDE8E0] text-[12px] text-[#DF5A2B] font-medium cursor-pointer"
+                  >
+                    手工写入「问题来源」存服务端
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {activeTransferProvenance.sourceRefs.length > 0 && (
+              <div className="space-y-1.5">
+                <div className="text-[11.5px] font-semibold text-[#71717A]">
+                  来源题名、版本与定位（仅只读摘录，未沿用旧 E 编号，新任务须重新核引）：
+                </div>
+                <div className="space-y-1.5">
+                  {activeTransferProvenance.sourceRefs.map((sr, i) => (
+                    <div
+                      key={i}
+                      className="rounded-xl border border-[#E5E5E3] bg-[#FAFAFA] px-3 py-2 space-y-1"
+                    >
+                      <div className="flex items-center justify-between gap-2 flex-wrap text-[12px]">
+                        <span className="font-semibold text-[#18181B]">
+                          {sr.title} · {sr.version}
+                        </span>
+                        <span className="text-[#71717A]">{sr.location}</span>
+                      </div>
+                      {sr.quote && (
+                        <div className="text-[12px] text-[#52525B] whitespace-pre-wrap leading-relaxed">
+                          “{sr.quote}”
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {activeTransferProvenance.pendingConditions.length > 0 && (
+              <div className="rounded-xl bg-[#FFFBF9] border border-[#F5D0C5] px-3 py-2 text-[12px] text-[#B91C1C] space-y-0.5">
+                <div className="font-semibold">待核条件：</div>
+                {activeTransferProvenance.pendingConditions.map((pc, idx) => (
+                  <div key={idx}>• {pc}</div>
+                ))}
+              </div>
+            )}
+
+            <div className="text-[11.5px] text-[#71717A] leading-snug">
+              说明：本只读追溯卡保存在本机浏览器本地（未扩展 SWA-4.1 后端 /new 字段，不跨浏览器同步；如需服务端持久化，可点击上方按钮手工写入「问题来源」）。新任务不沿用旧 E 编号，也不自动跨任务复制照片。
+            </div>
+          </section>
+        )}
+
         {/* ==================== TAB 1: 原文与版本比对 ==================== */}
         {effectiveTab === 'evidence' && (
           <div className="space-y-4">

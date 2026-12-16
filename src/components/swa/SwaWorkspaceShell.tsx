@@ -26,27 +26,34 @@ interface Props {
   emptyStateSlot?: React.ReactNode;
 }
 
-const SAMPLE_LABELS: Record<string, string> = {
-  busy: 'busy 忙态',
-  answer: 'answer 普通回答',
-  quote: 'quote 原文回读',
-  compare: 'compare 版本对比',
-  clarify: 'clarify 选版本',
-  missing: 'missing 缺正文',
-  draft: 'draft 改稿建议',
-  exported: 'exported 导出态',
-  stopped: 'stopped 已停止',
-  failed: 'failed 失败态',
-};
+const SAMPLE_LABELS: Record<string, string> =
+  __SWA_APP_MODE__ === 'fixture'
+    ? {
+        busy: 'busy 忙态',
+        answer: 'answer 普通回答',
+        quote: 'quote 原文回读',
+        compare: 'compare 版本对比',
+        clarify: 'clarify 选版本',
+        missing: 'missing 缺正文',
+        draft: 'draft 改稿建议',
+        exported: 'exported 导出态',
+        stopped: 'stopped 已停止',
+        failed: 'failed 失败态',
+      }
+    : {};
 
-const FAULT_OPTIONS: { key: FixtureFaultMode; label: string }[] = [
-  { key: 'none', label: '正常' },
-  { key: 'model_503', label: '模拟 503 模型离线' },
-  { key: 'rev_409', label: '模拟 409 版本冲突' },
-  { key: 'forbidden_403', label: '模拟 403 拒绝授权' },
-  { key: 'offline_network', label: '模拟断网/超时' },
-  { key: 'busy_hold', label: '模拟持续忙态(测停止)' },
-];
+const FAULT_OPTIONS: { key: FixtureFaultMode; label: string }[] =
+  __SWA_APP_MODE__ === 'fixture'
+    ? [
+        { key: 'none', label: '正常' },
+        { key: 'model_503', label: '模拟 503 模型离线' },
+        { key: 'rev_409', label: '模拟 409 版本冲突' },
+        { key: 'forbidden_403', label: '模拟 403 拒绝授权' },
+        { key: 'offline_network', label: '模拟断网/超时' },
+        { key: 'busy_hold', label: '模拟持续忙态(测停止)' },
+        { key: 'drop_ask_after_accept', label: '模拟已接收丢响应(测10-cut-check)' },
+      ]
+    : [];
 
 /**
  * Unified Dual-Perspective SWA-4.1 Workspace Container.
@@ -73,6 +80,7 @@ export const SwaWorkspaceShell: React.FC<Props> = ({
     setChatCollapsedInProcess,
     createNewTask,
     refreshActiveTask,
+    recordTransferProvenance,
     fixtureFaultMode,
     setFixtureFaultMode,
     loadFixtureSample,
@@ -120,6 +128,28 @@ export const SwaWorkspaceShell: React.FC<Props> = ({
 
   const handleExplicitTransferFromQuery = async (sourceMsg: Message) => {
     const sourceTask = activeTask;
+    const matchedUserMsg = sourceTask?.messages.find(
+      (m) => m.role === 'user' && m.client_turn_id === sourceMsg.client_turn_id,
+    );
+    const sourceQuestion = matchedUserMsg?.text || sourceTask?.name || '';
+    // Dereference only readable metadata (title/version/location/quote) — NEVER copy old E-codes as active refs!
+    const sourceRefs = (sourceMsg.refs || [])
+      .map((code) => sourceTask?.refs.find((r) => r.ref === code))
+      .filter((r): r is NonNullable<typeof r> => Boolean(r))
+      .map((r) => ({
+        title: r.title,
+        version: r.version,
+        location: r.location,
+        quote: r.quote,
+        grade: r.grade,
+        validAtTransfer: r.valid,
+      }));
+    const pendingSet = new Set<string>([
+      ...(sourceMsg.result?.warnings || []),
+      ...(sourceTask?.warnings || []),
+      '新核查任务须独立重新核引原件，原查询 E 编号与照片不自动作为本单有效证据。',
+    ]);
+
     const created = await createNewTask({
       name: sourceTask ? `核查：${sourceTask.name.slice(0, 14)}` : '由查询转入核查任务',
       context: boundContext || {
@@ -131,10 +161,21 @@ export const SwaWorkspaceShell: React.FC<Props> = ({
       },
     });
     if (created) {
-      // Switch to inspection view & draft tab — note: per SWA-4.1, NEVER copy E-codes as valid refs into new task!
-      setMaterialTab('draft');
+      if (sourceTask) {
+        recordTransferProvenance({
+          targetTaskId: created.id,
+          transferredAt: new Date().toISOString(),
+          sourceTaskId: sourceTask.id,
+          sourceTaskName: sourceTask.name,
+          sourceTurnId: sourceMsg.client_turn_id,
+          sourceQuestion,
+          sourceAnswerSummary: sourceMsg.text.slice(0, 300),
+          sourceRefs,
+          pendingConditions: Array.from(pendingSet),
+        });
+      }
+      setMaterialTab('evidence');
       onSwitchToInspectionRoute?.();
-      void sourceMsg; // Provenance kept read-only; new task must re-verify refs independently!
     }
   };
 
@@ -182,8 +223,8 @@ export const SwaWorkspaceShell: React.FC<Props> = ({
 
   return (
     <div className="flex flex-col h-full min-h-0 overflow-hidden bg-[#F7F7F5]">
-      {/* Fixture-Only Walkthrough Toolbar (100% tree-shaken out of live build!) */}
-      {!isLiveBuild && (
+      {/* Fixture-Only Walkthrough Toolbar (100% tree-shaken out of live build via compile-time constant!) */}
+      {__SWA_APP_MODE__ === 'fixture' && !isLiveBuild && (
         <div className="bg-[#FFFBF9] border-b border-[#F5D0C5] px-4 py-1.5 flex items-center justify-between gap-2 flex-wrap text-[12px] shrink-0">
           <div className="flex items-center gap-2 flex-wrap">
             <span className="px-2 py-0.5 rounded bg-[#DF5A2B] text-white font-semibold inline-flex items-center gap-1">

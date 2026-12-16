@@ -3,9 +3,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   createSwaHttpTransport,
+  evaluatePendingTurnReconciliation,
   evaluateTurnDelivery,
   generateClientTurnId,
   parseContentDispositionFilename,
+  shouldApplySelectedTaskResponse,
   SwaClientError,
   validateCapabilitiesContract,
   validateUploadBatch,
@@ -435,6 +437,101 @@ const recordedCases: { id: string; ask: Ask; state: State }[] = [];
   const dStop = evaluateTurnDelivery(stStopped.task!, askBusy.client_turn_id);
   assert.equal(dStop.assistantMessage?.result?.kind, 'stopped');
   recordedCases.push({ id: 'multi_busy_then_stop_stopped_snapshot', ask: askBusy, state: stStopped });
+}
+
+// =========================================================================
+// 3. UI-RETURN.md 4-Bug Regression Guards (08-switch, 10-late, 10-cut-check, 02-transfer)
+// =========================================================================
+{
+  // 10-late: Older selection response (Task A, seq 1) arriving AFTER Task B (seq 2) MUST be rejected!
+  assert.equal(
+    shouldApplySelectedTaskResponse({
+      requestSeq: 1,
+      currentSelectionSeq: 2,
+      requestedTaskId: '08978126',
+      desiredTaskId: 'b1258f92',
+      returnedTaskId: '08978126',
+    }),
+    false,
+    '10-late: superseded selection seq MUST NOT hijack newer selected task B',
+  );
+  assert.equal(
+    shouldApplySelectedTaskResponse({
+      requestSeq: 2,
+      currentSelectionSeq: 2,
+      requestedTaskId: 'b1258f92',
+      desiredTaskId: 'b1258f92',
+      returnedTaskId: 'b1258f92',
+    }),
+    true,
+    '10-late: current matching selection seq MUST be accepted',
+  );
+  assert.equal(
+    shouldApplySelectedTaskResponse({
+      requestSeq: 2,
+      currentSelectionSeq: 2,
+      requestedTaskId: 'b1258f92',
+      desiredTaskId: 'b1258f92',
+      returnedTaskId: '08978126',
+    }),
+    false,
+    '10-late: mismatched returned taskId MUST be rejected',
+  );
+
+  // 10-cut-check: After dropped POST /ask response, GET state echoes client_turn_id -> MUST reset auth & clear exact sent text, while preserving newer user edits!
+  const cutTurnId = '4d3cd674-9748-4452-b0b8-b730260d0919';
+  const cutSentText = '仅在补充备注中写入“模拟联调备忘，待核”。请勿改动其他字段。';
+  const recoveredTaskState = recordedCases.find((c) => c.id === 'multi_insp_turn3_draft_division_only')!.state.task!;
+  const taskWithEchoedCutTurn = {
+    ...recoveredTaskState,
+    id: '9958e3f77bf042cb9e6249074502472a',
+    messages: [
+      ...recoveredTaskState.messages,
+      {
+        role: 'user' as const,
+        text: cutSentText,
+        time: '2026-12-16T10:31:15+08:00',
+        refs: [],
+        client_turn_id: cutTurnId,
+      },
+    ],
+  };
+
+  // Case 1: User didn't type anything new -> auth resets AND old sent text clears!
+  const recSame = evaluatePendingTurnReconciliation({
+    pending: { taskId: taskWithEchoedCutTurn.id, clientTurnId: cutTurnId, submittedText: cutSentText },
+    task: taskWithEchoedCutTurn,
+    currentComposerText: cutSentText,
+  });
+  assert.deepEqual(recSame, {
+    accepted: true,
+    shouldResetAuth: true,
+    shouldClearComposer: true,
+  });
+
+  // Case 2: User already typed a brand new message during recovery -> auth STILL resets, new message PRESERVED!
+  const recEdited = evaluatePendingTurnReconciliation({
+    pending: { taskId: taskWithEchoedCutTurn.id, clientTurnId: cutTurnId, submittedText: cutSentText },
+    task: taskWithEchoedCutTurn,
+    currentComposerText: '断线后我新写的下一句问题',
+  });
+  assert.deepEqual(recEdited, {
+    accepted: true,
+    shouldResetAuth: true,
+    shouldClearComposer: false,
+  });
+
+  // Case 3: Server has NOT received the turn yet -> keep pending auth & composer untouched!
+  const recMissing = evaluatePendingTurnReconciliation({
+    pending: { taskId: taskWithEchoedCutTurn.id, clientTurnId: 'not-on-server-yet', submittedText: cutSentText },
+    task: taskWithEchoedCutTurn,
+    currentComposerText: cutSentText,
+  });
+  assert.deepEqual(recMissing, {
+    accepted: false,
+    shouldResetAuth: false,
+    shouldClearComposer: false,
+  });
 }
 
 // Save sanitized captures.json for `node shared/check.mjs` verification if output path passed

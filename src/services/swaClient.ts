@@ -502,6 +502,68 @@ export function createSwaHttpTransport(options: HttpTransportOptions = {}): SwaT
   };
 }
 
+/**
+ * 10-late FIX pure guard: validates whether a returning GET/POST task state response
+ * still matches the user's latest task selection sequence & desired target task ID.
+ */
+export function shouldApplySelectedTaskResponse(params: {
+  requestSeq: number;
+  currentSelectionSeq: number;
+  requestedTaskId: string | null;
+  desiredTaskId: string | null;
+  returnedTaskId: string | null;
+}): boolean {
+  if (params.requestSeq !== params.currentSelectionSeq) return false;
+  if (params.requestedTaskId !== params.desiredTaskId) return false;
+  if (
+    params.requestedTaskId &&
+    params.returnedTaskId &&
+    params.returnedTaskId !== params.requestedTaskId
+  ) {
+    return false;
+  }
+  return true;
+}
+
+export interface PendingTurnCheckInput {
+  pending?: {
+    taskId: string;
+    clientTurnId: string;
+    submittedText: string;
+  };
+  task: Task;
+  currentComposerText: string;
+}
+
+/**
+ * 10-cut-check FIX pure guard: checks whether an unconfirmed turn (e.g. after a dropped
+ * POST /ask response) has been echoed by the server in `task.messages`, so the client can
+ * reset one-shot draft/export authorization back to read-only discussion and clear the old
+ * sent text ONLY when the user has not typed newer text!
+ */
+export function evaluatePendingTurnReconciliation(params: PendingTurnCheckInput): {
+  accepted: boolean;
+  shouldResetAuth: boolean;
+  shouldClearComposer: boolean;
+} {
+  if (!params.pending || params.pending.taskId !== params.task.id) {
+    return { accepted: false, shouldResetAuth: false, shouldClearComposer: false };
+  }
+  const seenOnServer = params.task.messages.some(
+    (m) => m.client_turn_id === params.pending!.clientTurnId,
+  );
+  if (!seenOnServer) {
+    return { accepted: false, shouldResetAuth: false, shouldClearComposer: false };
+  }
+  const sameText =
+    params.currentComposerText.trim() === params.pending.submittedText.trim();
+  return {
+    accepted: true,
+    shouldResetAuth: true,
+    shouldClearComposer: sameText,
+  };
+}
+
 /** Browser helper: trigger real Blob download using server-provided filename */
 export function triggerBrowserBlobDownload(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);

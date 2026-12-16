@@ -32,7 +32,8 @@ export type FixtureFaultMode =
   | 'model_503'
   | 'rev_409'
   | 'forbidden_403'
-  | 'busy_hold';
+  | 'busy_hold'
+  | 'drop_ask_after_accept';
 
 interface FixtureInternalStore {
   tasks: Record<string, Task>;
@@ -1080,6 +1081,26 @@ export function createSwaFixtureController(opts?: {
       task.updated = ts;
       store.turnLedger[turnKey] = { askSignature: sig, stateAfter: clone(task) };
       saveStore();
+
+      // If faultMode === 'drop_ask_after_accept', server accepted the turn (rev+1, user msg stored, will finish),
+      // then simulates dropped HTTP response so client MUST recover via GET state and reset one-shot auth!
+      if (faultMode === 'drop_ask_after_accept') {
+        faultMode = 'none';
+        const timer = globalThis.setTimeout(() => {
+          pendingTimers.delete(task.id);
+          const liveTask = store.tasks[task.id];
+          if (!liveTask || !liveTask.busy) return;
+          completeTurnInTask(liveTask, payload);
+          store.turnLedger[turnKey] = { askSignature: sig, stateAfter: clone(liveTask) };
+          saveStore();
+        }, delayMs);
+        pendingTimers.set(task.id, timer);
+        throw new SwaClientError('服务端已接收请求但响应连接中断（模拟 10-cut-check 丢响应）', {
+          status: 0,
+          code: 'NETWORK_ERROR',
+          isNetworkOrTimeout: true,
+        });
+      }
 
       // If faultMode === 'busy_hold', keep task busy so UI can test polling + stop!
       if (faultMode !== 'busy_hold') {

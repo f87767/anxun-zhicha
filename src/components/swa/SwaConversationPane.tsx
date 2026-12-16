@@ -480,7 +480,7 @@ export const SwaConversationPane: React.FC<Props> = ({
                   className="text-[12px] font-medium text-[#DF5A2B] hover:underline inline-flex items-center gap-1 cursor-pointer"
                 >
                   <FilePlus2 className="w-3.5 h-3.5" />
-                  转入隐患核查（保留只读追溯）
+                  转入隐患核查（本机保留只读来源）
                 </button>
               )}
             </div>
