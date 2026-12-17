@@ -2,3 +2,4 @@
 
 declare const __SWA_APP_MODE__: 'live' | 'fixture';
 declare const __SWA_CONTRACT__: 'SWA-4.1';
+declare const __SWA_DEV_PROXY_TARGET__: string;

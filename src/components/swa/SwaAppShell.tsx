@@ -22,6 +22,7 @@ import {
 import type { Context } from '../../types/swaProtocol';
 import { useSwa } from '../../store/SwaContext';
 import { SwaWorkspaceShell } from './SwaWorkspaceShell';
+import { describeSwaRuntime } from '../../utils/runtimeEnv';
 
 type PrimaryEntry = 'query' | 'inspection';
 
@@ -76,6 +77,7 @@ export const SwaAppShell: React.FC<Props> = ({
 }) => {
   const {
     isLiveBuild,
+    devProxyTarget,
     connection,
     creatingTask,
     switchingToTaskId,
@@ -197,6 +199,31 @@ export const SwaAppShell: React.FC<Props> = ({
       : filteredTasks.slice(0, DEFAULT_RECENT_LIMIT);
 
   const caps = connection.capabilities;
+  const runtimeOrigin =
+    typeof window !== 'undefined' && window.location ? window.location.origin : '';
+  const runtimeEnv = describeSwaRuntime({
+    isLiveBuild,
+    devProxyTarget,
+    connectionPhase: connection.phase,
+    capabilitiesMode: caps?.mode ?? null,
+    currentOrigin: runtimeOrigin,
+  });
+  const runtimeDotCls =
+    runtimeEnv.tone === 'success'
+      ? 'bg-[#16A34A]'
+      : runtimeEnv.tone === 'accent'
+        ? 'bg-[#DF5A2B]'
+        : runtimeEnv.tone === 'warning'
+          ? 'bg-[#D97706]'
+          : 'bg-[#B91C1C]';
+  const runtimeBadgeCls =
+    runtimeEnv.tone === 'success'
+      ? 'bg-[#ECFDF5] text-[#15803D] border border-[#BBF7D0]'
+      : runtimeEnv.tone === 'accent'
+        ? 'bg-[#FFF4F0] text-[#DF5A2B] border border-[#F5D0C5]'
+        : runtimeEnv.tone === 'warning'
+          ? 'bg-[#FFFBEB] text-[#92400E] border border-[#FDE68A]'
+          : 'bg-[#FEF2F2] text-[#B91C1C] border border-[#FECACA]';
 
   const renderSidebarBody = (collapsed: boolean) => (
     <div className="flex flex-col h-full min-h-0">
@@ -402,7 +429,7 @@ export const SwaAppShell: React.FC<Props> = ({
         )}
       </div>
 
-      {/* Bottom-Left Collapsible "资料与连接" Details (Houses library counts, protocol & real capability flags!) */}
+      {/* Bottom-Left Collapsible "资料与连接" Details (Houses runtime mode, library counts, protocol & real capability flags!) */}
       {!collapsed && (
         <div className="p-2.5 border-t border-[#E5E5E3] space-y-2 shrink-0 text-[12.5px]">
           <div className="rounded-xl border border-[#E5E5E3] bg-white overflow-hidden">
@@ -413,22 +440,23 @@ export const SwaAppShell: React.FC<Props> = ({
               className="w-full px-3 py-2 flex items-center justify-between gap-2 hover:bg-[#FAFAFA] cursor-pointer"
             >
               <span className="font-medium text-[#18181B] inline-flex items-center gap-2 min-w-0">
-                <span
-                  className={`w-2 h-2 rounded-full shrink-0 ${
-                    connection.phase === 'ready'
-                      ? 'bg-[#16A34A]'
-                      : connection.phase === 'degraded'
-                        ? 'bg-[#D97706]'
-                        : 'bg-[#B91C1C]'
-                  }`}
-                />
+                <span className={`w-2 h-2 rounded-full shrink-0 ${runtimeDotCls}`} />
                 <span className="truncate">资料与连接</span>
               </span>
-              {connectionDrawerOpen ? (
-                <ChevronDown className="w-3.5 h-3.5 text-[#71717A] shrink-0" />
-              ) : (
-                <ChevronUp className="w-3.5 h-3.5 text-[#71717A] shrink-0" />
-              )}
+              <span className="inline-flex items-center gap-1.5 shrink-0">
+                <span
+                  data-testid="runtime-env-badge"
+                  data-runtime-kind={runtimeEnv.kind}
+                  className={`px-1.5 py-0.5 rounded text-[11px] font-medium leading-none ${runtimeBadgeCls}`}
+                >
+                  {runtimeEnv.shortBadge}
+                </span>
+                {connectionDrawerOpen ? (
+                  <ChevronDown className="w-3.5 h-3.5 text-[#71717A] shrink-0" />
+                ) : (
+                  <ChevronUp className="w-3.5 h-3.5 text-[#71717A] shrink-0" />
+                )}
+              </span>
             </button>
 
             {connectionDrawerOpen && (
@@ -437,22 +465,23 @@ export const SwaAppShell: React.FC<Props> = ({
                 className="px-3 pb-3 pt-1.5 border-t border-[#F1F1EE] space-y-2 text-[12px] text-[#52525B]"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[#71717A]">服务状态</span>
-                  <span className="font-medium text-[#18181B]">
-                    {connection.phase === 'ready'
-                      ? isLiveBuild
-                        ? '已连接'
-                        : '演练就绪'
-                      : connection.phase === 'degraded'
-                        ? '模型未就绪'
-                        : '未连接'}
+                  <span className="text-[#71717A]">运行状态</span>
+                  <span className="font-medium text-[#18181B] text-right">
+                    {runtimeEnv.statusLabel}
                   </span>
+                </div>
+
+                <div className="rounded-lg bg-[#FAFAFA] border border-[#E5E5E3] px-2.5 py-1.5 space-y-1 text-[11.5px] leading-snug">
+                  <div className="text-[#3F3F46] break-all">{runtimeEnv.endpointSummary}</div>
+                  {runtimeEnv.honestyNote && (
+                    <div className="text-[#71717A]">{runtimeEnv.honestyNote}</div>
+                  )}
                 </div>
 
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[#71717A]">协议版本</span>
                   <span className="font-mono text-[#18181B]">
-                    {caps ? caps.contract : '—'}
+                    {caps ? `${caps.contract} · ${caps.mode}` : '—'}
                   </span>
                 </div>
 

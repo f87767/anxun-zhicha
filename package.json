@@ -5,15 +5,16 @@
   "type": "module",
   "scripts": {
     "dev": "vite --mode fixture",
-    "dev:fixture": "vite --mode fixture --port 5174",
-    "dev:live": "vite --mode live --port 5173",
+    "dev:fixture": "vite --mode fixture --host 127.0.0.1 --port 5174 --strictPort",
+    "dev:live": "vite --mode live --host 127.0.0.1 --port 5173 --strictPort",
     "build": "tsc -b && vite build --mode live",
     "build:live": "tsc -b && vite build --mode live",
     "build:fixture": "tsc -b && vite build --mode fixture",
     "preview": "vite preview",
     "verify:rules": "node scripts/verify-business-rules.ts",
     "verify:swa": "node scripts/verify-swa-client.ts",
-    "verify:ux": "node scripts/verify-response-experience.ts"
+    "verify:ux": "node scripts/verify-response-experience.ts",
+    "verify:proxy": "node scripts/verify-live-proxy.ts"
   },
   "dependencies": {
     "lucide-react": "^0.511.0",

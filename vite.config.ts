@@ -1,28 +1,60 @@
-import { defineConfig, loadEnv } from 'vite'
+import { defineConfig, loadEnv, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
+import {
+  createLiveApiProxyMiddleware,
+  FIXED_UPSTREAM_TARGET,
+  FIXTURE_DEV_PORT,
+  LIVE_DEV_HOST,
+  LIVE_DEV_PORT,
+} from './config/liveApiProxy'
 
-export default defineConfig(({ mode }) => {
+function swaLiveDevProxyPlugin(): Plugin {
+  return {
+    name: 'swa-live-dev-proxy',
+    apply: 'serve',
+    configureServer(server) {
+      server.middlewares.use(
+        createLiveApiProxyMiddleware({
+          upstreamTarget: FIXED_UPSTREAM_TARGET,
+          allowedHost: `${LIVE_DEV_HOST}:${LIVE_DEV_PORT}`,
+          allowedOrigin: `http://${LIVE_DEV_HOST}:${LIVE_DEV_PORT}`,
+        }),
+      )
+    },
+  }
+}
+
+export default defineConfig(({ command, mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
   const appMode = env.VITE_APP_MODE || (mode === 'live' ? 'live' : 'fixture')
   const basePath = env.VITE_BASE_PATH || (appMode === 'live' ? '/work/' : '/')
+  const isLiveDevServe = command === 'serve' && appMode === 'live'
 
   return {
     base: basePath,
     publicDir: appMode === 'live' ? false : 'public',
-    plugins: [react(), tailwindcss()],
+    plugins: [
+      ...(isLiveDevServe ? [swaLiveDevProxyPlugin()] : []),
+      react(),
+      tailwindcss(),
+    ],
     define: {
       __SWA_APP_MODE__: JSON.stringify(appMode),
       __SWA_CONTRACT__: JSON.stringify('SWA-4.1'),
+      // Strictly non-empty ONLY in `npm run dev:live` (tree-shaken to "" in build:live and fixture modes!)
+      __SWA_DEV_PROXY_TARGET__: JSON.stringify(isLiveDevServe ? FIXED_UPSTREAM_TARGET : ''),
     },
     server: {
-      host: '127.0.0.1',
-      port: appMode === 'fixture' ? 5174 : 5173,
-      strictPort: false,
+      host: LIVE_DEV_HOST,
+      port: appMode === 'fixture' ? FIXTURE_DEV_PORT : LIVE_DEV_PORT,
+      // Fail explicitly if 5173 (live) or 5174 (fixture) is already occupied — never silently jump ports!
+      strictPort: true,
     },
     preview: {
-      host: '127.0.0.1',
+      host: LIVE_DEV_HOST,
       port: 4173,
+      strictPort: true,
     },
   }
 })

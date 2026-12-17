@@ -171,6 +171,8 @@ export function makeDefaultPasteDraft(): SwaPasteDraft {
 
 interface SwaContextValue {
   isLiveBuild: boolean;
+  /** Non-empty ONLY in `npm run dev:live` when Vite proxies `/inspection/api/*` to fixed `127.0.0.1:18106` */
+  devProxyTarget: string;
   connection: SwaConnectionStatus;
   restoringUrlTask: boolean;
   switchingToTaskId: string | null;
@@ -328,6 +330,8 @@ function persistTransferTraceMap(map: Record<string, SwaTransferProvenance>): vo
 export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const isLiveBuild =
     typeof __SWA_APP_MODE__ !== 'undefined' ? __SWA_APP_MODE__ === 'live' : false;
+  const devProxyTarget =
+    typeof __SWA_DEV_PROXY_TARGET__ !== 'undefined' ? __SWA_DEV_PROXY_TARGET__ : '';
 
   const transportRef = useRef<SwaTransport | null>(null);
   const fixtureCtrlRef = useRef<SwaFixtureController | null>(null);
@@ -2002,6 +2006,7 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const value = useMemo<SwaContextValue>(
     () => ({
       isLiveBuild,
+      devProxyTarget,
       connection,
       restoringUrlTask,
       switchingToTaskId,
@@ -2077,6 +2082,7 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }),
     [
       isLiveBuild,
+      devProxyTarget,
       connection,
       restoringUrlTask,
       switchingToTaskId,

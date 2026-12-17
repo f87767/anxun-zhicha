@@ -63,6 +63,73 @@ export interface SwaPartsResponse {
   parts: { part: string; text: string }[];
 }
 
+/**
+ * Domain-grouped facade over the single unified SWA-4.1 same-origin `/inspection/api/` client.
+ * Keeps future features cleanly organized by business domain (conversation, evidence, materials,
+ * draft, exports) while guaranteeing every request routes through one auditable adapter.
+ */
+export interface SwaDomainApi {
+  readonly system: {
+    getCapabilities: SwaTransport['getCapabilities'];
+    getState: SwaTransport['getState'];
+    createTask: SwaTransport['createTask'];
+  };
+  readonly conversation: {
+    ask: SwaTransport['ask'];
+    stop: SwaTransport['stop'];
+  };
+  readonly evidence: {
+    getState: SwaTransport['getState'];
+  };
+  readonly materials: {
+    upload: SwaTransport['upload'];
+    paste: SwaTransport['paste'];
+    getParts: SwaTransport['getParts'];
+    remove: SwaTransport['removeAttachment'];
+  };
+  readonly draft: {
+    save: SwaTransport['saveDraft'];
+    decide: SwaTransport['decideProposals'];
+    restore: SwaTransport['restoreVersion'];
+  };
+  readonly exports: {
+    generateWord: SwaTransport['exportWord'];
+    downloadFile: SwaTransport['downloadExportFile'];
+  };
+}
+
+export function createSwaDomainApi(transport: SwaTransport): SwaDomainApi {
+  return {
+    system: {
+      getCapabilities: () => transport.getCapabilities(),
+      getState: (taskId) => transport.getState(taskId),
+      createTask: (params) => transport.createTask(params),
+    },
+    conversation: {
+      ask: (payload) => transport.ask(payload),
+      stop: (payload) => transport.stop(payload),
+    },
+    evidence: {
+      getState: (taskId) => transport.getState(taskId),
+    },
+    materials: {
+      upload: (params) => transport.upload(params),
+      paste: (params) => transport.paste(params),
+      getParts: (taskId, attachmentId) => transport.getParts(taskId, attachmentId),
+      remove: (params) => transport.removeAttachment(params),
+    },
+    draft: {
+      save: (params) => transport.saveDraft(params),
+      decide: (params) => transport.decideProposals(params),
+      restore: (params) => transport.restoreVersion(params),
+    },
+    exports: {
+      generateWord: (payload) => transport.exportWord(payload),
+      downloadFile: (taskId, exportNumber) => transport.downloadExportFile(taskId, exportNumber),
+    },
+  };
+}
+
 export interface SwaTransport {
   getCapabilities(): Promise<Capabilities>;
   getState(taskId?: string | null): Promise<State>;

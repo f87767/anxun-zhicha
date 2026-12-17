@@ -200,6 +200,33 @@ export function classifyOperationError(input: OperationErrorInput): ErrorPresent
     };
   }
 
+  // 3.5. Vite live dev proxy cannot reach fixed backend (HTTP 502 / 504)
+  if (code === 'UPSTREAM_UNREACHABLE') {
+    return {
+      severity: 'danger',
+      badgeLabel: '后端不可达',
+      title: '无法连接目标后端服务，未自动切换模拟数据',
+      impact: '当前已保持真实联调模式，不会伪造或回退演练回答，您输入的内容已保留。',
+      nextStep: '请确认 18106 后端服务处于运行状态，完成后点击「重试连接」。',
+      recommendedAction: 'reconnect',
+      actionLabel: '重试连接',
+      techDetails,
+    };
+  }
+
+  if (code === 'UPSTREAM_TIMEOUT') {
+    return {
+      severity: 'warning',
+      badgeLabel: '后端超时',
+      title: '等待本机后端服务响应超时',
+      impact: '当前内容与未发送输入已保留，未切换模拟数据。',
+      nextStep: '请先核对服务端状态，再决定是否重新发起操作。',
+      recommendedAction: op === 'ask' ? 'check_receipt' : 'refresh',
+      actionLabel: op === 'ask' ? '核对收件状态' : '核对最新状态',
+      techDetails,
+    };
+  }
+
   // 4. Network interruption or request timeout
   if (
     input.isNetworkOrTimeout ||
