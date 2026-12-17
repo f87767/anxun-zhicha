@@ -17,6 +17,7 @@ import {
   RotateCcw,
   Save,
   ShieldAlert,
+  Sparkles,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -47,8 +48,10 @@ interface Props {
   entryKind: 'query' | 'inspection';
   /** Optional explicit callback to bring verified items into local V3 draft (explicit diff-reviewed only!) */
   onBackfillToLocalDraft?: () => void;
-  /** Optional collapse button callback (shown in Query split evidence view to return to wide conversation!) */
+  /** Optional collapse button callback (shown in Legal Query split evidence view to return to wide conversation!) */
   onClosePanel?: () => void;
+  /** Optional callback to open on-demand business assistant drawer on Hazard Inspection */
+  onOpenAssistant?: () => void;
 }
 
 /** Field ordering prioritizing field facts, pending conditions & next actions upfront for Process-First workflow */
@@ -89,9 +92,9 @@ function getAttachmentStatusMeta(status: string): { label: string; cls: string }
 }
 
 /**
- * Contextual Material, Evidence Comparison, Draft Diff Approval, Attachment Parts & Word Export Panel.
- * - Mounted ONCE across `流程为主 (72% left)` and `助手为主 (60% right)` so unsaved edits,
- *   selected attachment parts, and scroll state survive perspective flips untouched!
+ * Contextual Business Draft, Evidence Comparison, Draft Diff Approval, Attachment Parts & Word Export Panel.
+ * - Mounted ONCE as the stable primary workspace on Hazard Inspection (and progressive evidence split on Legal Query)
+ *   so unsaved edits, selected attachment parts, focused field, and scroll state stay rock-steady when toggling assistant!
  */
 export const SwaMaterialPanel: React.FC<Props> = ({
   activeTab,
@@ -99,9 +102,11 @@ export const SwaMaterialPanel: React.FC<Props> = ({
   entryKind,
   onBackfillToLocalDraft,
   onClosePanel,
+  onOpenAssistant,
 }) => {
   const {
     isLiveBuild,
+    entitlements,
     connection,
     switchingToTaskId,
     activeTask,
@@ -160,6 +165,7 @@ export const SwaMaterialPanel: React.FC<Props> = ({
   const caps = connection.capabilities;
   const features = caps?.features;
   const isInspection = (activeTask ? activeTask.context.kind : entryKind) === 'inspection';
+  const canWriteHazard = !isInspection || entitlements.permissions.hazardWrite;
 
   const proposalFields = useMemo(
     () =>
@@ -461,8 +467,8 @@ export const SwaMaterialPanel: React.FC<Props> = ({
         </div>
       )}
 
-      {/* Scrollable Main Content */}
-      <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-4">
+      {/* Scrollable Main Content (extra bottom clearance on mobile so bottom assistant pill never blocks actions!) */}
+      <div className="flex-1 min-h-0 overflow-y-auto p-4 pb-24 lg:pb-6 space-y-4">
         {/* 02-transfer: Persistent Independent Read-Only Transfer Provenance Card */}
         {activeTransferProvenance && (
           <section
@@ -876,6 +882,14 @@ export const SwaMaterialPanel: React.FC<Props> = ({
                   <span>已上传资料 {activeTask.attachments.length} 份</span>
                   <span>·</span>
                   <span>已确认字段 {activeTask.confirmed.length} 项</span>
+                  {!canWriteHazard && (
+                    <>
+                      <span>·</span>
+                      <span className="px-1.5 py-0.5 rounded bg-[#F3F3F1] text-[#52525B] font-medium">
+                        只读权限
+                      </span>
+                    </>
+                  )}
                   {!features?.images && (
                     <>
                       <span>·</span>
@@ -884,6 +898,42 @@ export const SwaMaterialPanel: React.FC<Props> = ({
                   )}
                 </div>
               </div>
+
+              {/* V0.2 Dual-Start Quick Strip for Inspection (Attach files OR ask assistant directly — zero forced archive/industry gate!) */}
+              {isInspection && (
+                <div
+                  data-testid="inspection-dual-start-strip"
+                  className="rounded-xl border border-[#EFEFED] bg-[#FAFAFA] px-3 py-2 flex items-center justify-between gap-2 flex-wrap text-[12.5px]"
+                >
+                  <span className="text-[#52525B]">
+                    支持先写要核对的问题，或先附上手头的资料（TXT/DOCX/PDF，仅归属本任务，无须先建企业档案）。
+                  </span>
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {Boolean(features?.attachments ?? true) && (
+                      <button
+                        type="button"
+                        data-testid="quick-goto-attachments-btn"
+                        onClick={() => onTabChange('attachments')}
+                        className="min-h-[34px] px-2.5 rounded-lg border border-[#E5E5E3] bg-white hover:border-[#DF5A2B] hover:text-[#DF5A2B] text-[#18181B] font-medium inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Paperclip className="w-3.5 h-3.5 text-[#DF5A2B]" />
+                        附加手头资料
+                      </button>
+                    )}
+                    {onOpenAssistant && (
+                      <button
+                        type="button"
+                        data-testid="quick-open-assistant-btn"
+                        onClick={onOpenAssistant}
+                        className="min-h-[34px] px-2.5 rounded-lg border border-[#F5D0C5] bg-[#FFF4F0] hover:bg-[#FDE8E0] text-[#DF5A2B] font-medium inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Sparkles className="w-3.5 h-3.5" />
+                        打开协办助手
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-[13.5px]">
                 <div className="rounded-xl border border-[#E5E5E3] bg-[#FAFAFA] p-3 space-y-1">
@@ -1031,7 +1081,7 @@ export const SwaMaterialPanel: React.FC<Props> = ({
                   <button
                     type="button"
                     data-testid="save-draft-btn"
-                    disabled={!hasDirtyDraft || savingDraft || activeTask.busy || isSwitching}
+                    disabled={!canWriteHazard || !hasDirtyDraft || savingDraft || activeTask.busy || isSwitching}
                     onClick={() => {
                       setLocalSuccessNote(null);
                       void saveDirtyDraft().then((ok) => {
@@ -1040,7 +1090,7 @@ export const SwaMaterialPanel: React.FC<Props> = ({
                         }
                       });
                     }}
-                    className="h-9 px-4 rounded-xl bg-[#18181B] hover:bg-[#27272A] disabled:bg-[#D4D4D2] disabled:cursor-not-allowed text-white text-[13.5px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                    className="min-h-[40px] sm:min-h-[36px] px-4 rounded-xl bg-[#18181B] hover:bg-[#27272A] disabled:bg-[#D4D4D2] disabled:cursor-not-allowed text-white text-[13.5px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     {savingDraft ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1092,7 +1142,7 @@ export const SwaMaterialPanel: React.FC<Props> = ({
                       </div>
                       <textarea
                         data-testid={`draft-field-${f}`}
-                        disabled={isSwitching}
+                        disabled={isSwitching || !canWriteHazard}
                         rows={f === 'location' || f === 'origin' ? 1 : 2}
                         value={currentVal}
                         onChange={(e) => setDirtyDraftField(f, e.target.value)}
@@ -1488,9 +1538,9 @@ export const SwaMaterialPanel: React.FC<Props> = ({
               </div>
               <button
                 type="button"
-                disabled={exportingWord || activeTask.busy || hasInvalidatedRefs || isSwitching}
+                disabled={!canWriteHazard || exportingWord || activeTask.busy || hasInvalidatedRefs || isSwitching}
                 onClick={() => void triggerManualExport()}
-                className="h-9.5 px-4 rounded-xl bg-[#DF5A2B] hover:bg-[#C94B20] disabled:bg-[#D4D4D2] disabled:cursor-not-allowed text-white text-[13.5px] font-medium inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                className="min-h-[40px] sm:min-h-[38px] px-4 rounded-xl bg-[#DF5A2B] hover:bg-[#C94B20] disabled:bg-[#D4D4D2] disabled:cursor-not-allowed text-white text-[13.5px] font-medium inline-flex items-center gap-1.5 cursor-pointer shrink-0"
               >
                 {exportingWord ? (
                   <Loader2 className="w-4 h-4 animate-spin" />

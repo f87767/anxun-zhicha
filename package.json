@@ -15,7 +15,8 @@
     "verify:swa": "node scripts/verify-swa-client.ts",
     "verify:ux": "node scripts/verify-response-experience.ts",
     "verify:proxy": "node scripts/verify-live-proxy.ts",
-    "verify:evidence": "node scripts/verify-evidence-display.ts"
+    "verify:evidence": "node scripts/verify-evidence-display.ts",
+    "verify:s01": "node scripts/verify-s01-shell.ts"
   },
   "dependencies": {
     "lucide-react": "^0.511.0",

@@ -1,10 +1,11 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   AlertTriangle,
   ClipboardList,
   Monitor,
   RotateCcw,
   Settings,
+  Shield,
   Smartphone,
   Sparkles,
   UserCheck,
@@ -24,10 +25,20 @@ import { DEMO_ROLE_PROFILES } from '../data/industryCatalogData';
 import type { DemoRoleKey } from '../types/proDomain';
 import type { DraftItem } from '../types';
 import { formatRefLocation } from '../utils/evidenceLocation';
+import {
+  getS01FixturePreset,
+  S01_FIXTURE_PRESETS,
+  type S01FixturePresetId,
+} from './s01EntitlementPresets';
 
 interface HostProps {
   devSpace: 'swa' | 'v3';
   setDevSpace: (s: 'swa' | 'v3') => void;
+}
+
+interface InnerHostProps extends HostProps {
+  presetId: S01FixturePresetId;
+  setPresetId: (id: S01FixturePresetId) => void;
 }
 
 /**
@@ -37,7 +48,12 @@ interface HostProps {
  *
  * Strictly excluded from `npm run build:live` via `__SWA_APP_MODE__ === 'live'`!
  */
-const FixtureInnerHost: React.FC<HostProps> = ({ devSpace, setDevSpace }) => {
+const FixtureInnerHost: React.FC<InnerHostProps> = ({
+  devSpace,
+  setDevSpace,
+  presetId,
+  setPresetId,
+}) => {
   const {
     platform,
     setPlatform,
@@ -232,8 +248,24 @@ const FixtureInnerHost: React.FC<HostProps> = ({ devSpace, setDevSpace }) => {
             </button>
           </div>
         ) : (
-          <div className="text-[12px] text-[#71717A] hidden md:block">
-            SWA-4.1 契约演练模式（正式 live 构建自动隐藏本顶栏与 V3 演练入口）
+          <div className="flex items-center gap-2 shrink-0">
+            <label className="inline-flex items-center gap-1.5 h-8 px-2 rounded-lg border border-[#F5D0C5] bg-[#FFFBF9] text-[12px] text-[#52525B]">
+              <Shield className="w-3.5 h-3.5 text-[#DF5A2B] shrink-0" />
+              <span className="hidden sm:inline whitespace-nowrap">组合/权限演练</span>
+              <select
+                data-testid="fixture-entitlement-select"
+                aria-label="切换第01节七种组合与权限异常演练"
+                value={presetId}
+                onChange={(e) => setPresetId(e.target.value as S01FixturePresetId)}
+                className="bg-transparent text-[#18181B] font-medium focus:outline-none cursor-pointer max-w-[190px]"
+              >
+                {S01_FIXTURE_PRESETS.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.label}
+                  </option>
+                ))}
+              </select>
+            </label>
           </div>
         )}
       </div>
@@ -292,12 +324,23 @@ const FixtureInnerHost: React.FC<HostProps> = ({ devSpace, setDevSpace }) => {
   );
 };
 
-const FixtureDevHost: React.FC<HostProps> = (props) => (
-  <AppProvider>
-    <SwaProvider>
-      <FixtureInnerHost {...props} />
-    </SwaProvider>
-  </AppProvider>
-);
+const FixtureDevHost: React.FC<HostProps> = (props) => {
+  const [presetId, setPresetId] = useState<S01FixturePresetId>('legacy');
+  const entitlements = getS01FixturePreset(presetId);
+
+  return (
+    <AppProvider>
+      <SwaProvider
+        entitlements={entitlements}
+        onRetryEntitlements={() => {
+          // Recover from simulated error/unsubscribed back to C07 full demo when user clicks Retry
+          setPresetId('C07');
+        }}
+      >
+        <FixtureInnerHost {...props} presetId={presetId} setPresetId={setPresetId} />
+      </SwaProvider>
+    </AppProvider>
+  );
+};
 
 export default FixtureDevHost;

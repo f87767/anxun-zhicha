@@ -1,15 +1,15 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BookOpen,
-  Columns2,
   FlaskConical,
   Loader2,
-  MessageSquare,
+  MoreHorizontal,
   PanelRightClose,
-  PanelRightOpen,
   Plus,
   RefreshCw,
+  Save,
+  Sparkles,
 } from 'lucide-react';
 import type { Context, Message } from '../../types/swaProtocol';
 import type { FixtureFaultMode } from '../../dev/swaFixtureAdapter';
@@ -19,6 +19,7 @@ import { SwaMaterialPanel, type MaterialTabKey } from './SwaMaterialPanel';
 import { NoticeBanner } from './NoticeBanner';
 import { classifyOperationError } from '../../utils/errorRecovery';
 import { formatRefLocation, resolveTurnEvidence } from '../../utils/evidenceLocation';
+import { canShowCrossProductHazardDraft } from '../../utils/productRouting';
 
 interface Props {
   entryKind: 'query' | 'inspection';
@@ -26,8 +27,10 @@ interface Props {
   boundContext?: Context;
   /** Optional explicit callback to bring findings into local V3 draft (explicit user click only) */
   onBackfillToLocalDraft?: () => void;
-  /** Optional explicit callback when transferring from Query -> Inspection */
+  /** Optional explicit callback when transferring from Legal Query -> Hazard Inspection */
   onSwitchToInspectionRoute?: () => void;
+  /** Optional callback to open a new inspection start screen on mobile "更多" menu */
+  onRequestNewInspection?: () => void;
   /** Slot rendered when entryKind === 'inspection' and no task is active yet */
   emptyStateSlot?: React.ReactNode;
 }
@@ -63,34 +66,31 @@ const FAULT_OPTIONS: { key: FixtureFaultMode; label: string }[] =
     : [];
 
 /**
- * Unified Progressive & Dual-Perspective SWA-4.1 Workspace Shell.
+ * Section 01 Business-Primary Workspace Shell (Perspective Flip Removed!).
  *
- * Strictly separates 3 independent states:
- * 1. Business kind (`query` vs `inspection`)
- * 2. Whether actionable content/material exists (`hasActiveMessages`, `queryEvidenceOpen`)
- * 3. User's manual perspective choice (`process` vs `assistant` — applies to active inspection tasks)
- *
- * Layout modes:
- * - Query blank (`!activeTask || messages.length === 0`): SINGLE centered home (`home-centered`),
- *   overrides default `process`, zero empty columns, zero "未选定任务", zero perspective toggle.
- * - Query active, evidence closed: SINGLE centered wide conversation (`wide-thread`, max ~840px),
- *   zero empty right column, top button "打开依据（N）" when refs/attachments exist.
- * - Query active, evidence open: 40% left conversation + 60% right evidence (draggable to 50/50),
- *   with "收起资料" returning to wide conversation.
- * - Inspection blank (`!activeTask`): 3 real entry cards + recent tasks list.
- * - Inspection active: SAME mounted `<SwaMaterialPanel>` & `<SwaConversationPane>` flipped via CSS
- *   flex `order` between `流程为主 (72% / 28%)` and `助手为主 (40% / 60%, draggable to 50/50)` —
- *   ZERO unmount, ZERO state loss, ZERO extra requests!
+ * Strictly separates Legal Query (`query`) and Hazard Inspection (`inspection`):
+ * - **Legal Query (`query`)**: Full-conversation primary (`home-centered` -> `wide-thread` ->
+ *   progressive `split-column` evidence drawer 40%/60%, draggable to 50/50). Single mounted `<textarea>`.
+ * - **Hazard Inspection (`inspection`)**: Business workflow ALWAYS primary!
+ *   - No perspective flip (`流程为主 / 助手为主` completely removed).
+ *   - PC (`>= lg`): Stable full-width business workspace + right-edge floating `协办助手` button;
+ *     opens on-demand right side drawer (`360–420px`) without unmounting or losing edits/scroll/focus;
+ *     closing leaves ZERO empty column.
+ *   - Mobile (`< lg`): Real viewport (no phone bezel), one clear primary action + `更多` menu (`>= 44px`
+ *     touch targets); `协办助手` opens bottom sheet drawer; first Back closes assistant first and restores
+ *     focus to original field/button so editing continues seamlessly.
  */
 export const SwaWorkspaceShell: React.FC<Props> = ({
   entryKind,
   boundContext,
   onBackfillToLocalDraft,
   onSwitchToInspectionRoute,
+  onRequestNewInspection,
   emptyStateSlot,
 }) => {
   const {
     isLiveBuild,
+    entitlements,
     connection,
     refreshCapabilitiesAndState,
     restoringUrlTask,
@@ -98,10 +98,8 @@ export const SwaWorkspaceShell: React.FC<Props> = ({
     creatingTask,
     activeTask,
     activeTransferProvenance,
-    perspective,
-    setPerspective,
-    chatCollapsedInProcess,
-    setChatCollapsedInProcess,
+    assistantOpen,
+    setAssistantOpen,
     queryEvidenceOpen,
     openQueryEvidence,
     closeQueryEvidence,
@@ -115,6 +113,8 @@ export const SwaWorkspaceShell: React.FC<Props> = ({
     cancelUnsavedGuard,
     discardAndProceedUnsavedGuard,
     saveAndProceedUnsavedGuard,
+    hasDirtyDraft,
+    saveDirtyDraft,
     savingDraft,
     pastingMaterial,
     lastError,
@@ -126,20 +126,22 @@ export const SwaWorkspaceShell: React.FC<Props> = ({
   } = useSwa();
 
   const [materialTab, setMaterialTab] = useState<MaterialTabKey>('evidence');
-  const [narrowActivePane, setNarrowActivePane] = useState<'material' | 'chat'>('chat');
-  // Width percentages strictly measured against the workspace container width (NOT window.innerWidth!)
-  const [processChatWidthPct, setProcessChatWidthPct] = useState<number>(28);
-  const [assistantChatWidthPct, setAssistantChatWidthPct] = useState<number>(40);
-  const [resizingMode, setResizingMode] = useState<'process-right' | 'left-chat' | null>(null);
+  const [narrowLegalPane, setNarrowLegalPane] = useState<'material' | 'chat'>('chat');
+  const [legalChatWidthPct, setLegalChatWidthPct] = useState<number>(40);
+  const [resizingLegalSplit, setResizingLegalSplit] = useState<boolean>(false);
+  const [mobileMoreOpen, setMobileMoreOpen] = useState<boolean>(false);
 
   const workspaceContainerRef = useRef<HTMLDivElement | null>(null);
   const manualTabByTaskRef = useRef<Record<string, boolean>>({});
   const lastInitializedTaskIdRef = useRef<string | null>(null);
+  const focusBeforeAssistantRef = useRef<HTMLElement | null>(null);
+  const openAssistantBtnRef = useRef<HTMLButtonElement | null>(null);
+  const pushedMobileSheetHistoryRef = useRef<boolean>(false);
 
   const effectiveKind: 'query' | 'inspection' = activeTask ? activeTask.context.kind : entryKind;
   const hasActiveMessages = Boolean(activeTask && activeTask.messages.length > 0);
 
-  // Set sensible default tab ONLY when opening a task (NEVER hijack a tab the user manually chose during polling!)
+  // Set sensible default tab ONLY when opening a task (never hijack a tab the user manually chose!)
   useEffect(() => {
     if (!activeTask) {
       lastInitializedTaskIdRef.current = null;
@@ -147,18 +149,18 @@ export const SwaWorkspaceShell: React.FC<Props> = ({
     }
     if (lastInitializedTaskIdRef.current === activeTask.id) return;
     lastInitializedTaskIdRef.current = activeTask.id;
+    setMobileMoreOpen(false);
 
     if (activeTask.context.kind === 'query') {
       setMaterialTab('evidence');
-      setNarrowActivePane('chat');
+      setNarrowLegalPane('chat');
     } else {
       const hasProposals = Object.keys(activeTask.proposals || {}).length > 0;
       const defaultTab: MaterialTabKey =
         hasProposals || !activeTransferProvenance ? 'draft' : 'evidence';
       setMaterialTab(defaultTab);
-      setNarrowActivePane(perspective === 'process' ? 'material' : 'chat');
     }
-  }, [activeTask, activeTransferProvenance, perspective]);
+  }, [activeTask, activeTransferProvenance]);
 
   // Auto-switch to draft ONLY on a fresh draft proposal turn if user hasn't manually pinned another tab
   const latestProposalKey = activeTask
@@ -185,66 +187,146 @@ export const SwaWorkspaceShell: React.FC<Props> = ({
     setMaterialTab(tab);
   };
 
-  // Container-relative drag resize (supports Process-First right chat 24-50% AND Assistant/Query left chat 30-50%!)
+  // Open / close on-demand business assistant preserving focus cleanly (01-C, E02, E11)
+  const handleOpenAssistant = useCallback(() => {
+    const activeEl = document.activeElement;
+    if (activeEl instanceof HTMLElement && activeEl !== document.body) {
+      focusBeforeAssistantRef.current = activeEl;
+    } else {
+      focusBeforeAssistantRef.current = openAssistantBtnRef.current;
+    }
+    // On mobile viewports (<1024px), push a lightweight history marker so First Back closes sheet first!
+    if (typeof window !== 'undefined' && window.innerWidth < 1024 && !pushedMobileSheetHistoryRef.current) {
+      try {
+        window.history.pushState(
+          { ...(window.history.state || {}), swaAssistantSheet: true },
+          '',
+          window.location.href,
+        );
+        pushedMobileSheetHistoryRef.current = true;
+      } catch {
+        /* ignore history errors */
+      }
+    }
+    setAssistantOpen(true);
+  }, [setAssistantOpen]);
+
+  const handleCloseAssistant = useCallback(
+    (fromPopstate = false) => {
+      setAssistantOpen(false);
+      if (pushedMobileSheetHistoryRef.current) {
+        pushedMobileSheetHistoryRef.current = false;
+        if (!fromPopstate && typeof window !== 'undefined') {
+          // Cleanly replace current sheet marker without triggering extra navigation away
+          try {
+            const st = window.history.state;
+            if (st && st.swaAssistantSheet) {
+              const nextState = { ...st };
+              delete nextState.swaAssistantSheet;
+              window.history.replaceState(nextState, '', window.location.href);
+            }
+          } catch {
+            /* ignore */
+          }
+        }
+      }
+      requestAnimationFrame(() => {
+        const prevEl = focusBeforeAssistantRef.current;
+        if (prevEl && document.contains(prevEl) && typeof prevEl.focus === 'function') {
+          prevEl.focus();
+        } else {
+          openAssistantBtnRef.current?.focus();
+        }
+      });
+    },
+    [setAssistantOpen],
+  );
+
+  // Close assistant drawer on ESC key
   useEffect(() => {
-    if (!resizingMode) return;
+    if (!assistantOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        handleCloseAssistant(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [assistantOpen, handleCloseAssistant]);
+
+  // Mobile first-Back closes assistant bottom sheet cleanly before leaving the task (E11)
+  useEffect(() => {
+    const onPopState = () => {
+      if (assistantOpen) {
+        handleCloseAssistant(true);
+      }
+    };
+    window.addEventListener('popstate', onPopState, true);
+    return () => window.removeEventListener('popstate', onPopState, true);
+  }, [assistantOpen, handleCloseAssistant]);
+
+  // Desktop container-relative drag resize for Legal Query split evidence ONLY (30%–50%)
+  useEffect(() => {
+    if (!resizingLegalSplit) return;
     const onMove = (e: MouseEvent) => {
       const container = workspaceContainerRef.current;
       if (!container) return;
       const rect = container.getBoundingClientRect();
       if (rect.width <= 0) return;
-
-      if (resizingMode === 'process-right') {
-        const pctFromRight = ((rect.right - e.clientX) / rect.width) * 100;
-        const clamped = Math.min(50, Math.max(24, Math.round(pctFromRight)));
-        setProcessChatWidthPct(clamped);
-      } else {
-        const pctFromLeft = ((e.clientX - rect.left) / rect.width) * 100;
-        const clamped = Math.min(50, Math.max(30, Math.round(pctFromLeft)));
-        setAssistantChatWidthPct(clamped);
-      }
+      const pctFromLeft = ((e.clientX - rect.left) / rect.width) * 100;
+      const clamped = Math.min(50, Math.max(30, Math.round(pctFromLeft)));
+      setLegalChatWidthPct(clamped);
     };
-    const onUp = () => setResizingMode(null);
+    const onUp = () => setResizingLegalSplit(false);
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
     return () => {
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
     };
-  }, [resizingMode]);
+  }, [resizingLegalSplit]);
 
   const handleExplicitTransferFromQuery = (sourceMsg: Message) => {
     if (creatingTask || switchingToTaskId) return;
+    const sourceTask = activeTask;
+    // Defense-in-depth permission & valid-citation check at BOTH render and click time (Section 一 & 四)!
+    const seenCodes = new Set<string>();
+    const validSourceRefs = (sourceMsg.refs || [])
+      .map((rawCode) => (rawCode || '').trim())
+      .filter((code) => {
+        if (!code || seenCodes.has(code)) return false;
+        seenCodes.add(code);
+        return true;
+      })
+      .map((code) => sourceTask?.refs.find((r) => r.ref === code))
+      .filter((r): r is NonNullable<typeof r> => Boolean(r));
+
+    const allowed = canShowCrossProductHazardDraft({
+      entitlements,
+      currentView: effectiveKind === 'query' ? 'legal' : 'hazard',
+      hasValidRefs: validSourceRefs.some((r) => r.valid),
+    });
+    if (!allowed) return;
+
     requestGuardedAction('转入隐患核查', async () => {
-      const sourceTask = activeTask;
       const matchedUserMsg = sourceTask?.messages.find(
         (m) => m.role === 'user' && m.client_turn_id === sourceMsg.client_turn_id,
       );
       const sourceQuestion = matchedUserMsg?.text || sourceTask?.name || '';
-      // Dereference only readable metadata (title/version/short location/quote) — NEVER copy old E-codes as active refs!
-      const seenCodes = new Set<string>();
-      const sourceRefs = (sourceMsg.refs || [])
-        .map((rawCode) => (rawCode || '').trim())
-        .filter((code) => {
-          if (!code || seenCodes.has(code)) return false;
-          seenCodes.add(code);
-          return true;
-        })
-        .map((code) => sourceTask?.refs.find((r) => r.ref === code))
-        .filter((r): r is NonNullable<typeof r> => Boolean(r))
-        .map((r) => {
-          const loc = formatRefLocation(r);
-          return {
-            title: r.title,
-            version: r.version,
-            location: r.location,
-            location_summary: loc.summary,
-            location_count: loc.count,
-            quote: r.quote,
-            grade: r.grade,
-            validAtTransfer: r.valid,
-          };
-        });
+      const sourceRefs = validSourceRefs.map((r) => {
+        const loc = formatRefLocation(r);
+        return {
+          title: r.title,
+          version: r.version,
+          location: r.location,
+          location_summary: loc.summary,
+          location_count: loc.count,
+          quote: r.quote,
+          grade: r.grade,
+          validAtTransfer: r.valid,
+        };
+      });
       const pendingSet = new Set<string>([
         ...(sourceMsg.result?.warnings || []),
         ...(sourceTask?.warnings || []),
@@ -255,7 +337,7 @@ export const SwaWorkspaceShell: React.FC<Props> = ({
         name: sourceTask ? `核查：${sourceTask.name.slice(0, 14)}` : '由查询转入核查任务',
         context: boundContext || {
           kind: 'inspection',
-          enterprise_id: null,
+          enterprise_id: entitlements.enterpriseId,
           case_id: null,
           item_id: null,
           condition_version: null,
@@ -266,6 +348,8 @@ export const SwaWorkspaceShell: React.FC<Props> = ({
           recordTransferProvenance({
             targetTaskId: created.id,
             transferredAt: new Date().toISOString(),
+            enterpriseId: entitlements.enterpriseId,
+            userId: entitlements.userId,
             sourceTaskId: sourceTask.id,
             sourceTaskName: sourceTask.name,
             sourceTurnId: sourceMsg.client_turn_id,
@@ -275,7 +359,7 @@ export const SwaWorkspaceShell: React.FC<Props> = ({
             pendingConditions: Array.from(pendingSet),
           });
         }
-        setPerspective('process');
+        setAssistantOpen(false);
         setMaterialTab('draft');
         onSwitchToInspectionRoute?.();
       }
@@ -292,22 +376,19 @@ export const SwaWorkspaceShell: React.FC<Props> = ({
   const showTopTaskBar = !restoringUrlTask && !isBlankQueryHome && !isBlankInspectionHome;
   const showMaterialPane = !restoringUrlTask && (isQuerySplitEvidence || isActiveInspection);
 
-  const chatLayoutMode: ConversationLayoutMode = isBlankQueryHome
-    ? 'home-centered'
-    : isQueryWideThread
-      ? 'wide-thread'
-      : 'split-column';
+  const chatLayoutMode: ConversationLayoutMode = isActiveInspection
+    ? 'assistant-drawer'
+    : isBlankQueryHome
+      ? 'home-centered'
+      : isQueryWideThread
+        ? 'wide-thread'
+        : 'split-column';
 
-  // Effective chat placement when split-pane is active
-  const chatOnRight = isActiveInspection && perspective === 'process';
-  const chatCollapsed = chatOnRight && chatCollapsedInProcess;
-  const chatWidthPct = chatOnRight ? processChatWidthPct : assistantChatWidthPct;
-
-  const desktopChatVars = showMaterialPane
+  const legalSplitVars = isQuerySplitEvidence
     ? ({
-        '--swa-chat-w': chatCollapsed ? '0px' : `${chatWidthPct}%`,
-        '--swa-chat-min': chatCollapsed ? '0px' : chatOnRight ? '300px' : '340px',
-        '--swa-chat-max': chatCollapsed ? '0px' : '50%',
+        '--swa-chat-w': `${legalChatWidthPct}%`,
+        '--swa-chat-min': '340px',
+        '--swa-chat-max': '50%',
       } as React.CSSProperties)
     : undefined;
 
@@ -321,6 +402,13 @@ export const SwaWorkspaceShell: React.FC<Props> = ({
     : 0;
   const queryMaterialCount =
     (activeTask?.refs.length || 0) + (activeTask?.attachments.length || 0);
+  const pendingProposalCount = activeTask ? Object.keys(activeTask.proposals || {}).length : 0;
+
+  const canCrossDraftToHazard = canShowCrossProductHazardDraft({
+    entitlements,
+    currentView: effectiveKind === 'query' ? 'legal' : 'hazard',
+    hasValidRefs: true,
+  });
 
   return (
     <div className="flex flex-col h-full min-h-0 overflow-hidden bg-[#F7F7F5] relative">
@@ -374,25 +462,29 @@ export const SwaWorkspaceShell: React.FC<Props> = ({
 
       {/* Top Task Bar (ONLY rendered when there is an active conversation or active inspection task!) */}
       {showTopTaskBar && activeTask && (
-        <div className="bg-white border-b border-[#E5E5E3] px-4 py-2.5 flex items-center justify-between gap-2.5 flex-wrap shrink-0">
-          {/* Left: Task Name & Existing Context Fields ONLY (Never fabricates enterprise/case!) */}
-          <div className="flex items-center gap-2 text-[13.5px] min-w-0 flex-wrap">
+        <div className="bg-white border-b border-[#E5E5E3] px-3 sm:px-4 py-2 flex items-center justify-between gap-2 flex-wrap shrink-0 relative">
+          {/* Left: Task Type, Name & Bound Context Fields */}
+          <div className="flex items-center gap-2 text-[13.5px] min-w-0 flex-1 flex-wrap">
             <span
-              className={`px-2 py-0.5 rounded-md text-[12px] font-medium ${
+              className={`px-2 py-0.5 rounded-md text-[12px] font-medium shrink-0 ${
                 effectiveKind === 'query'
                   ? 'bg-[#F3F3F1] text-[#3F3F46]'
                   : 'bg-[#FFF4F0] text-[#DF5A2B]'
               }`}
             >
-              {effectiveKind === 'query' ? '只读查询' : '核查任务'}
+              {effectiveKind === 'query' ? '法规查询' : '核查任务'}
             </span>
 
-            <span className="font-semibold text-[#18181B] truncate max-w-[260px]">
+            <span
+              data-testid="active-task-title"
+              className="font-semibold text-[#18181B] truncate max-w-[190px] sm:max-w-[280px]"
+              title={activeTask.name}
+            >
               {activeTask.name}
             </span>
 
             {hasAnyBoundContext && ctx && (
-              <div className="flex items-center gap-1.5 text-[12px] text-[#52525B] flex-wrap">
+              <div className="hidden sm:flex items-center gap-1.5 text-[12px] text-[#52525B] flex-wrap">
                 {ctx.enterprise_id && (
                   <span className="px-2 py-0.5 rounded bg-[#FAFAFA] border border-[#E5E5E3]">
                     企业：{ctx.enterprise_id}
@@ -417,15 +509,15 @@ export const SwaWorkspaceShell: React.FC<Props> = ({
             )}
 
             {connection.phase === 'offline' && (
-              <span className="px-2 py-0.5 rounded bg-[#FEF2F2] text-[#B91C1C] text-[12px] font-medium inline-flex items-center gap-1">
+              <span className="px-2 py-0.5 rounded bg-[#FEF2F2] text-[#B91C1C] text-[12px] font-medium inline-flex items-center gap-1 shrink-0">
                 <AlertTriangle className="w-3.5 h-3.5" /> 服务未连接
               </span>
             )}
           </div>
 
-          {/* Right: Meaningful Contextual Controls */}
+          {/* Right: Contextual Actions (Distinct for Legal Query vs Hazard Inspection; Mobile >= 44px touch targets!) */}
           <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap min-w-0 max-w-full">
-            {/* Query Mode: Open/Close Evidence Panel + Local Blank New Query */}
+            {/* Legal Query Controls */}
             {effectiveKind === 'query' && (
               <>
                 {queryEvidenceOpen ? (
@@ -433,7 +525,7 @@ export const SwaWorkspaceShell: React.FC<Props> = ({
                     type="button"
                     data-testid="collapse-evidence-btn"
                     onClick={closeQueryEvidence}
-                    className="h-8 sm:h-8.5 px-2.5 sm:px-3 rounded-lg border border-[#E5E5E3] bg-white hover:bg-[#EFEFED] text-[12.5px] sm:text-[13px] text-[#18181B] inline-flex items-center gap-1.5 cursor-pointer"
+                    className="min-h-[40px] lg:min-h-[34px] px-2.5 sm:px-3 rounded-lg border border-[#E5E5E3] bg-white hover:bg-[#EFEFED] text-[12.5px] sm:text-[13px] text-[#18181B] inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     <PanelRightClose className="w-3.5 h-3.5 text-[#71717A]" />
                     收起资料
@@ -444,7 +536,7 @@ export const SwaWorkspaceShell: React.FC<Props> = ({
                       type="button"
                       data-testid="open-evidence-btn"
                       onClick={() => openQueryEvidence()}
-                      className="h-8 sm:h-8.5 px-2.5 sm:px-3 rounded-lg border border-[#DF5A2B] bg-[#FFF4F0] hover:bg-[#FDE8E0] text-[12.5px] sm:text-[13px] text-[#DF5A2B] font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                      className="min-h-[40px] lg:min-h-[34px] px-2.5 sm:px-3 rounded-lg border border-[#DF5A2B] bg-[#FFF4F0] hover:bg-[#FDE8E0] text-[12.5px] sm:text-[13px] text-[#DF5A2B] font-medium inline-flex items-center gap-1.5 cursor-pointer"
                     >
                       <BookOpen className="w-3.5 h-3.5" />
                       {currentTurnRefCount > 0
@@ -458,108 +550,159 @@ export const SwaWorkspaceShell: React.FC<Props> = ({
                   type="button"
                   data-testid="topbar-new-query-btn"
                   onClick={() => requestGuardedAction('新建查询', startBlankQuery)}
-                  className="h-8 sm:h-8.5 px-2.5 sm:px-3 rounded-lg border border-[#E5E5E3] bg-white hover:bg-[#EFEFED] text-[12.5px] sm:text-[13px] text-[#18181B] inline-flex items-center gap-1 cursor-pointer"
+                  className="min-h-[40px] lg:min-h-[34px] px-2.5 sm:px-3 rounded-lg border border-[#E5E5E3] bg-white hover:bg-[#EFEFED] text-[12.5px] sm:text-[13px] text-[#18181B] inline-flex items-center gap-1 cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5 text-[#DF5A2B]" />
                   新建查询
                 </button>
+
+                <button
+                  type="button"
+                  onClick={() => void refreshActiveTask(true)}
+                  className="min-h-[40px] lg:min-h-[34px] px-2.5 rounded-lg border border-[#E5E5E3] bg-white hover:bg-[#EFEFED] text-[#71717A] hover:text-[#18181B] cursor-pointer"
+                  title="刷新服务端最新状态"
+                  aria-label="刷新服务端最新状态"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                </button>
+
+                {/* Mobile Legal Single-Column Switcher when split evidence is open */}
+                {isQuerySplitEvidence && (
+                  <div
+                    data-testid="narrow-pane-switcher"
+                    className="inline-flex lg:hidden items-center rounded-xl border border-[#E5E5E3] bg-[#F7F7F5] p-0.5 max-w-full"
+                  >
+                    <button
+                      type="button"
+                      data-testid="narrow-pane-chat-btn"
+                      onClick={() => setNarrowLegalPane('chat')}
+                      className={`min-h-[36px] px-2.5 py-1 rounded-lg text-[12.5px] font-medium cursor-pointer ${
+                        narrowLegalPane === 'chat'
+                          ? 'bg-white text-[#DF5A2B] border border-[#E5E5E3]'
+                          : 'text-[#52525B]'
+                      }`}
+                    >
+                      对话
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="narrow-pane-material-btn"
+                      onClick={() => setNarrowLegalPane('material')}
+                      className={`min-h-[36px] px-2.5 py-1 rounded-lg text-[12.5px] font-medium cursor-pointer ${
+                        narrowLegalPane === 'material'
+                          ? 'bg-white text-[#DF5A2B] border border-[#E5E5E3]'
+                          : 'text-[#52525B]'
+                      }`}
+                    >
+                      依据与材料
+                    </button>
+                  </div>
+                )}
               </>
             )}
 
-            <button
-              type="button"
-              onClick={() => void refreshActiveTask(true)}
-              className="h-8 sm:h-8.5 px-2 sm:px-2.5 rounded-lg border border-[#E5E5E3] bg-white hover:bg-[#EFEFED] text-[#71717A] hover:text-[#18181B] cursor-pointer"
-              title="刷新服务端最新状态"
-            >
-              <RefreshCw className="w-3.5 h-3.5" />
-            </button>
-
-            {/* Inspection Mode Desktop Perspective Flip Toggle (Layout-Only Flip — ZERO Requests!) */}
+            {/* Hazard Inspection Controls: Business Primary + On-Demand Assistant Toggle (NO perspective flip!) */}
             {isActiveInspection && (
-              <div
-                role="group"
-                aria-label="双视角切换"
-                className="hidden lg:inline-flex items-center rounded-xl border border-[#E5E5E3] bg-[#F7F7F5] p-0.5"
-              >
-                <button
-                  type="button"
-                  data-testid="perspective-process"
-                  aria-pressed={perspective === 'process'}
-                  onClick={() => {
-                    setPerspective('process');
-                    setChatCollapsedInProcess(false);
-                  }}
-                  className={`px-3 py-1 rounded-lg text-[13px] font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
-                    perspective === 'process'
-                      ? 'bg-white text-[#DF5A2B] border border-[#E5E5E3]'
-                      : 'text-[#52525B] hover:text-[#18181B]'
-                  }`}
-                >
-                  <Columns2 className="w-3.5 h-3.5" />
-                  流程为主
-                </button>
-                <button
-                  type="button"
-                  data-testid="perspective-assistant"
-                  aria-pressed={perspective === 'assistant'}
-                  onClick={() => {
-                    setPerspective('assistant');
-                    setChatCollapsedInProcess(false);
-                  }}
-                  className={`px-3 py-1 rounded-lg text-[13px] font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
-                    perspective === 'assistant'
-                      ? 'bg-white text-[#DF5A2B] border border-[#E5E5E3]'
-                      : 'text-[#52525B] hover:text-[#18181B]'
-                  }`}
-                >
-                  <MessageSquare className="w-3.5 h-3.5" />
-                  助手为主
-                </button>
-              </div>
-            )}
+              <>
+                {/* Mobile Primary Action: Save Draft when dirty, else direct Assistant */}
+                {hasDirtyDraft && entitlements.permissions.hazardWrite && (
+                  <button
+                    type="button"
+                    data-testid="mobile-primary-save-btn"
+                    disabled={savingDraft || activeTask.busy || Boolean(switchingToTaskId)}
+                    onClick={() => void saveDirtyDraft()}
+                    className="lg:hidden min-h-[44px] px-3 rounded-xl bg-[#18181B] text-white text-[13px] font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:bg-[#D4D4D2]"
+                  >
+                    {savingDraft ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Save className="w-3.5 h-3.5" />
+                    )}
+                    保存底稿
+                  </button>
+                )}
 
-            {/* Narrow Screen Single-Column Switcher (ONLY shown when both panes are active!) */}
-            {showMaterialPane && (
-              <div
-                data-testid="narrow-pane-switcher"
-                className="inline-flex lg:hidden items-center rounded-xl border border-[#E5E5E3] bg-[#F7F7F5] p-0.5 max-w-full"
-              >
+                {/* On-Demand Assistant Drawer Toggle (PC & Mobile) */}
                 <button
+                  ref={openAssistantBtnRef}
                   type="button"
-                  data-testid="narrow-pane-chat-btn"
-                  onClick={() => setNarrowActivePane('chat')}
-                  className={`px-2.5 py-1 rounded-lg text-[12.5px] font-medium cursor-pointer ${
-                    narrowActivePane === 'chat'
-                      ? 'bg-white text-[#DF5A2B] border border-[#E5E5E3]'
-                      : 'text-[#52525B]'
+                  data-testid="toggle-assistant-btn"
+                  aria-expanded={assistantOpen}
+                  onClick={() =>
+                    assistantOpen ? handleCloseAssistant(false) : handleOpenAssistant()
+                  }
+                  className={`min-h-[44px] lg:min-h-[34px] px-3 rounded-xl lg:rounded-lg border text-[13px] font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                    assistantOpen
+                      ? 'border-[#DF5A2B] bg-[#DF5A2B] text-white'
+                      : 'border-[#DF5A2B] bg-[#FFF4F0] hover:bg-[#FDE8E0] text-[#DF5A2B]'
                   }`}
                 >
-                  对话
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>{assistantOpen ? '收起助手' : '协办助手'}</span>
+                  {pendingProposalCount > 0 && !assistantOpen && (
+                    <span className="px-1.5 py-0.2 rounded-full bg-[#DF5A2B] text-white text-[11px] tabular-nums">
+                      {pendingProposalCount}
+                    </span>
+                  )}
                 </button>
-                <button
-                  type="button"
-                  data-testid="narrow-pane-material-btn"
-                  onClick={() => setNarrowActivePane('material')}
-                  className={`px-2.5 py-1 rounded-lg text-[12.5px] font-medium cursor-pointer ${
-                    narrowActivePane === 'material'
-                      ? 'bg-white text-[#DF5A2B] border border-[#E5E5E3]'
-                      : 'text-[#52525B]'
-                  }`}
-                >
-                  {effectiveKind === 'query' ? '依据与材料' : '底稿与材料'}
-                </button>
-              </div>
-            )}
 
-            {isActiveInspection && perspective === 'process' && chatCollapsedInProcess && (
-              <button
-                type="button"
-                onClick={() => setChatCollapsedInProcess(false)}
-                className="hidden lg:inline-flex h-8.5 px-3 rounded-lg border border-[#DF5A2B] bg-[#FFF4F0] text-[#DF5A2B] text-[13px] font-medium items-center gap-1 cursor-pointer"
-              >
-                <PanelRightOpen className="w-3.5 h-3.5" /> 展开助手
-              </button>
+                {/* Desktop Refresh Button */}
+                <button
+                  type="button"
+                  onClick={() => void refreshActiveTask(true)}
+                  className="hidden lg:inline-flex items-center justify-center h-8.5 px-2.5 rounded-lg border border-[#E5E5E3] bg-white hover:bg-[#EFEFED] text-[#71717A] hover:text-[#18181B] cursor-pointer"
+                  title="刷新服务端最新状态"
+                  aria-label="刷新服务端最新状态"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                </button>
+
+                {/* Mobile Secondary Actions ("更多" Menu — keeps first screen uncluttered!) */}
+                <div className="relative lg:hidden">
+                  <button
+                    type="button"
+                    data-testid="mobile-more-menu-btn"
+                    aria-expanded={mobileMoreOpen}
+                    aria-label="更多操作"
+                    onClick={() => setMobileMoreOpen((v) => !v)}
+                    className="min-h-[44px] min-w-[44px] px-2.5 rounded-xl border border-[#E5E5E3] bg-white hover:bg-[#EFEFED] text-[#52525B] inline-flex items-center justify-center cursor-pointer"
+                  >
+                    <MoreHorizontal className="w-4 h-4" />
+                  </button>
+
+                  {mobileMoreOpen && (
+                    <div
+                      data-testid="mobile-more-menu"
+                      className="absolute right-0 top-[calc(100%+6px)] z-30 w-44 rounded-xl border border-[#E5E5E3] bg-white shadow-lg py-1.5 text-[13.5px]"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMobileMoreOpen(false);
+                          void refreshActiveTask(true);
+                        }}
+                        className="w-full min-h-[44px] px-3.5 text-left hover:bg-[#F7F7F5] text-[#18181B] inline-flex items-center gap-2 cursor-pointer"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5 text-[#71717A]" />
+                        刷新最新状态
+                      </button>
+                      {onRequestNewInspection && entitlements.permissions.hazardCreate && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMobileMoreOpen(false);
+                            onRequestNewInspection();
+                          }}
+                          className="w-full min-h-[44px] px-3.5 text-left hover:bg-[#F7F7F5] text-[#18181B] inline-flex items-center gap-2 cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5 text-[#DF5A2B]" />
+                          返回核查起点
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </>
             )}
           </div>
         </div>
@@ -581,12 +724,11 @@ export const SwaWorkspaceShell: React.FC<Props> = ({
         <div className="flex-1 min-h-0 flex items-center justify-center bg-[#F7F7F5]">
           <div className="inline-flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-white border border-[#E5E5E3] text-[14px] text-[#52525B]">
             <Loader2 className="w-4 h-4 text-[#DF5A2B] animate-spin" />
-            正在恢复指定任务…
+            正在核验并恢复指定任务…
           </div>
         </div>
       ) : isBlankInspectionHome ? (
-        <div className="flex-1 min-h-0 overflow-y-auto p-5 sm:p-8 bg-[#F7F7F5]">
-          {/* Issue 06 FIX: Surface connection & POST /new errors right in place on the inspection start screen via unified NoticeBanner! */}
+        <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-8 bg-[#F7F7F5]">
           {(lastError || (connection.phase !== 'ready' && connection.errorMessage)) && (
             <div className="max-w-[880px] mx-auto mb-4 space-y-2">
               {connection.phase !== 'ready' && connection.errorMessage && (() => {
@@ -643,22 +785,36 @@ export const SwaWorkspaceShell: React.FC<Props> = ({
         </div>
       ) : (
         /*
-          SINGLE-INSTANCE WORKSPACE FLEX STAGE:
-          - `<section key="swa-conversation-pane">` stays at the SAME React sibling identity across
-            `home-centered` -> `wide-thread` -> `split-column` AND inspection `process` <-> `assistant` flips!
-          - Zero unmounts, zero lost text/cursor/IME/scroll, zero duplicate `<textarea>` nodes!
+          SINGLE-INSTANCE WORKSPACE STAGE:
+          - `<section key="swa-conversation-pane">` stays at ONE stable React identity across:
+            1) Legal Query (`home-centered` -> `wide-thread` -> `split-column`), AND
+            2) Hazard Inspection (`assistant-drawer`: closed hidden, PC right side drawer 360-420px,
+               Mobile bottom sheet overlay).
+          - ZERO unmounts, ZERO lost text/cursor/IME/scroll, ZERO duplicate `<textarea>` nodes!
         */
         <div
           ref={workspaceContainerRef}
           className="flex-1 min-h-0 flex overflow-hidden relative"
         >
-          {/* Pane A: Material / Evidence / Draft / Attachments / Exports (Keyed by activeTask.id so A->B resets local panel state while SAME-task flip preserves instance!) */}
+          {/* Mobile Backdrop when Hazard Assistant Bottom Sheet is Open */}
+          {isActiveInspection && assistantOpen && (
+            <div
+              data-testid="mobile-assistant-backdrop"
+              className="fixed inset-0 z-30 bg-black/35 lg:hidden"
+              onClick={() => handleCloseAssistant(false)}
+            />
+          )}
+
+          {/* Pane A: Stable Primary Business Panel (Hazard) OR Progressive Split Evidence (Legal) */}
           {showMaterialPane && activeTask && (
             <section
               key="swa-material-pane"
+              data-testid="primary-business-pane"
               className={`flex-1 min-w-0 min-h-0 flex-col overflow-hidden ${
-                chatOnRight ? 'lg:order-1' : 'lg:order-3'
-              } ${narrowActivePane === 'material' ? 'flex' : 'hidden lg:flex'}`}
+                isQuerySplitEvidence
+                  ? `lg:order-3 ${narrowLegalPane === 'material' ? 'flex' : 'hidden lg:flex'}`
+                  : 'lg:order-1 flex'
+              }`}
             >
               <SwaMaterialPanel
                 key={activeTask.id}
@@ -667,57 +823,94 @@ export const SwaWorkspaceShell: React.FC<Props> = ({
                 entryKind={effectiveKind}
                 onBackfillToLocalDraft={onBackfillToLocalDraft}
                 onClosePanel={isQuerySplitEvidence ? closeQueryEvidence : undefined}
+                onOpenAssistant={isActiveInspection ? handleOpenAssistant : undefined}
               />
             </section>
           )}
 
-          {/* Desktop Container-Relative Drag Resize Handle (Supports up to 50/50 side-by-side comparison!) */}
-          {showMaterialPane && !chatCollapsed && (
+          {/* Desktop Drag Resize Handle ONLY for Legal Query Split Evidence */}
+          {isQuerySplitEvidence && (
             <div
               role="separator"
               aria-orientation="vertical"
               title="拖动调整两侧宽度（支持平分核对）"
-              onMouseDown={() => setResizingMode(chatOnRight ? 'process-right' : 'left-chat')}
+              onMouseDown={() => setResizingLegalSplit(true)}
               className="hidden lg:block lg:order-2 w-1 cursor-col-resize bg-[#E5E5E3] hover:bg-[#DF5A2B]/60 transition-colors shrink-0"
             />
           )}
 
-          {/* Pane B: SINGLE Shared SWA-4.1 Conversation Column */}
+          {/* Pane B: SINGLE Shared Conversation Pane (Full/Split on Legal; PC Side Drawer / Mobile Bottom Sheet on Hazard!) */}
           <section
             key="swa-conversation-pane"
-            style={desktopChatVars}
-            className={`min-h-0 flex-col overflow-hidden ${
-              showMaterialPane
-                ? `shrink-0 w-full lg:w-[var(--swa-chat-w)] lg:min-w-[var(--swa-chat-min)] lg:max-w-[var(--swa-chat-max)] ${
-                    chatOnRight
-                      ? chatCollapsed
-                        ? 'lg:order-3 lg:hidden'
-                        : 'lg:order-3 lg:border-l lg:border-[#E5E5E3]'
-                      : 'lg:order-1 lg:border-r lg:border-[#E5E5E3]'
-                  } ${narrowActivePane === 'chat' ? 'flex' : 'hidden lg:flex'}`
-                : 'flex-1 w-full flex'
-            }`}
+            data-testid={isActiveInspection ? 'business-assistant-drawer' : 'legal-conversation-pane'}
+            aria-hidden={isActiveInspection && !assistantOpen ? true : undefined}
+            style={legalSplitVars}
+            className={
+              isActiveInspection
+                ? assistantOpen
+                  ? 'fixed inset-x-0 bottom-0 z-40 h-[80dvh] max-h-[82dvh] rounded-t-2xl border-t border-[#E5E5E3] bg-white shadow-2xl flex flex-col overflow-hidden lg:static lg:z-auto lg:h-full lg:max-h-none lg:rounded-none lg:border-t-0 lg:border-l lg:border-[#E5E5E3] lg:shadow-none lg:order-3 lg:w-[380px] xl:w-[400px] lg:min-w-[360px] lg:max-w-[min(420px,42vw)] shrink-0'
+                  : 'hidden'
+                : isQuerySplitEvidence
+                  ? `min-h-0 flex-col overflow-hidden shrink-0 w-full lg:w-[var(--swa-chat-w)] lg:min-w-[var(--swa-chat-min)] lg:max-w-[var(--swa-chat-max)] lg:order-1 lg:border-r lg:border-[#E5E5E3] ${
+                      narrowLegalPane === 'chat' ? 'flex' : 'hidden lg:flex'
+                    }`
+                  : 'flex-1 w-full min-h-0 flex flex-col overflow-hidden'
+            }
           >
+            {/* Mobile Bottom Sheet Grab Handle */}
+            {isActiveInspection && assistantOpen && (
+              <div className="lg:hidden flex justify-center pt-2 pb-1 bg-[#FAFAFA] shrink-0">
+                <span className="w-9 h-1 rounded-full bg-[#D4D4D2]" />
+              </div>
+            )}
+
             <SwaConversationPane
               entryKind={effectiveKind}
               layoutMode={chatLayoutMode}
               pendingContext={boundContext}
+              canCrossDraftToHazard={canCrossDraftToHazard}
               onInspectRef={() => {
                 setMaterialTab('evidence');
-                setNarrowActivePane('material');
+                if (isQuerySplitEvidence) {
+                  setNarrowLegalPane('material');
+                }
+                if (isActiveInspection && typeof window !== 'undefined' && window.innerWidth < 1024) {
+                  handleCloseAssistant(false);
+                }
               }}
               onFocusDraftSection={() => {
                 setMaterialTab('draft');
-                setNarrowActivePane('material');
+                if (isActiveInspection && typeof window !== 'undefined' && window.innerWidth < 1024) {
+                  handleCloseAssistant(false);
+                }
               }}
               onTransferToInspection={(msg) => handleExplicitTransferFromQuery(msg)}
-              onCollapseInProcess={isActiveInspection ? () => setChatCollapsedInProcess(true) : undefined}
+              onCloseDrawer={isActiveInspection ? () => handleCloseAssistant(false) : undefined}
             />
           </section>
+
+          {/* PC Right-Edge Floating "协办助手" Trigger (Default closed, NEVER covers bottom Save/Export!) */}
+          {isActiveInspection && !assistantOpen && (
+            <button
+              type="button"
+              data-testid="floating-assistant-btn"
+              onClick={handleOpenAssistant}
+              className="hidden lg:inline-flex items-center gap-1.5 fixed right-4 top-1/2 -translate-y-1/2 z-20 px-3 py-2.5 rounded-xl border border-[#F5D0C5] bg-white/95 hover:bg-[#FFF4F0] hover:border-[#DF5A2B] text-[#DF5A2B] text-[13px] font-semibold shadow-sm cursor-pointer transition-colors"
+              title="打开当前核查任务的协办助手"
+            >
+              <Sparkles className="w-4 h-4 shrink-0" />
+              <span>协办助手</span>
+              {pendingProposalCount > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full bg-[#DF5A2B] text-white text-[11px] leading-none tabular-nums">
+                  {pendingProposalCount}
+                </span>
+              )}
+            </button>
+          )}
         </div>
       )}
 
-      {/* Shared Unsaved Draft & Paste Material Navigation Guard Modal (Issues 02 & 04: truly cancellable during slow save!) */}
+      {/* Shared Unsaved Draft & Paste Material Navigation Guard Modal (Issues 02 & 04 + E03 Cancel/Fail/Success!) */}
       {pendingNavGuard && (
         <div
           role="dialog"
@@ -747,7 +940,7 @@ export const SwaWorkspaceShell: React.FC<Props> = ({
                 type="button"
                 data-testid="unsaved-guard-cancel"
                 onClick={cancelUnsavedGuard}
-                className="h-9 px-3.5 rounded-xl border border-[#E5E5E3] bg-white hover:bg-[#EFEFED] text-[13.5px] text-[#18181B] cursor-pointer"
+                className="min-h-[40px] sm:min-h-[36px] px-3.5 rounded-xl border border-[#E5E5E3] bg-white hover:bg-[#EFEFED] text-[13.5px] text-[#18181B] cursor-pointer"
               >
                 留在当前任务
               </button>
@@ -756,7 +949,7 @@ export const SwaWorkspaceShell: React.FC<Props> = ({
                 data-testid="unsaved-guard-discard"
                 disabled={savingDraft || pastingMaterial}
                 onClick={discardAndProceedUnsavedGuard}
-                className="h-9 px-3.5 rounded-xl border border-[#FECACA] bg-[#FEF2F2] hover:bg-[#FEE2E2] disabled:opacity-50 disabled:cursor-not-allowed text-[13.5px] font-medium text-[#B91C1C] cursor-pointer"
+                className="min-h-[40px] sm:min-h-[36px] px-3.5 rounded-xl border border-[#FECACA] bg-[#FEF2F2] hover:bg-[#FEE2E2] disabled:opacity-50 disabled:cursor-not-allowed text-[13.5px] font-medium text-[#B91C1C] cursor-pointer"
               >
                 放弃修改并继续
               </button>
@@ -765,7 +958,7 @@ export const SwaWorkspaceShell: React.FC<Props> = ({
                 data-testid="unsaved-guard-save"
                 disabled={savingDraft || pastingMaterial}
                 onClick={() => void saveAndProceedUnsavedGuard()}
-                className="h-9 px-4 rounded-xl bg-[#DF5A2B] hover:bg-[#C94B20] disabled:bg-[#D4D4D2] disabled:cursor-not-allowed text-[13.5px] font-medium text-white cursor-pointer"
+                className="min-h-[40px] sm:min-h-[36px] px-4 rounded-xl bg-[#DF5A2B] hover:bg-[#C94B20] disabled:bg-[#D4D4D2] disabled:cursor-not-allowed text-[13.5px] font-medium text-white cursor-pointer"
               >
                 {savingDraft || pastingMaterial ? '保存中…' : '先保存再继续'}
               </button>

@@ -15,6 +15,7 @@ import {
   Send,
   Sparkles,
   StopCircle,
+  X,
 } from 'lucide-react';
 import {
   SWA_FIELD_META,
@@ -42,23 +43,29 @@ import {
 import { classifyOperationError } from '../../utils/errorRecovery';
 import { formatRefLocation, resolveTurnEvidence } from '../../utils/evidenceLocation';
 
-export type ConversationLayoutMode = 'home-centered' | 'wide-thread' | 'split-column';
+export type ConversationLayoutMode =
+  | 'home-centered'
+  | 'wide-thread'
+  | 'split-column'
+  | 'assistant-drawer';
 
 interface Props {
   /** Context kind of the current main entry ('query' or 'inspection') when activeTask is still null */
   entryKind: 'query' | 'inspection';
-  /** Current layout presentation mode (SAME mounted component & textarea across all 3 modes!) */
+  /** Current layout presentation mode (SAME mounted component & textarea across all modes!) */
   layoutMode: ConversationLayoutMode;
   /** Optional explicit context to bind if user sends a first message when activeTask is null */
   pendingContext?: Context;
+  /** True ONLY when Legal product is active AND both Q+H + hazardCreate + crossDraftToHazard are authorized */
+  canCrossDraftToHazard?: boolean;
   /** Callback when user clicks a ref citation or "查看依据" */
   onInspectRef?: (refCode: string, turnId?: string) => void;
   /** Callback when user clicks "查看改动" or "补到本单" */
   onFocusDraftSection?: () => void;
   /** Callback when user clicks explicit transfer from query -> inspection */
   onTransferToInspection?: (msg: Message) => void;
-  /** Optional compact collapse button in inspection Process-First mode */
-  onCollapseInProcess?: () => void;
+  /** Callback to close the on-demand business assistant drawer (PC side drawer / Mobile bottom sheet) */
+  onCloseDrawer?: () => void;
 }
 
 const HOME_QUERY_EXAMPLES = [
@@ -94,29 +101,30 @@ const SECONDARY_BADGE_TONE_CLASS: Record<'warning' | 'danger' | 'neutral', strin
 
 /**
  * Single Shared SWA-4.1 Conversation Pane.
- * - Mounted ONCE across `home-centered`, `wide-thread`, `split-column`, and inspection
- *   `process` <-> `assistant` perspective flips.
+ * - Mounted ONCE across `home-centered`, `wide-thread`, `split-column` (Legal Query),
+ *   and `assistant-drawer` (PC right side drawer / Mobile bottom sheet on Hazard Inspection).
  * - Contains ONE `<textarea>` DOM node at a stable React position so cursor, IME composition,
- *   unsaved text, scroll position, and per-turn authorizations survive all layout transitions!
- * - Renders model output strictly as safe plain text (zero innerHTML).
+ *   unsaved text, scroll position, and per-turn authorizations survive all open/close & viewport transitions!
+ * - Renders model output strictly via safe Markdown AST (zero innerHTML).
  */
 export const SwaConversationPane: React.FC<Props> = ({
   entryKind,
   layoutMode,
   pendingContext,
+  canCrossDraftToHazard = false,
   onInspectRef,
   onFocusDraftSection,
   onTransferToInspection,
-  onCollapseInProcess,
+  onCloseDrawer,
 }) => {
   const {
     isLiveBuild,
+    entitlements,
     connection,
     switchingToTaskId,
     creatingTask,
     refreshCapabilitiesAndState,
     activeTask,
-    perspective,
     openQueryEvidence,
     setFocusedRefCode,
     focusedTurnId,
@@ -161,6 +169,8 @@ export const SwaConversationPane: React.FC<Props> = ({
 
   const isHomeCentered = layoutMode === 'home-centered';
   const isWideThread = layoutMode === 'wide-thread';
+  const isAssistantDrawer = layoutMode === 'assistant-drawer';
+  const isCompactMode = layoutMode === 'split-column' || isAssistantDrawer;
   const caps = connection.capabilities;
   const isSwitching = Boolean(switchingToTaskId);
   const sendBlockedByUnconfirmed = Boolean(activeUnconfirmedTurn);
@@ -170,9 +180,17 @@ export const SwaConversationPane: React.FC<Props> = ({
   const effectiveKind = activeTask ? activeTask.context.kind : entryKind;
   const isQueryReadOnly = effectiveKind === 'query';
   // Attachment button only shown when server supports attachments AND an active task exists (never pre-creates a task!)
-  const canAttachments = Boolean(caps?.features.attachments && activeTask);
-  const canDraftAuth = Boolean(caps?.features.draft && !isQueryReadOnly);
-  const canWordAuth = Boolean(caps?.features.word && !isQueryReadOnly);
+  const canAttachments = Boolean(
+    caps?.features.attachments &&
+      activeTask &&
+      (isQueryReadOnly || entitlements.permissions.hazardWrite),
+  );
+  const canDraftAuth = Boolean(
+    caps?.features.draft && !isQueryReadOnly && entitlements.permissions.hazardWrite,
+  );
+  const canWordAuth = Boolean(
+    caps?.features.word && !isQueryReadOnly && entitlements.permissions.hazardWrite,
+  );
   const hasPendingProposals = Boolean(
     activeTask && Object.keys(activeTask.proposals || {}).length > 0,
   );
@@ -377,7 +395,7 @@ export const SwaConversationPane: React.FC<Props> = ({
       isLiveBuild,
     });
     const res = msg.result;
-    const isCompactRail = layoutMode === 'split-column';
+    const isCompactRail = isCompactMode;
     const sourceExpanded = Boolean(expandedSourceIds[msgKey]);
     const omissionGroup = pres.groupedNotices.find((g) => g.category === 'omission');
     // Omission warnings are surfaced ONCE inside the top completenessBanner; keep all other causes cleanly below!
@@ -823,18 +841,23 @@ export const SwaConversationPane: React.FC<Props> = ({
                 </>
               )}
 
-              {pres.actions.canTransferToInspection && onTransferToInspection && (
-                <button
-                  type="button"
-                  data-testid="transfer-to-inspection-btn"
-                  disabled={creatingTask || isSwitching}
-                  onClick={() => onTransferToInspection(msg)}
-                  className="h-8 px-2.5 rounded-lg border border-[#E5E5E3] bg-[#FAFAFA] hover:border-[#DF5A2B] hover:text-[#DF5A2B] disabled:opacity-50 disabled:cursor-not-allowed text-[12.5px] font-medium text-[#52525B] inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <FilePlus2 className="w-3.5 h-3.5 text-[#DF5A2B]" />
-                  {creatingTask ? '正在转入…' : '转入隐患核查'}
-                </button>
-              )}
+              {pres.actions.canTransferToInspection &&
+                onTransferToInspection &&
+                canCrossDraftToHazard &&
+                isQueryReadOnly &&
+                !isAssistantDrawer &&
+                pres.matchedRefs.some((r) => r.valid) && (
+                  <button
+                    type="button"
+                    data-testid="transfer-to-inspection-btn"
+                    disabled={creatingTask || isSwitching}
+                    onClick={() => onTransferToInspection(msg)}
+                    className="h-8 px-2.5 rounded-lg border border-[#E5E5E3] bg-[#FAFAFA] hover:border-[#DF5A2B] hover:text-[#DF5A2B] disabled:opacity-50 disabled:cursor-not-allowed text-[12.5px] font-medium text-[#52525B] inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <FilePlus2 className="w-3.5 h-3.5 text-[#DF5A2B]" />
+                    {creatingTask ? '正在转入…' : '转入隐患核查'}
+                  </button>
+                )}
 
               {!pres.actions.canViewBasis && !pres.isConservativeReadOnly && !pres.isEmptyAnomaly && (
                 <button
@@ -973,9 +996,7 @@ export const SwaConversationPane: React.FC<Props> = ({
 
   const placeholderText = isQueryReadOnly
     ? '输入法规名称、条款，或描述你看到的现场情况'
-    : perspective === 'process'
-      ? '补充现场情况，助手会整理到当前草稿'
-      : '输入核查问题或补充现场情况（默认仅讨论，不擅自改稿）';
+    : '围绕当前核查任务提问或补充情况（默认仅讨论，不擅自改稿）';
 
   const connectionErrView =
     connection.phase !== 'ready' && connection.errorMessage
@@ -1046,7 +1067,7 @@ export const SwaConversationPane: React.FC<Props> = ({
           description={connectionErrView.impact}
           nextStep={connectionErrView.nextStep}
           techDetails={connectionErrView.techDetails}
-          compact={layoutMode === 'split-column'}
+          compact={isCompactMode}
           actions={[
             {
               label: connectionErrView.actionLabel || '重试连接',
@@ -1117,7 +1138,7 @@ export const SwaConversationPane: React.FC<Props> = ({
       {lastErrView && (
         <div
           className={
-            layoutMode === 'split-column' &&
+            isCompactMode &&
             lastError?.operation &&
             ['save', 'decide', 'restore', 'upload', 'paste', 'parts', 'remove', 'export', 'download'].includes(
               lastError.operation,
@@ -1136,7 +1157,7 @@ export const SwaConversationPane: React.FC<Props> = ({
             techDetails={lastErrView.techDetails}
             actions={lastErrActions}
             onDismiss={clearLastError}
-            compact={layoutMode === 'split-column'}
+            compact={isCompactMode}
           />
         </div>
       )}
@@ -1167,38 +1188,44 @@ export const SwaConversationPane: React.FC<Props> = ({
         }
       }}
     >
-      {/* 1. Split-Column Assistant Header (Shown ONLY in split-column for inspection, NEVER on blank query home or wide thread!) */}
-      {layoutMode === 'split-column' && !isQueryReadOnly && (
-        <div className="px-4 py-2.5 border-b border-[#E5E5E3] bg-[#FAFAFA] flex items-center justify-between gap-2 shrink-0">
+      {/* 1. On-Demand Business Assistant Drawer Header (Clearly identifies assisted task + close action!) */}
+      {isAssistantDrawer && !isQueryReadOnly && (
+        <div
+          data-testid="assistant-drawer-header"
+          className="px-4 py-2.5 border-b border-[#E5E5E3] bg-[#FAFAFA] flex items-center justify-between gap-2 shrink-0"
+        >
           <div className="flex items-center gap-2 min-w-0">
             <Sparkles className="w-4 h-4 text-[#DF5A2B] shrink-0" />
             <div className="min-w-0">
               <div className="text-[14px] font-semibold text-[#18181B] truncate">
-                {perspective === 'process' ? '现场协办助手' : '连续对话'}
+                协办助手 · {activeTask?.name || '当前核查任务'}
               </div>
-              <div className="text-[12.5px] text-[#71717A] truncate">
+              <div className="text-[12px] text-[#71717A] truncate">
                 {turnAuth.allowDraft
                   ? `本轮已授权改稿：${turnAuth.draftFields.map((f) => SWA_FIELD_META[f].label).join('、')}`
-                  : '当前仅讨论，未授权改稿'}
+                  : '正在协助本项核查（默认仅讨论，不擅自改稿）'}
               </div>
             </div>
           </div>
 
-          {perspective === 'process' && onCollapseInProcess && (
+          {onCloseDrawer && (
             <button
               type="button"
-              onClick={onCollapseInProcess}
-              className="hidden lg:inline-flex items-center h-7.5 px-2.5 rounded-lg border border-[#E5E5E3] bg-white hover:bg-[#EFEFED] text-[12.5px] text-[#71717A] cursor-pointer shrink-0"
-              title="收起右侧助手栏"
+              data-testid="close-assistant-drawer-btn"
+              onClick={onCloseDrawer}
+              className="min-h-[44px] lg:min-h-[30px] px-3 lg:px-2.5 rounded-lg border border-[#E5E5E3] bg-white hover:bg-[#EFEFED] text-[12.5px] font-medium text-[#52525B] hover:text-[#18181B] inline-flex items-center gap-1 cursor-pointer shrink-0"
+              title="收起协办助手"
+              aria-label="收起协办助手"
             >
-              收起
+              <X className="w-3.5 h-3.5" />
+              <span>收起</span>
             </button>
           )}
         </div>
       )}
 
-      {/* Contextual Shortcuts Strip in Inspection Split-Column */}
-      {layoutMode === 'split-column' && !isQueryReadOnly && activeTask && (latestRef || hasPendingProposals) && (
+      {/* Contextual Shortcuts Strip in Business Assistant Drawer */}
+      {isAssistantDrawer && !isQueryReadOnly && activeTask && (latestRef || hasPendingProposals) && (
         <div className="px-3.5 py-2 border-b border-[#EFEFED] bg-[#FAFAFA]/70 flex items-center gap-1.5 flex-wrap shrink-0">
           {latestRef && (
             <button
@@ -1307,7 +1334,7 @@ export const SwaConversationPane: React.FC<Props> = ({
                 title={activeTask.error}
                 description="原提问、已有对话记录与底稿内容均已保留。"
                 nextStep="可先核对最新状态，确认服务恢复后继续操作。"
-                compact={layoutMode === 'split-column'}
+                compact={isCompactMode}
                 actions={[
                   {
                     label: '核对最新状态',
@@ -1359,10 +1386,10 @@ export const SwaConversationPane: React.FC<Props> = ({
         key="swa-single-composer-shell"
         className={`shrink-0 ${
           isHomeCentered
-            ? 'w-full max-w-[800px] mx-auto px-4 sm:px-6'
+            ? 'w-full max-w-[800px] mx-auto px-4 sm:px-6 pb-[max(1rem,env(safe-area-inset-bottom))]'
             : isWideThread
-              ? 'w-full px-4 sm:px-6 pb-4 pt-2 bg-[#F7F7F5]'
-              : 'border-t border-[#E5E5E3] bg-white p-3'
+              ? 'w-full px-4 sm:px-6 pb-[max(1rem,env(safe-area-inset-bottom))] pt-2 bg-[#F7F7F5]'
+              : 'border-t border-[#E5E5E3] bg-white p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]'
         }`}
       >
         <div
