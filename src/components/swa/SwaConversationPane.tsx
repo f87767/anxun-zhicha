@@ -1,22 +1,20 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertCircle,
   AlertTriangle,
   BookOpen,
   Check,
   ChevronDown,
   ChevronUp,
   Copy,
-  Download,
+  FileCode2,
   FilePlus2,
   Loader2,
   Paperclip,
+  PenLine,
   RefreshCw,
   Send,
-  ShieldAlert,
   Sparkles,
   StopCircle,
-  X,
 } from 'lucide-react';
 import {
   SWA_FIELD_META,
@@ -26,10 +24,22 @@ import {
   type Context,
   type Field,
   type Message,
-  type Ref,
 } from '../../types/swaProtocol';
-import { evaluateTurnDelivery } from '../../services/swaClient';
 import { useSwa } from '../../store/SwaContext';
+import { SafeMarkdownView } from './SafeMarkdownView';
+import { NoticeBanner, type NoticeBannerAction } from './NoticeBanner';
+import {
+  buildMessagePresentation,
+  evaluateRefGrade,
+  type RefGradePresentation,
+} from '../../utils/responsePresenter';
+import {
+  copyTextWithFeedback,
+  formatAnswerForMarkdownCopy,
+  formatAnswerForOfficeCopy,
+  formatVerbatimQuoteCopy,
+} from '../../utils/responseCopy';
+import { classifyOperationError } from '../../utils/errorRecovery';
 
 export type ConversationLayoutMode = 'home-centered' | 'wide-thread' | 'split-column';
 
@@ -56,26 +66,29 @@ const HOME_QUERY_EXAMPLES = [
   '二号车间地面积尘，需要核实什么？',
 ];
 
-const GRADE_META: Record<Ref['grade'], { label: string; cls: string }> = {
-  full: { label: '可完整回读', cls: 'bg-[#ECFDF5] text-[#15803D] border border-[#BBF7D0]' },
-  excerpt: { label: '节选材料', cls: 'bg-[#FFF4F0] text-[#DF5A2B] border border-[#F5D0C5]' },
-  clue: { label: '参考线索', cls: 'bg-[#F3F3F1] text-[#52525B] border border-[#E5E5E3]' },
-  unavailable: { label: '已失效/不可用', cls: 'bg-[#FEF2F2] text-[#B91C1C] border border-[#FECACA]' },
+const REF_TONE_CLASS: Record<RefGradePresentation['tone'], string> = {
+  success: 'bg-[#ECFDF5] text-[#15803D] border border-[#BBF7D0]',
+  warning: 'bg-[#FFFBEB] text-[#92400E] border border-[#FDE68A]',
+  neutral: 'bg-[#F3F3F1] text-[#52525B] border border-[#E5E5E3]',
+  danger: 'bg-[#FEF2F2] text-[#B91C1C] border border-[#FECACA]',
 };
 
-const RESULT_KIND_BADGE: Record<
-  NonNullable<Message['result']>['kind'],
-  { label: string; cls: string }
+const PRIMARY_BADGE_TONE_CLASS: Record<
+  'neutral' | 'success' | 'warning' | 'danger' | 'accent' | 'blue',
+  string
 > = {
-  answer: { label: '分析说明', cls: 'bg-[#F3F3F1] text-[#52525B]' },
-  quote: { label: '原文回读', cls: 'bg-[#ECFDF5] text-[#15803D]' },
-  compare: { label: '版本比对', cls: 'bg-[#EFF6FF] text-[#1D4ED8]' },
-  clarify: { label: '需明确范围', cls: 'bg-[#FFF4F0] text-[#DF5A2B]' },
-  missing: { label: '待补材料', cls: 'bg-[#FEF2F2] text-[#B91C1C]' },
-  draft: { label: '底稿建议', cls: 'bg-[#FFF4F0] text-[#DF5A2B]' },
-  exported: { label: '已生成版本', cls: 'bg-[#ECFDF5] text-[#15803D]' },
-  stopped: { label: '已停止', cls: 'bg-[#F3F3F1] text-[#52525B]' },
-  failed: { label: '未完成', cls: 'bg-[#FEF2F2] text-[#B91C1C]' },
+  neutral: 'bg-[#F3F3F1] text-[#52525B]',
+  success: 'bg-[#ECFDF5] text-[#15803D]',
+  warning: 'bg-[#FFFBEB] text-[#92400E] border border-[#FDE68A]',
+  danger: 'bg-[#FEF2F2] text-[#B91C1C] border border-[#FECACA]',
+  accent: 'bg-[#FFF4F0] text-[#DF5A2B]',
+  blue: 'bg-[#EFF6FF] text-[#1D4ED8]',
+};
+
+const SECONDARY_BADGE_TONE_CLASS: Record<'warning' | 'danger' | 'neutral', string> = {
+  warning: 'bg-[#FFFBEB] text-[#92400E] border border-[#FDE68A]',
+  danger: 'bg-[#FEF2F2] text-[#B91C1C] border border-[#FECACA]',
+  neutral: 'bg-[#F3F3F1] text-[#52525B]',
 };
 
 /**
@@ -112,6 +125,7 @@ export const SwaConversationPane: React.FC<Props> = ({
     setTurnAuth,
     submittingAsk,
     stoppingTask,
+    isLongWaitBusy,
     activeUnconfirmedTurn,
     hasUnconfirmedPendingTurn,
     verifyUnconfirmedTurn,
@@ -127,7 +141,11 @@ export const SwaConversationPane: React.FC<Props> = ({
   } = useSwa();
 
   const [isComposing, setIsComposing] = useState(false);
-  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [copyFeedback, setCopyFeedback] = useState<{
+    key: string;
+    ok: boolean;
+    label: string;
+  } | null>(null);
   const [expandedSourceIds, setExpandedSourceIds] = useState<Record<string, boolean>>({});
   const [showAuthOptions, setShowAuthOptions] = useState(false);
   const [dragOver, setDragOver] = useState(false);
@@ -137,6 +155,7 @@ export const SwaConversationPane: React.FC<Props> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const messageScrollRef = useRef<HTMLDivElement | null>(null);
+  const copyFeedbackTimerRef = useRef<ReturnType<typeof globalThis.setTimeout> | null>(null);
 
   const isHomeCentered = layoutMode === 'home-centered';
   const isWideThread = layoutMode === 'wide-thread';
@@ -183,15 +202,27 @@ export const SwaConversationPane: React.FC<Props> = ({
     }
   }, [composerText, pendingExampleOverwrite]);
 
-  const handleCopyText = async (key: string, text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopiedId(key);
-      globalThis.setTimeout(() => setCopiedId((prev) => (prev === key ? null : prev)), 1600);
-    } catch {
-      /* ignore clipboard denial */
+  const handleCopyText = async (key: string, text: string, successLabel: string) => {
+    const res = await copyTextWithFeedback(text);
+    if (copyFeedbackTimerRef.current) {
+      globalThis.clearTimeout(copyFeedbackTimerRef.current);
     }
+    setCopyFeedback({
+      key,
+      ok: res.ok,
+      label: res.ok ? successLabel : res.error || '复制受限，请手动选中后按 Ctrl+C 复制。',
+    });
+    copyFeedbackTimerRef.current = globalThis.setTimeout(
+      () => setCopyFeedback((prev) => (prev?.key === key ? null : prev)),
+      res.ok ? 2000 : 4500,
+    );
   };
+
+  useEffect(() => {
+    return () => {
+      if (copyFeedbackTimerRef.current) globalThis.clearTimeout(copyFeedbackTimerRef.current);
+    };
+  }, []);
 
   const handleSend = async (overrideQuestion?: string, forceReadOnly?: boolean) => {
     const targetQ = (overrideQuestion ?? composerText).trim();
@@ -298,164 +329,245 @@ export const SwaConversationPane: React.FC<Props> = ({
     const isUser = msg.role === 'user';
 
     if (isUser) {
+      const userCopyKey = `${msgKey}:user`;
+      const isUserCopied = copyFeedback?.key === userCopyKey;
       return (
         <div key={msgKey} className="flex justify-end">
-          <div className="max-w-[85%] rounded-2xl rounded-tr-sm bg-[#18181B] text-white px-4 py-3 space-y-1">
+          <div className="max-w-[85%] rounded-2xl rounded-tr-sm bg-[#18181B] text-white px-4 py-3 space-y-1 min-w-0">
             <div className="text-[15px] leading-relaxed whitespace-pre-wrap break-words">
               {msg.text}
             </div>
-            <div className="flex items-center justify-end gap-2 text-[12px] text-white/60 tabular-nums">
+            <div className="flex items-center justify-end gap-2 text-[12px] text-white/65 tabular-nums flex-wrap">
               <span>{msg.time.slice(11, 16) || msg.time}</span>
               <button
                 type="button"
-                onClick={() => void handleCopyText(msgKey, msg.text)}
-                className="hover:text-white inline-flex items-center gap-0.5 cursor-pointer"
+                onClick={() => void handleCopyText(userCopyKey, msg.text, '已复制')}
+                className="hover:text-white inline-flex items-center gap-1 cursor-pointer"
                 title="复制提问"
               >
-                {copiedId === msgKey ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                {isUserCopied && copyFeedback.ok ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-[#86EFAC]" />
+                    <span className="text-[#86EFAC]">已复制</span>
+                  </>
+                ) : (
+                  <Copy className="w-3.5 h-3.5" />
+                )}
               </button>
+              {isUserCopied && !copyFeedback.ok && (
+                <span className="text-[#FDE68A]">{copyFeedback.label}</span>
+              )}
             </div>
           </div>
         </div>
       );
     }
 
+    if (!activeTask) return null;
+
+    const pres = buildMessagePresentation({
+      task: activeTask,
+      msg,
+      msgIndex: idx,
+      capabilities: caps,
+      isLiveBuild,
+    });
     const res = msg.result;
-    const isHistoricalLegacy = !res;
-    const delivery = activeTask ? evaluateTurnDelivery(activeTask, msg.client_turn_id) : null;
-    const matchedRefs = (msg.refs || [])
-      .map((code) => activeTask?.refs.find((r) => r.ref === code))
-      .filter((r): r is Ref => Boolean(r));
-    const hasInvalidRef = matchedRefs.some((r) => !r.valid || r.grade === 'unavailable');
+    const isCompactRail = layoutMode === 'split-column';
     const sourceExpanded = Boolean(expandedSourceIds[msgKey]);
-    const badge = res ? RESULT_KIND_BADGE[res.kind] : null;
-    const verifiedExport =
-      res?.kind === 'exported' && typeof res.export_number === 'number'
-        ? activeTask?.exports.find(
-            (e) => e.number === res.export_number && e.exact === true && e.filename.trim().length > 0,
-          )
-        : undefined;
+    const omissionGroup = pres.groupedNotices.find((g) => g.category === 'omission');
+    // Omission warnings are surfaced ONCE inside the top completenessBanner; keep all other causes cleanly below!
+    const secondaryNoticeGroups = pres.groupedNotices.filter((g) =>
+      pres.completenessBanner && omissionGroup ? g.id !== omissionGroup.id : true,
+    );
+    const hasHeaderBadges = Boolean(pres.primaryBadge || pres.secondaryBadges.length > 0);
+    const bodyCopyKey = `${msgKey}:body`;
+    const mdCopyKey = `${msgKey}:md`;
+    const bodyFeedback =
+      copyFeedback?.key === bodyCopyKey || copyFeedback?.key === mdCopyKey ? copyFeedback : null;
+
+    const handleRetryTurn = () => {
+      const matchedUser = activeTask.messages.find(
+        (u) => u.role === 'user' && u.client_turn_id === msg.client_turn_id,
+      );
+      if (matchedUser) void handleSend(matchedUser.text, isQueryReadOnly);
+    };
+
+    const focusComposerForRevision = () => {
+      textareaRef.current?.focus();
+    };
 
     return (
       <article
         key={msgKey}
-        className="rounded-2xl border border-[#E5E5E3] bg-white p-4 space-y-3 text-[15px]"
+        data-testid={`assistant-msg-${idx}`}
+        data-result-kind={pres.kind}
+        className={`rounded-2xl bg-white min-w-0 max-w-full ${
+          isCompactRail
+            ? 'border border-[#E5E5E3] px-3.5 py-3 space-y-2.5'
+            : 'border border-[#E5E5E3]/80 px-4 sm:px-5 py-4 space-y-3'
+        }`}
       >
-        {/* Header: Result Kind + Timestamp + Copy */}
-        <div className="flex items-center justify-between gap-2 flex-wrap">
+        {/* 1. Optional Semantic Status Header (Intentionally omitted on clean ordinary `answer` so prose is visual centerpiece!) */}
+        {hasHeaderBadges && (
           <div className="flex items-center gap-1.5 flex-wrap">
-            {badge ? (
-              <span className={`px-2 py-0.5 rounded-md text-[12.5px] font-medium ${badge.cls}`}>
-                {badge.label}
-              </span>
-            ) : (
-              <span className="px-2 py-0.5 rounded-md bg-[#F3F3F1] text-[#71717A] text-[12.5px]">
-                历史只读记录
-              </span>
-            )}
-            {res?.kind === 'quote' && !delivery?.hasVerifiedQuote && (
-              <span className="px-2 py-0.5 rounded-md bg-[#FEF2F2] text-[#B91C1C] text-[12px] font-medium">
-                缺少可完整回读引用 · 已降级展示
+            {pres.primaryBadge && (
+              <span
+                className={`px-2 py-0.5 rounded-md text-[12px] font-medium ${
+                  PRIMARY_BADGE_TONE_CLASS[pres.primaryBadge.tone]
+                }`}
+              >
+                {pres.primaryBadge.label}
               </span>
             )}
-            {res?.kind === 'compare' && matchedRefs.some((r) => r.grade !== 'full') && (
-              <span className="px-2 py-0.5 rounded-md bg-[#FFF4F0] text-[#DF5A2B] text-[12px] font-medium">
-                含节选材料 · 非全文比对
+            {pres.secondaryBadges.map((b, bi) => (
+              <span
+                key={bi}
+                className={`px-2 py-0.5 rounded-md text-[12px] font-medium ${
+                  SECONDARY_BADGE_TONE_CLASS[b.tone]
+                }`}
+              >
+                {b.label}
               </span>
-            )}
-            {hasInvalidRef && (
-              <span className="px-2 py-0.5 rounded-md bg-[#FEF2F2] text-[#B91C1C] text-[12px] font-medium">
-                所引原件已失效
-              </span>
-            )}
-            {msg.interrupted && (
-              <span className="px-2 py-0.5 rounded-md bg-[#F3F3F1] text-[#52525B] text-[12px]">
-                已中止
-              </span>
-            )}
+            ))}
           </div>
+        )}
 
-          <div className="flex items-center gap-2 text-[12px] text-[#A1A1AA] tabular-nums">
-            <span>{msg.time.slice(11, 16) || msg.time}</span>
-            <button
-              type="button"
-              onClick={() => void handleCopyText(msgKey, msg.text)}
-              className="text-[#71717A] hover:text-[#18181B] inline-flex items-center gap-0.5 cursor-pointer"
-              title="复制回答"
-            >
-              {copiedId === msgKey ? (
-                <Check className="w-3.5 h-3.5 text-[#16A34A]" />
-              ) : (
-                <Copy className="w-3.5 h-3.5" />
-              )}
-            </button>
-          </div>
-        </div>
+        {/* 2. Top Completeness / Omission Banner (Rendered BEFORE body so partial directories are never misread as complete!) */}
+        {pres.completenessBanner && (
+          <NoticeBanner
+            key={omissionGroup ? omissionGroup.id : `${msgKey}:completeness`}
+            testId="completeness-banner"
+            severity={pres.completenessBanner.severity}
+            badgeLabel={pres.completenessBanner.badgeLabel}
+            title={pres.completenessBanner.headline}
+            description={pres.completenessBanner.detailLine}
+            details={omissionGroup?.rawItems}
+            detailToggleLabel={
+              omissionGroup
+                ? `查看核对详情（${omissionGroup.rawItems.length} 条记录）`
+                : undefined
+            }
+            compact={isCompactRail}
+            actions={
+              !pres.actions.canViewBasis && omissionGroup
+                ? [
+                    ...(canAttachments
+                      ? [
+                          {
+                            label: '补充材料',
+                            variant: 'secondary' as const,
+                            onClick: () => fileInputRef.current?.click(),
+                          },
+                        ]
+                      : []),
+                    {
+                      label: '修改问题',
+                      variant: 'secondary' as const,
+                      onClick: focusComposerForRevision,
+                    },
+                  ]
+                : undefined
+            }
+          />
+        )}
 
-        {/* Assistant Explanation (Plain text, XSS-safe, separate from verbatim quote) */}
-        <div className="text-[#18181B] text-[15px] leading-relaxed whitespace-pre-wrap break-words">
-          {msg.text}
-        </div>
+        {/* 3. Empty-Response Anomaly Guard (NEVER treat blank text + busy=false as completion!) */}
+        {pres.isEmptyAnomaly ? (
+          <NoticeBanner
+            testId="empty-anomaly-banner"
+            severity="danger"
+            badgeLabel="回答未返回"
+            title="服务端未返回有效回答正文，不应视为已完成"
+            description="原有对话与输入内容已保留；空白响应可能由模型中断或格式异常引起。"
+            nextStep="请先核对服务端最新状态，确认未生成有效答复后再重新发起本轮提问。"
+            compact={isCompactRail}
+            actions={[
+              {
+                label: '核对最新状态',
+                variant: 'secondary',
+                onClick: () => void refreshActiveTask(true),
+              },
+              {
+                label: '重新发起本轮',
+                variant: 'primary',
+                disabled: sendLocked,
+                onClick: handleRetryTurn,
+              },
+            ]}
+          />
+        ) : (
+          /* 4. Primary Assistant Body — Safe Markdown AST Renderer */
+          msg.text.trim().length > 0 && (
+            <SafeMarkdownView
+              content={msg.text}
+              verifiedRefCodes={pres.verifiedRefCodes}
+              onClickCitation={(code) => handleInspectBasis(code, msg.client_turn_id)}
+              compact={isCompactRail}
+            />
+          )
+        )}
 
-        {/* Verified Verbatim Quote Preview */}
-        {res?.kind === 'quote' && delivery?.hasVerifiedQuote && (
-          <div className="space-y-2">
-            {matchedRefs
-              .filter((r) => r.valid && r.grade === 'full' && r.quote.trim())
-              .map((r) => (
+        {/* 5. Quote Result: Separated Verbatim Original Cards (ONLY when valid + full + complete fields) */}
+        {pres.kind === 'quote' && pres.fullVerbatimRefs.length > 0 && (
+          <div className="space-y-2 pt-0.5">
+            {pres.fullVerbatimRefs.map((r) => {
+              const qCopyKey = `${msgKey}:quote:${r.ref}`;
+              const qFb = copyFeedback?.key === qCopyKey ? copyFeedback : null;
+              return (
                 <div
                   key={r.ref}
-                  className="rounded-xl border border-[#BBF7D0] bg-[#ECFDF5]/50 p-3.5 space-y-1.5"
+                  data-testid={`verbatim-quote-card-${r.ref}`}
+                  className="rounded-xl border border-[#BBF7D0] bg-[#ECFDF5]/45 p-3.5 space-y-2 min-w-0"
                 >
-                  <div className="flex items-center justify-between gap-2 text-[13px] text-[#15803D] flex-wrap">
-                    <span className="font-semibold">
-                      [{r.ref}] {r.title} · {r.version}
-                    </span>
-                    <span>{r.location}</span>
+                  <div className="flex items-start justify-between gap-2 text-[13px] text-[#15803D] flex-wrap">
+                    <div className="min-w-0">
+                      <span className="font-semibold break-words">
+                        [{r.ref}] {r.title} · {r.version}
+                      </span>
+                      <span className="text-[#52525B] ml-2">{r.location}</span>
+                    </div>
+                    <button
+                      type="button"
+                      data-testid={`copy-quote-btn-${r.ref}`}
+                      onClick={() =>
+                        void handleCopyText(qCopyKey, formatVerbatimQuoteCopy(r.quote), '已复制原文')
+                      }
+                      className="shrink-0 h-7 px-2 rounded-lg border border-[#BBF7D0] bg-white hover:bg-[#ECFDF5] text-[12px] text-[#15803D] font-medium inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      {qFb?.ok ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                      {qFb ? qFb.label : '复制原文'}
+                    </button>
                   </div>
-                  <blockquote className="text-[14.5px] text-[#18181B] font-medium leading-relaxed whitespace-pre-wrap">
-                    “{r.quote}”
+                  <blockquote className="text-[14.5px] text-[#18181B] font-medium leading-[1.7] whitespace-pre-wrap break-words bg-white/85 rounded-lg border border-[#DCFCE7] px-3 py-2.5">
+                    {r.quote}
                   </blockquote>
-                  <div className="text-[12.5px] text-[#71717A]">
-                    该标识仅说明本次材料中可完整回读，现行效力请结合适用期间另行核对。
+                  <div className="text-[12px] text-[#52525B]">
+                    原文逐字摘自本轮已核对材料；现行效力与适用期间请结合实际业务场景另行核实。
                   </div>
                 </div>
-              ))}
+              );
+            })}
           </div>
         )}
 
-        {/* Missing Material Guidance ("还缺什么、补充后能判断什么", NEVER calls missing text "no rule"!) */}
-        {res?.kind === 'missing' && (
-          <div className="rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-3.5 py-3 text-[13.5px] text-[#B91C1C] space-y-1.5">
-            <div className="font-semibold inline-flex items-center gap-1.5">
-              <AlertTriangle className="w-4 h-4 shrink-0" />
-              当前缺少可核对正文或关键材料（不代表没有相关规定，也不以其他版本顶替）
-            </div>
-            <div className="text-[#7F1D1D] leading-relaxed">
-              补充对应版本原件或明确所需核查的现场条件后，可继续核对具体条款要求与判定结论。
-            </div>
-            {res.options && res.options.length > 0 && (
-              <div className="flex items-center gap-2 flex-wrap pt-1">
-                {res.options.map((opt) => (
-                  <button
-                    key={`${opt.label}-${opt.question}`}
-                    type="button"
-                    disabled={sendLocked}
-                    onClick={() => void handleSend(opt.question, isQueryReadOnly)}
-                    className="px-3 py-1.5 rounded-lg border border-[#DF5A2B] bg-white hover:bg-[#FFF4F0] disabled:opacity-50 disabled:cursor-not-allowed text-[#DF5A2B] text-[13px] font-medium cursor-pointer"
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
+        {/* 6. Compare Incomparable Notice */}
+        {pres.kind === 'compare' && pres.compareEval?.isIncomparableCompareTurn && pres.compareEval.reason && (
+          <NoticeBanner
+            severity="warning"
+            badgeLabel="非同文件对比"
+            title={pres.compareEval.reason}
+            description="请按下方独立来源逐份核对，勿将不同文件或缺少对照版本的材料当作同一法规的新旧差异。"
+            compact={isCompactRail}
+          />
         )}
 
-        {/* Clarify Options (Clicking sends follow-up turn on the SAME task) */}
-        {res?.kind === 'clarify' && res.options && res.options.length > 0 && (
-          <div className="space-y-2 pt-0.5">
-            <div className="text-[13px] text-[#71717A]">选择需要继续核对的版本或方向：</div>
+        {/* 7. Clarify Options (Upfront action choices on SAME task, preserving anti-duplicate & auth guards) */}
+        {pres.kind === 'clarify' && res?.options && res.options.length > 0 && (
+          <div className="rounded-xl border border-[#F5D0C5] bg-[#FFFBF9] p-3 space-y-2">
+            <div className="text-[13px] font-medium text-[#18181B]">
+              请明确需要核对的范围或版本（点击沿用当前任务继续，不自动代选）：
+            </div>
             <div className="flex items-center gap-2 flex-wrap">
               {res.options.map((opt) => (
                 <button
@@ -463,7 +575,7 @@ export const SwaConversationPane: React.FC<Props> = ({
                   type="button"
                   disabled={sendLocked}
                   onClick={() => void handleSend(opt.question, isQueryReadOnly)}
-                  className="px-3 py-1.5 rounded-lg border border-[#DF5A2B] bg-[#FFF4F0] hover:bg-[#FDE8E0] disabled:opacity-50 disabled:cursor-not-allowed text-[#DF5A2B] text-[13px] font-medium cursor-pointer"
+                  className="px-3 py-1.5 rounded-lg border border-[#DF5A2B] bg-white hover:bg-[#FFF4F0] disabled:opacity-50 disabled:cursor-not-allowed text-[#DF5A2B] text-[13px] font-medium cursor-pointer"
                 >
                   {opt.label}
                 </button>
@@ -472,182 +584,359 @@ export const SwaConversationPane: React.FC<Props> = ({
           </div>
         )}
 
-        {/* Verified Export Action */}
-        {res?.kind === 'exported' && (
-          <div
-            className={`rounded-xl border px-3.5 py-2.5 text-[13.5px] flex items-center justify-between gap-2 flex-wrap ${
-              verifiedExport
-                ? 'border-[#BBF7D0] bg-[#ECFDF5]/60 text-[#15803D]'
-                : 'border-[#FECACA] bg-[#FEF2F2] text-[#B91C1C]'
-            }`}
-          >
-            {verifiedExport ? (
-              <>
-                <div className="min-w-0">
-                  <div className="font-semibold truncate">
-                    版本 v{verifiedExport.number}：{verifiedExport.filename}
-                  </div>
-                  {!isLiveBuild && (
-                    <div className="text-[12.5px] text-[#71717A]">
-                      演练文件状态样例，未附真实 Word 字节
-                    </div>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void downloadExport(verifiedExport.number)}
-                  className="shrink-0 h-8.5 px-3 rounded-lg bg-[#18181B] hover:bg-[#27272A] text-white text-[13px] font-medium inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <Download className="w-3.5 h-3.5" /> 下载 Word
-                </button>
-              </>
-            ) : (
-              <span>未在本任务导出列表中找到可校验的 exact=true 文件，暂不可标为导出成功。</span>
-            )}
+        {/* 8. Missing Guidance (Distinguishes catalog-only / missing version / no permission / insufficient evidence / unverified / conservative) */}
+        {pres.kind === 'missing' && pres.missingGuidance && (
+          <div className="space-y-2">
+            <NoticeBanner
+              testId="missing-guidance-banner"
+              severity={pres.missingGuidance.cause === 'no_permission' ? 'danger' : 'warning'}
+              badgeLabel={pres.missingGuidance.badgeLabel}
+              title={pres.missingGuidance.title}
+              description={pres.missingGuidance.impact}
+              nextStep={pres.missingGuidance.nextStep}
+              compact={isCompactRail}
+              actions={
+                res?.options && res.options.length > 0
+                  ? res.options.map((opt) => ({
+                      label: opt.label,
+                      variant: 'secondary' as const,
+                      disabled: sendLocked,
+                      onClick: () => void handleSend(opt.question, isQueryReadOnly),
+                    }))
+                  : canAttachments &&
+                      (pres.missingGuidance.cause === 'only_catalog' ||
+                        pres.missingGuidance.cause === 'version_not_found')
+                    ? [
+                        {
+                          label: '上传补充材料',
+                          variant: 'secondary',
+                          onClick: () => fileInputRef.current?.click(),
+                        },
+                      ]
+                    : undefined
+              }
+            />
           </div>
         )}
 
-        {/* Draft Result Prompt */}
-        {res?.kind === 'draft' && (
-          <div className="rounded-xl border border-[#F5D0C5] bg-[#FFFBF9] px-3.5 py-2.5 text-[13.5px] flex items-center justify-between gap-2 flex-wrap">
-            <span className="text-[#18181B]">
-              已生成修改建议（已确认字段未被覆盖），请在底稿区逐项核对差异。
-            </span>
-            {onFocusDraftSection && (
-              <button
-                type="button"
-                onClick={onFocusDraftSection}
-                className="text-[#DF5A2B] font-medium hover:underline cursor-pointer shrink-0"
-              >
-                查看改动 →
-              </button>
-            )}
-          </div>
+        {/* 9. Draft Result 3-State Prompt (Generated vs Adopted vs Saved) */}
+        {pres.kind === 'draft' && (
+          <NoticeBanner
+            severity="info"
+            badgeLabel="待人工审核"
+            title="已按本轮授权生成底稿修改建议（尚未写入正式底稿，已确认字段未被覆盖）"
+            description="生成建议、采纳写入、保存落盘为三个独立步骤；未确认或假设内容不会自动登记。"
+            compact={isCompactRail}
+            actions={
+              onFocusDraftSection
+                ? [
+                    {
+                      label: '前往底稿区核对原值与建议值 →',
+                      variant: 'primary',
+                      onClick: onFocusDraftSection,
+                    },
+                  ]
+                : undefined
+            }
+          />
         )}
 
-        {/* Stopped / Failed Recovery Bar */}
-        {(res?.kind === 'stopped' || res?.kind === 'failed') && (
-          <div className="flex items-center gap-2 flex-wrap pt-0.5">
-            <button
-              type="button"
-              onClick={() => void refreshActiveTask(true)}
-              className="h-8 px-3 rounded-lg border border-[#E5E5E3] bg-[#FAFAFA] hover:bg-[#EFEFED] text-[13px] text-[#18181B] inline-flex items-center gap-1 cursor-pointer"
-            >
-              <RefreshCw className="w-3.5 h-3.5" /> 核对最新状态
-            </button>
-            <button
-              type="button"
-              disabled={sendLocked}
-              onClick={() => {
-                const matchedUser = activeTask?.messages.find(
-                  (u) => u.role === 'user' && u.client_turn_id === msg.client_turn_id,
-                );
-                if (matchedUser) void handleSend(matchedUser.text, isQueryReadOnly);
-              }}
-              className="h-8 px-3 rounded-lg border border-[#DF5A2B] bg-[#FFF4F0] hover:bg-[#FDE8E0] disabled:opacity-50 disabled:cursor-not-allowed text-[13px] text-[#DF5A2B] font-medium cursor-pointer"
-            >
-              重新发起本轮
-            </button>
-          </div>
+        {/* 10. Verified Export Action (STRICT exact===true & export_number match; download != re-export) */}
+        {pres.kind === 'exported' && pres.exportView && (
+          pres.exportView.status === 'verified' && pres.exportView.exportItem ? (
+            <NoticeBanner
+              testId={`verified-export-banner-${pres.exportView.exportItem.number}`}
+              severity="success"
+              badgeLabel="校验通过"
+              title={`版本 v${pres.exportView.exportItem.number}：${pres.exportView.exportItem.filename}`}
+              description={
+                !isLiveBuild
+                  ? '当前为隔离演练界面状态样例，不含真实 DOCX 字节。'
+                  : '已完成服务端校验（exact=true），点击下载仅获取此版本文件，不会重新生成。'
+              }
+              compact={isCompactRail}
+              actions={[
+                {
+                  label: '下载 Word',
+                  variant: 'primary',
+                  testId: `download-export-msg-btn-${pres.exportView.exportItem.number}`,
+                  onClick: () => void downloadExport(pres.exportView!.exportItem!.number),
+                },
+              ]}
+            />
+          ) : pres.exportView.status === 'generating' ? (
+            <NoticeBanner
+              severity="info"
+              badgeLabel="生成中"
+              title="正在生成并校验 Word 版本，请稍候"
+              compact={isCompactRail}
+            />
+          ) : (
+            <NoticeBanner
+              testId="unverified-export-banner"
+              severity="danger"
+              badgeLabel="导出未验证"
+              title="暂无法验证本轮导出文件，不可标为导出成功"
+              description={pres.exportView.reason}
+              nextStep="请先核对最新状态或查看「Word 版本」列表，切勿盲目重复导出。"
+              compact={isCompactRail}
+              actions={[
+                {
+                  label: '核对最新状态',
+                  variant: 'secondary',
+                  onClick: () => void refreshActiveTask(true),
+                },
+              ]}
+            />
+          )
         )}
 
-        {/* Turn Warnings */}
-        {res && res.warnings.length > 0 && (
-          <div className="rounded-xl bg-[#FFFBF9] border border-[#F5D0C5] px-3 py-2 text-[13px] text-[#B91C1C] space-y-0.5">
-            {res.warnings.map((w, wi) => (
-              <div key={wi}>• {w}</div>
+        {/* 11. Stopped / Failed Recovery Bar */}
+        {pres.kind === 'stopped' && (
+          <NoticeBanner
+            severity="info"
+            badgeLabel="已主动停止"
+            title="本轮处理已停止，已返回片段与历史记录均已保留"
+            nextStep="可基于现有内容继续追问、核对最新状态，或重新发起本轮提问。"
+            compact={isCompactRail}
+            actions={[
+              {
+                label: '核对最新状态',
+                variant: 'secondary',
+                onClick: () => void refreshActiveTask(true),
+              },
+              {
+                label: '重新发起本轮',
+                variant: 'primary',
+                disabled: sendLocked,
+                onClick: handleRetryTurn,
+              },
+            ]}
+          />
+        )}
+
+        {pres.kind === 'failed' && (
+          <NoticeBanner
+            testId="failed-turn-banner"
+            severity="danger"
+            badgeLabel="处理未完成"
+            title="本轮生成未能完成，原有提问与历史记录已保留"
+            nextStep="请先核对服务端最新状态；确认服务可用后可重新发起本轮提问。"
+            compact={isCompactRail}
+            actions={[
+              {
+                label: '核对最新状态',
+                variant: 'secondary',
+                onClick: () => void refreshActiveTask(true),
+              },
+              {
+                label: '重新发起本轮',
+                variant: 'primary',
+                disabled: sendLocked,
+                onClick: handleRetryTurn,
+              },
+            ]}
+          />
+        )}
+
+        {/* 12. Legacy / Unknown Future Result Kind Conservative Notice */}
+        {pres.isUnknownKind && (
+          <NoticeBanner
+            testId="unknown-kind-banner"
+            severity="info"
+            badgeLabel="兼容只读展示"
+            title="该回答使用了较新的扩展结果类型，当前版本已安全展示正文并保持只读权限"
+            description="为保障业务安全，已自动隐藏转入核查、改稿、导出与快捷重发等写操作。"
+            compact={isCompactRail}
+          />
+        )}
+
+        {/* 13. Non-Omission Categorized Turn Notices (Strictly separated: evidence / authorization / business / system / unknown) */}
+        {secondaryNoticeGroups.length > 0 && (
+          <div className="space-y-2">
+            {secondaryNoticeGroups.map((group) => (
+              <NoticeBanner
+                key={group.id}
+                testId={`turn-notice-${group.category}`}
+                severity={group.severity}
+                badgeLabel={group.badgeLabel}
+                title={group.title}
+                description={group.summary}
+                details={group.rawItems.length > 1 ? group.rawItems : undefined}
+                detailToggleLabel={`查看原始提示（${group.rawItems.length}）`}
+                compact={isCompactRail}
+              />
             ))}
           </div>
         )}
 
-        {/* Primary Action Footer: "查看依据" (opens split evidence pane) + Collapsible Source Preview + Explicit "转入隐患核查" */}
-        {(matchedRefs.length > 0 || (isQueryReadOnly && !isHistoricalLegacy && onTransferToInspection)) && (
-          <div className="pt-2 border-t border-[#EFEFED] space-y-2">
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <div className="flex items-center gap-2 flex-wrap">
-                {matchedRefs.length > 0 && (
-                  <>
-                    <button
-                      type="button"
-                      data-testid="view-evidence-btn"
-                      onClick={() => handleInspectBasis(matchedRefs[0].ref, msg.client_turn_id)}
-                      className="h-8 px-3 rounded-lg border border-[#DF5A2B] bg-[#FFF4F0] hover:bg-[#FDE8E0] text-[#DF5A2B] text-[13px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <BookOpen className="w-3.5 h-3.5" />
-                      {res?.kind === 'compare'
-                        ? `查看对照依据（${matchedRefs.length}）`
-                        : `查看依据（${matchedRefs.length}）`}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setExpandedSourceIds((prev) => ({ ...prev, [msgKey]: !prev[msgKey] }))
-                      }
-                      className="text-[13px] text-[#71717A] hover:text-[#18181B] inline-flex items-center gap-1 cursor-pointer"
-                    >
-                      <span>{sourceExpanded ? '收起条文列表' : '展开条文列表'}</span>
-                      {sourceExpanded ? (
-                        <ChevronUp className="w-3.5 h-3.5" />
-                      ) : (
-                        <ChevronDown className="w-3.5 h-3.5" />
-                      )}
-                    </button>
-                  </>
-                )}
-              </div>
+        {/* 14. Clean Secondary Footer: Basis Actions (ONLY when verifiable refs exist) + Transfer + Quiet Timestamp & Copy */}
+        <div className="pt-2 border-t border-[#F1F1EE] space-y-2">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            {/* Left: Real, Actionable Next Steps */}
+            <div className="flex items-center gap-2 flex-wrap">
+              {pres.actions.canViewBasis && (
+                <>
+                  <button
+                    type="button"
+                    data-testid="view-evidence-btn"
+                    onClick={() => handleInspectBasis(pres.matchedRefs[0].ref, msg.client_turn_id)}
+                    className="h-8 px-3 rounded-lg border border-[#DF5A2B] bg-[#FFF4F0] hover:bg-[#FDE8E0] text-[#DF5A2B] text-[13px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <BookOpen className="w-3.5 h-3.5" />
+                    {pres.kind === 'compare' && pres.compareEval?.isValidCompare
+                      ? `查看对照依据（${pres.matchedRefs.length}）`
+                      : `查看依据（${pres.matchedRefs.length}）`}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setExpandedSourceIds((prev) => ({ ...prev, [msgKey]: !prev[msgKey] }))
+                    }
+                    className="text-[12.5px] text-[#71717A] hover:text-[#18181B] inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <span>{sourceExpanded ? '收起条文列表' : '展开条文列表'}</span>
+                    {sourceExpanded ? (
+                      <ChevronUp className="w-3.5 h-3.5" />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                </>
+              )}
 
-              {isQueryReadOnly && !isHistoricalLegacy && onTransferToInspection && (
+              {pres.actions.canTransferToInspection && onTransferToInspection && (
                 <button
                   type="button"
                   data-testid="transfer-to-inspection-btn"
                   disabled={creatingTask || isSwitching}
                   onClick={() => onTransferToInspection(msg)}
-                  className="text-[13px] font-medium text-[#52525B] hover:text-[#DF5A2B] disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center gap-1 cursor-pointer"
+                  className="h-8 px-2.5 rounded-lg border border-[#E5E5E3] bg-[#FAFAFA] hover:border-[#DF5A2B] hover:text-[#DF5A2B] disabled:opacity-50 disabled:cursor-not-allowed text-[12.5px] font-medium text-[#52525B] inline-flex items-center gap-1 cursor-pointer"
                 >
                   <FilePlus2 className="w-3.5 h-3.5 text-[#DF5A2B]" />
                   {creatingTask ? '正在转入…' : '转入隐患核查'}
                 </button>
               )}
+
+              {!pres.actions.canViewBasis && !pres.isConservativeReadOnly && !pres.isEmptyAnomaly && (
+                <button
+                  type="button"
+                  onClick={focusComposerForRevision}
+                  className="text-[12.5px] text-[#71717A] hover:text-[#18181B] inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <PenLine className="w-3.5 h-3.5" />
+                  继续追问
+                </button>
+              )}
             </div>
 
-            {sourceExpanded && matchedRefs.length > 0 && (
-              <div className="space-y-1.5">
-                {matchedRefs.map((r) => {
-                  const g = GRADE_META[r.valid ? r.grade : 'unavailable'];
-                  return (
-                    <button
-                      key={r.ref}
-                      type="button"
-                      onClick={() => handleInspectBasis(r.ref, msg.client_turn_id)}
-                      className={`w-full text-left rounded-xl border px-3 py-2 transition-colors cursor-pointer space-y-1 ${
-                        r.valid
-                          ? 'border-[#E5E5E3] bg-[#FAFAFA] hover:border-[#DF5A2B]'
-                          : 'border-[#FECACA] bg-[#FEF2F2]/60 opacity-85'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2 flex-wrap">
-                        <span
-                          className={`text-[13px] font-medium ${
-                            r.valid ? 'text-[#18181B]' : 'text-[#B91C1C] line-through'
-                          }`}
-                        >
-                          [{r.ref}] {r.title} · {r.version}
-                        </span>
-                        <span className={`px-1.5 py-0.5 rounded text-[11.5px] ${g.cls}`}>
-                          {g.label}
-                        </span>
-                      </div>
-                      <div className="text-[12.5px] text-[#71717A]">{r.location}</div>
-                      {r.restriction && (
-                        <div className="text-[12.5px] text-[#B91C1C]">{r.restriction}</div>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
+            {/* Right: Quiet Secondary Copy Controls & Time */}
+            <div className="flex items-center gap-2 text-[12px] text-[#71717A] tabular-nums ml-auto flex-wrap">
+              {pres.actions.canCopyBody && (
+                <>
+                  <button
+                    type="button"
+                    data-testid="copy-body-btn"
+                    onClick={() =>
+                      void handleCopyText(
+                        bodyCopyKey,
+                        formatAnswerForOfficeCopy(msg.text, {
+                          completenessNotice: pres.copyCompletenessNotice,
+                        }),
+                        '已复制正文',
+                      )
+                    }
+                    className="px-1.5 py-0.5 rounded hover:bg-[#F3F3F1] hover:text-[#18181B] inline-flex items-center gap-1 cursor-pointer"
+                    title="复制为适合粘贴到 Word / 办公软件的可读正文"
+                  >
+                    {copyFeedback?.key === bodyCopyKey && copyFeedback.ok ? (
+                      <Check className="w-3.5 h-3.5 text-[#16A34A]" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                    <span>复制正文</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="copy-md-btn"
+                    onClick={() =>
+                      void handleCopyText(
+                        mdCopyKey,
+                        formatAnswerForMarkdownCopy(msg.text, {
+                          completenessNotice: pres.copyCompletenessNotice,
+                        }),
+                        '已复制 Markdown',
+                      )
+                    }
+                    className="px-1.5 py-0.5 rounded hover:bg-[#F3F3F1] hover:text-[#18181B] inline-flex items-center gap-1 cursor-pointer"
+                    title="复制原始 Markdown 文本"
+                  >
+                    {copyFeedback?.key === mdCopyKey && copyFeedback.ok ? (
+                      <Check className="w-3.5 h-3.5 text-[#16A34A]" />
+                    ) : (
+                      <FileCode2 className="w-3.5 h-3.5" />
+                    )}
+                    <span className="hidden sm:inline">Markdown</span>
+                  </button>
+                </>
+              )}
+              <span className="text-[#A1A1AA]">{msg.time.slice(11, 16) || msg.time}</span>
+            </div>
           </div>
-        )}
+
+          {bodyFeedback && (
+            <div
+              data-testid="copy-feedback"
+              role="status"
+              className={`text-[12px] text-right ${
+                bodyFeedback.ok ? 'text-[#15803D]' : 'text-[#B91C1C]'
+              }`}
+            >
+              {bodyFeedback.label}
+            </div>
+          )}
+
+          {sourceExpanded && pres.matchedRefs.length > 0 && (
+            <div className="space-y-1.5 pt-1">
+              {pres.matchedRefs.map((r) => {
+                const gradeInfo = evaluateRefGrade(r);
+                return (
+                  <button
+                    key={r.ref}
+                    type="button"
+                    onClick={() => handleInspectBasis(r.ref, msg.client_turn_id)}
+                    className={`w-full text-left rounded-xl border px-3 py-2 transition-colors cursor-pointer space-y-1 ${
+                      r.valid
+                        ? 'border-[#E5E5E3] bg-[#FAFAFA] hover:border-[#DF5A2B]'
+                        : 'border-[#FECACA] bg-[#FEF2F2]/60 opacity-90'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span
+                        className={`text-[13px] font-medium break-words ${
+                          r.valid ? 'text-[#18181B]' : 'text-[#B91C1C] line-through'
+                        }`}
+                      >
+                        [{r.ref}] {r.title} · {r.version}
+                      </span>
+                      <span
+                        className={`px-1.5 py-0.5 rounded text-[11.5px] shrink-0 ${
+                          REF_TONE_CLASS[gradeInfo.tone]
+                        }`}
+                      >
+                        {gradeInfo.label}
+                      </span>
+                    </div>
+                    <div className="text-[12.5px] text-[#71717A] break-words">{r.location}</div>
+                    {r.restriction && (
+                      <div className="text-[12.5px] text-[#92400E] break-words">{r.restriction}</div>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
       </article>
     );
   };
@@ -658,38 +947,84 @@ export const SwaConversationPane: React.FC<Props> = ({
       ? '补充现场情况，助手会整理到当前草稿'
       : '输入核查问题或补充现场情况（默认仅讨论，不擅自改稿）';
 
+  const connectionErrView =
+    connection.phase !== 'ready' && connection.errorMessage
+      ? classifyOperationError({
+          operation: 'connect',
+          status: connection.errorStatus,
+          code: connection.errorCode,
+          message: connection.errorMessage,
+          isNetworkOrTimeout: connection.phase === 'offline' && !connection.errorCode,
+        })
+      : null;
+
+  // Avoid showing duplicate generic network error right next to the richer unconfirmed-turn lock banner
+  const showLastErrorBanner = Boolean(
+    lastError &&
+      !(activeUnconfirmedTurn && (lastError.isNetworkOrTimeout || lastError.status === 0)),
+  );
+  const lastErrView = showLastErrorBanner && lastError
+    ? classifyOperationError({
+        operation: lastError.operation,
+        status: lastError.status,
+        code: lastError.code,
+        message: lastError.message,
+        isNetworkOrTimeout: lastError.isNetworkOrTimeout,
+        currentRev: activeTask?.rev,
+      })
+    : null;
+
+  const lastErrActions: NoticeBannerAction[] = [];
+  if (lastErrView && lastError) {
+    if (
+      lastErrView.recommendedAction === 'retry_download' &&
+      typeof lastError.retryExportNumber === 'number'
+    ) {
+      const targetNum = lastError.retryExportNumber;
+      lastErrActions.push({
+        label: `重试下载 v${targetNum}（不重新生成）`,
+        variant: 'primary',
+        testId: 'retry-download-btn',
+        onClick: () => void downloadExport(targetNum),
+      });
+    } else if (lastErrView.recommendedAction === 'reconnect') {
+      lastErrActions.push({
+        label: lastErrView.actionLabel || '重试连接',
+        variant: 'primary',
+        onClick: () => void refreshCapabilitiesAndState(),
+      });
+    } else if (lastErrView.recommendedAction === 'refresh') {
+      lastErrActions.push({
+        label: lastError.isRevConflict
+          ? '刷新最新状态（保留输入与草稿）'
+          : lastErrView.actionLabel || '核对最新状态',
+        variant: 'primary',
+        onClick: () => void refreshActiveTask(true),
+      });
+    }
+  }
+
   const alertsBlock = (
     <>
-      {/* Connection / Offline / Degraded Alert */}
-      {connection.phase !== 'ready' && connection.errorMessage && (
-        <div
-          className={`rounded-xl border px-3.5 py-2.5 text-[13px] flex items-start justify-between gap-2.5 shrink-0 ${
-            connection.phase === 'offline'
-              ? 'border-[#FECACA] bg-[#FEF2F2] text-[#B91C1C]'
-              : 'border-[#FDE68A] bg-[#FFFBEB] text-[#B45309]'
-          }`}
-        >
-          <div className="flex items-start gap-2 min-w-0">
-            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-            <div className="leading-snug">
-              <div className="font-semibold">
-                {connection.phase === 'loading'
-                  ? '正在连接本地安全助手服务…'
-                  : connection.phase === 'offline'
-                    ? '安全助手服务暂未连接（已保留您输入的内容）'
-                    : '本机模型暂未就绪'}
-              </div>
-              <div className="mt-0.5 opacity-90">{connection.errorMessage}</div>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => void refreshCapabilitiesAndState()}
-            className="shrink-0 px-2.5 py-1 rounded-lg border border-current/25 bg-white text-[12.5px] font-medium cursor-pointer"
-          >
-            重试连接
-          </button>
-        </div>
+      {/* Connection / Offline / Degraded / Contract Mismatch Alert */}
+      {connectionErrView && (
+        <NoticeBanner
+          testId="connection-banner"
+          severity={connectionErrView.severity}
+          badgeLabel={connectionErrView.badgeLabel}
+          title={connectionErrView.title}
+          description={connectionErrView.impact}
+          nextStep={connectionErrView.nextStep}
+          techDetails={connectionErrView.techDetails}
+          compact={layoutMode === 'split-column'}
+          actions={[
+            {
+              label: connectionErrView.actionLabel || '重试连接',
+              variant: 'primary',
+              onClick: () => void refreshCapabilitiesAndState(),
+            },
+          ]}
+        />
       )}
 
       {/* Issue 03 FIX: Unconfirmed Pending Turn Receipt Lock & Explicit Non-Deadlocking Recovery Banner */}
@@ -747,46 +1082,32 @@ export const SwaConversationPane: React.FC<Props> = ({
         </div>
       )}
 
-      {/* Last API Error / 409 Conflict Banner */}
-      {lastError && (
-        <div className="rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-3.5 py-2.5 text-[13px] text-[#B91C1C] space-y-2 shrink-0">
-          <div className="flex items-start justify-between gap-2">
-            <div className="flex items-start gap-2">
-              <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
-              <div className="leading-snug">
-                {lastError.message}
-                {lastError.status ? `（HTTP ${lastError.status}）` : ''}
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={clearLastError}
-              className="p-0.5 rounded hover:bg-black/5 cursor-pointer shrink-0"
-              aria-label="关闭错误提示"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-          <div className="flex items-center gap-2 flex-wrap">
-            {lastError.isRevConflict && (
-              <button
-                type="button"
-                onClick={() => void refreshActiveTask(true)}
-                className="min-h-7.5 py-1 px-3 rounded-lg bg-[#B91C1C] text-white text-[12.5px] font-medium inline-flex items-center gap-1 cursor-pointer"
-              >
-                <RefreshCw className="w-3.5 h-3.5 shrink-0" /> 刷新最新状态（保留输入与草稿）
-              </button>
-            )}
-            {lastError.status === 0 && (
-              <button
-                type="button"
-                onClick={() => void refreshActiveTask(true)}
-                className="min-h-7.5 py-1 px-3 rounded-lg border border-[#FECACA] bg-white text-[#B91C1C] text-[12.5px] font-medium inline-flex items-center gap-1 cursor-pointer"
-              >
-                <RefreshCw className="w-3.5 h-3.5 shrink-0" /> 核对服务端状态
-              </button>
-            )}
-          </div>
+      {/* Unified Operation Error & Recovery Banner (400/403/404/409/413/429/5xx/Download/Network) */}
+      {/* Single-primary-notice rule (Section 五.3): on desktop split-column, material-panel errors render ONCE in SwaMaterialPanel; still visible on mobile chat tab! */}
+      {lastErrView && (
+        <div
+          className={
+            layoutMode === 'split-column' &&
+            lastError?.operation &&
+            ['save', 'decide', 'restore', 'upload', 'paste', 'parts', 'remove', 'export', 'download'].includes(
+              lastError.operation,
+            )
+              ? 'lg:hidden'
+              : ''
+          }
+        >
+          <NoticeBanner
+            testId="api-error-banner"
+            severity={lastErrView.severity}
+            badgeLabel={lastErrView.badgeLabel}
+            title={lastErrView.title}
+            description={lastErrView.impact}
+            nextStep={lastErrView.nextStep}
+            techDetails={lastErrView.techDetails}
+            actions={lastErrActions}
+            onDismiss={clearLastError}
+            compact={layoutMode === 'split-column'}
+          />
         </div>
       )}
     </>
@@ -913,14 +1234,27 @@ export const SwaConversationPane: React.FC<Props> = ({
               activeTask.messages.map((m, i) => renderMessageCard(m, i))
             )}
 
-            {/* Real Server Progress Banner while busy=true */}
+            {/* Real Server Progress Banner while busy=true (Honest status — NEVER fabricates % or ETA!) */}
             {activeTask?.busy && (
-              <div className="rounded-xl border border-[#F5D0C5] bg-[#FFF4F0] px-4 py-3 flex items-center justify-between gap-2 text-[13.5px]">
-                <div className="flex items-center gap-2 text-[#18181B] min-w-0">
-                  <Loader2 className="w-4 h-4 text-[#DF5A2B] animate-spin shrink-0" />
-                  <span className="truncate">
-                    {activeTask.progress || '正在处理当前问题…'}
-                  </span>
+              <div
+                data-testid="busy-status-banner"
+                role="status"
+                className="rounded-xl border border-[#E5E5E3] bg-white px-4 py-3 flex items-center justify-between gap-2.5 text-[13.5px]"
+              >
+                <div className="flex items-start gap-2.5 text-[#18181B] min-w-0">
+                  <Loader2 className="w-4 h-4 text-[#DF5A2B] animate-spin shrink-0 mt-0.5" />
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="font-medium break-words">
+                      {stoppingTask
+                        ? '正在停止当前处理…'
+                        : activeTask.progress.trim() || '正在处理当前请求'}
+                    </div>
+                    {isLongWaitBusy && !stoppingTask && (
+                      <div className="text-[12.5px] text-[#71717A]">
+                        处理耗时较长，可继续等待、核对状态或点击右侧停止。
+                      </div>
+                    )}
+                  </div>
                 </div>
                 <button
                   type="button"
@@ -934,18 +1268,24 @@ export const SwaConversationPane: React.FC<Props> = ({
               </div>
             )}
 
-            {/* Task-level error without new assistant turn */}
+            {/* Task-level error without new assistant turn (Sanitized & Actionable) */}
             {activeTask && !activeTask.busy && activeTask.error && (
-              <div className="rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-3.5 py-2.5 text-[13.5px] text-[#B91C1C] flex items-center justify-between gap-2">
-                <span>任务提示：{activeTask.error}</span>
-                <button
-                  type="button"
-                  onClick={() => void refreshActiveTask(true)}
-                  className="text-[13px] underline shrink-0 cursor-pointer"
-                >
-                  刷新
-                </button>
-              </div>
+              <NoticeBanner
+                testId="task-error-banner"
+                severity="danger"
+                badgeLabel="任务运行异常"
+                title={activeTask.error}
+                description="原提问、已有对话记录与底稿内容均已保留。"
+                nextStep="可先核对最新状态，确认服务恢复后继续操作。"
+                compact={layoutMode === 'split-column'}
+                actions={[
+                  {
+                    label: '核对最新状态',
+                    variant: 'secondary',
+                    onClick: () => void refreshActiveTask(true),
+                  },
+                ]}
+              />
             )}
           </div>
         </div>

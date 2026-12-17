@@ -1,12 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertCircle,
-  AlertTriangle,
   BookOpen,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   ClipboardCheck,
+  Copy,
   Download,
   FilePlus2,
   FileText,
@@ -26,10 +26,24 @@ import {
   SWA_FIELDS,
   type Category,
   type Field,
-  type Ref,
 } from '../../types/swaProtocol';
 import { evaluateCompareEvidence } from '../../services/swaClient';
 import { useSwa } from '../../store/SwaContext';
+import { NoticeBanner, type NoticeBannerAction } from './NoticeBanner';
+import {
+  classifyAndGroupWarnings,
+  dedupeTaskWarningsAgainstMessages,
+} from '../../utils/noticeSystem';
+import {
+  classifyMissingCause,
+  evaluateRefGrade,
+  type RefGradePresentation,
+} from '../../utils/responsePresenter';
+import {
+  copyTextWithFeedback,
+  formatVerbatimQuoteCopy,
+} from '../../utils/responseCopy';
+import { classifyOperationError, type SwaOperationKind } from '../../utils/errorRecovery';
 
 export type MaterialTabKey = 'evidence' | 'draft' | 'attachments' | 'exports';
 
@@ -54,12 +68,38 @@ const ORDERED_DRAFT_FIELDS: Field[] = [
   'notes',
 ];
 
-const GRADE_STYLE: Record<Ref['grade'], { label: string; cls: string }> = {
-  full: { label: '本次材料可完整回读', cls: 'bg-[#ECFDF5] text-[#15803D] border border-[#BBF7D0]' },
-  excerpt: { label: '节选材料（非全文）', cls: 'bg-[#FFF4F0] text-[#DF5A2B] border border-[#F5D0C5]' },
-  clue: { label: '仅题录/参考线索', cls: 'bg-[#F3F3F1] text-[#52525B] border border-[#E5E5E3]' },
-  unavailable: { label: '已失效 / 不可用', cls: 'bg-[#FEF2F2] text-[#B91C1C] border border-[#FECACA]' },
+const REF_GRADE_STYLE: Record<RefGradePresentation['tone'], string> = {
+  success: 'bg-[#ECFDF5] text-[#15803D] border border-[#BBF7D0]',
+  warning: 'bg-[#FFFBEB] text-[#92400E] border border-[#FDE68A]',
+  neutral: 'bg-[#F3F3F1] text-[#52525B] border border-[#E5E5E3]',
+  danger: 'bg-[#FEF2F2] text-[#B91C1C] border border-[#FECACA]',
 };
+
+const MATERIAL_PANEL_OPS = new Set<SwaOperationKind>([
+  'save',
+  'decide',
+  'restore',
+  'upload',
+  'paste',
+  'parts',
+  'remove',
+  'export',
+  'download',
+]);
+
+function getAttachmentStatusMeta(status: string): { label: string; cls: string } {
+  const lower = (status || '').toLowerCase();
+  if (lower === 'readable' || lower === 'ok' || lower === 'ready') {
+    return { label: '已可读', cls: 'bg-[#ECFDF5] text-[#15803D] border border-[#BBF7D0]' };
+  }
+  if (lower === 'partial' || lower === 'warning') {
+    return { label: '部分解析', cls: 'bg-[#FFFBEB] text-[#92400E] border border-[#FDE68A]' };
+  }
+  if (lower === 'failed' || lower === 'error' || lower === 'unreadable') {
+    return { label: '解析失败', cls: 'bg-[#FEF2F2] text-[#B91C1C] border border-[#FECACA]' };
+  }
+  return { label: status || '状态待核', cls: 'bg-[#F3F3F1] text-[#52525B] border border-[#E5E5E3]' };
+}
 
 /**
  * Contextual Material, Evidence Comparison, Draft Diff Approval, Attachment Parts & Word Export Panel.
@@ -95,6 +135,9 @@ export const SwaMaterialPanel: React.FC<Props> = ({
     savingDraft,
     pastingMaterial,
     exportingWord,
+    lastError,
+    clearLastError,
+    refreshActiveTask,
     saveDirtyDraft,
     decideProposals,
     restoreVersion,
@@ -122,6 +165,33 @@ export const SwaMaterialPanel: React.FC<Props> = ({
     parts: { part: string; text: string }[];
   } | null>(null);
   const [loadingPartsId, setLoadingPartsId] = useState<string | null>(null);
+  const [quoteCopyFeedback, setQuoteCopyFeedback] = useState<{
+    key: string;
+    ok: boolean;
+    label: string;
+  } | null>(null);
+  const [localSuccessNote, setLocalSuccessNote] = useState<string | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof globalThis.setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) globalThis.clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
+  const handleCopyVerbatimQuote = async (key: string, quote: string) => {
+    const res = await copyTextWithFeedback(formatVerbatimQuoteCopy(quote));
+    if (copyTimerRef.current) globalThis.clearTimeout(copyTimerRef.current);
+    setQuoteCopyFeedback({
+      key,
+      ok: res.ok,
+      label: res.ok ? '已复制原文' : res.error || '复制受限，请手动选中复制',
+    });
+    copyTimerRef.current = globalThis.setTimeout(
+      () => setQuoteCopyFeedback((prev) => (prev?.key === key ? null : prev)),
+      res.ok ? 2000 : 4500,
+    );
+  };
 
   const isSwitching = Boolean(switchingToTaskId);
   const caps = connection.capabilities;
@@ -165,6 +235,88 @@ export const SwaMaterialPanel: React.FC<Props> = ({
   const isCompareMode = Boolean(compareEval?.isValidCompare);
 
   const hasInvalidatedRefs = Boolean(activeTask?.refs.some((r) => !r.valid));
+
+  // Cross-view warning deduplication (Section 五.3 & 六): never re-dump 12+ identical message warnings at panel top!
+  const { uniqueTaskGroups, mirroredInMessagesCount } = useMemo(() => {
+    if (!activeTask) return { uniqueTaskGroups: [], mirroredInMessagesCount: 0 };
+    const deduped = dedupeTaskWarningsAgainstMessages(activeTask.warnings, activeTask.messages);
+    return {
+      uniqueTaskGroups: classifyAndGroupWarnings(deduped.uniqueTaskWarnings, `task:${activeTask.id}`),
+      mirroredInMessagesCount: deduped.mirroredInMessagesCount,
+    };
+  }, [activeTask]);
+
+  // Grouped provenance pending conditions for clean UI display (raw provenance data remains intact underneath!)
+  const groupedProvenancePending = useMemo(() => {
+    if (!activeTransferProvenance || !activeTask) return [];
+    return classifyAndGroupWarnings(
+      activeTransferProvenance.pendingConditions,
+      `prov:${activeTask.id}`,
+    );
+  }, [activeTask, activeTransferProvenance]);
+
+  const panelErrorView = useMemo(() => {
+    if (!lastError || !lastError.operation || !MATERIAL_PANEL_OPS.has(lastError.operation)) {
+      return null;
+    }
+    return classifyOperationError({
+      operation: lastError.operation,
+      status: lastError.status,
+      code: lastError.code,
+      message: lastError.message,
+      isNetworkOrTimeout: lastError.isNetworkOrTimeout,
+      currentRev: activeTask?.rev,
+    });
+  }, [activeTask?.rev, lastError]);
+
+  const panelErrorActions = useMemo<NoticeBannerAction[]>(() => {
+    if (!panelErrorView || !lastError) return [];
+    if (
+      panelErrorView.recommendedAction === 'retry_download' &&
+      typeof lastError.retryExportNumber === 'number'
+    ) {
+      const targetNum = lastError.retryExportNumber;
+      return [
+        {
+          label: `重试下载 v${targetNum}（不重新生成）`,
+          variant: 'primary',
+          testId: 'material-retry-download-btn',
+          onClick: () => void downloadExport(targetNum),
+        },
+      ];
+    }
+    if (panelErrorView.recommendedAction === 'refresh') {
+      return [
+        {
+          label: lastError.isRevConflict
+            ? '刷新核对最新版本（保留本地修改）'
+            : panelErrorView.actionLabel || '核对最新状态',
+          variant: 'primary',
+          onClick: () => void refreshActiveTask(true),
+        },
+      ];
+    }
+    return [];
+  }, [downloadExport, lastError, panelErrorView, refreshActiveTask]);
+
+  const missingEvidenceGuidance = useMemo(() => {
+    if (!activeTask || latestAssistantMsg?.result?.kind !== 'missing') return null;
+    const refsForMsg = (latestAssistantMsg.refs || [])
+      .map((code) => activeTask.refs.find((r) => r.ref === code))
+      .filter((r): r is NonNullable<typeof r> => Boolean(r));
+    return classifyMissingCause(
+      latestAssistantMsg.text || '',
+      latestAssistantMsg.result.warnings || [],
+      refsForMsg,
+    );
+  }, [activeTask, latestAssistantMsg]);
+
+  const hasPartialOrFailedAttachments = Boolean(
+    activeTask?.attachments.some((a) => {
+      const s = (a.status || '').toLowerCase();
+      return s === 'partial' || s === 'failed' || s === 'error' || s === 'unreadable';
+    }),
+  );
 
   if (!activeTask) {
     return null;
@@ -273,18 +425,57 @@ export const SwaMaterialPanel: React.FC<Props> = ({
         )}
       </div>
 
-      {/* Persistent Independent Task Warnings Strip */}
-      {activeTask.warnings.length > 0 && (
-        <div className="mx-4 mt-3 rounded-xl border border-[#F5D0C5] bg-[#FFFBF9] px-3.5 py-2.5 space-y-1 text-[13px] text-[#B91C1C] shrink-0">
-          <div className="font-semibold inline-flex items-center gap-1.5">
-            <AlertTriangle className="w-4 h-4 shrink-0" />
-            待核事项与提示（{activeTask.warnings.length}）
-          </div>
-          {activeTask.warnings.map((w, i) => (
-            <div key={i} className="leading-snug pl-5">
-              {i + 1}. {w}
-            </div>
+      {/* Deduplicated Task-Level Warnings & Local Material Operation Errors */}
+      {(uniqueTaskGroups.length > 0 || mirroredInMessagesCount > 0 || panelErrorView || localSuccessNote) && (
+        <div className="mx-4 mt-3 space-y-2 shrink-0">
+          {panelErrorView && (
+            <NoticeBanner
+              testId="material-error-banner"
+              severity={panelErrorView.severity}
+              badgeLabel={panelErrorView.badgeLabel}
+              title={panelErrorView.title}
+              description={panelErrorView.impact}
+              nextStep={panelErrorView.nextStep}
+              techDetails={panelErrorView.techDetails}
+              actions={panelErrorActions}
+              onDismiss={clearLastError}
+              compact
+            />
+          )}
+
+          {localSuccessNote && (
+            <NoticeBanner
+              testId="material-success-banner"
+              severity="success"
+              badgeLabel="已完成"
+              title={localSuccessNote}
+              onDismiss={() => setLocalSuccessNote(null)}
+              compact
+            />
+          )}
+
+          {uniqueTaskGroups.map((group) => (
+            <NoticeBanner
+              key={group.id}
+              testId={`task-warning-${group.category}`}
+              severity={group.severity}
+              badgeLabel={group.badgeLabel}
+              title={group.title}
+              description={group.summary}
+              details={group.rawItems.length > 1 ? group.rawItems : undefined}
+              detailToggleLabel={`查看任务待核详情（${group.rawItems.length}）`}
+              compact
+            />
           ))}
+
+          {uniqueTaskGroups.length === 0 && mirroredInMessagesCount > 0 && (
+            <div
+              data-testid="mirrored-warnings-compact-note"
+              className="rounded-xl border border-[#FDE68A] bg-[#FFFBEB] px-3 py-1.5 text-[12.5px] text-[#92400E] flex items-center justify-between gap-2"
+            >
+              <span>对话记录中包含已折叠的核验省略提示，可在对应回答上方展开核对详情。</span>
+            </div>
+          )}
         </div>
       )}
 
@@ -381,11 +572,20 @@ export const SwaMaterialPanel: React.FC<Props> = ({
               </div>
             )}
 
-            {activeTransferProvenance.pendingConditions.length > 0 && (
-              <div className="rounded-xl bg-[#FFFBF9] border border-[#F5D0C5] px-3 py-2 text-[13px] text-[#B91C1C] space-y-0.5">
-                <div className="font-semibold">待核条件：</div>
-                {activeTransferProvenance.pendingConditions.map((pc, idx) => (
-                  <div key={idx}>• {pc}</div>
+            {groupedProvenancePending.length > 0 && (
+              <div className="space-y-1.5">
+                {groupedProvenancePending.map((g) => (
+                  <NoticeBanner
+                    key={g.id}
+                    testId={`provenance-pending-${g.category}`}
+                    severity={g.severity}
+                    badgeLabel={`转入${g.badgeLabel}`}
+                    title={g.title}
+                    description={g.summary}
+                    details={g.rawItems.length > 1 ? g.rawItems : undefined}
+                    detailToggleLabel={`查看转入待核明细（${g.rawItems.length}）`}
+                    compact
+                  />
                 ))}
               </div>
             )}
@@ -399,20 +599,16 @@ export const SwaMaterialPanel: React.FC<Props> = ({
         {/* ==================== TAB 1: 原文与版本比对 ==================== */}
         {effectiveTab === 'evidence' && (
           <div className="space-y-4">
-            {/* Missing Material Explicit Card */}
-            {latestAssistantMsg?.result?.kind === 'missing' && (
-              <div className="rounded-2xl border border-[#FECACA] bg-white p-4 space-y-2">
-                <div className="flex items-center gap-2 text-[#B91C1C] font-semibold text-[15px]">
-                  <AlertCircle className="w-4 h-4 shrink-0" />
-                  所查版本缺少可核对正文（不代表没有规定，也不以其他版本顶替）
-                </div>
-                <p className="text-[14px] text-[#3F3F46] leading-relaxed">
-                  {latestAssistantMsg.text}
-                </p>
-                <div className="text-[13px] text-[#52525B] bg-[#FAFAFA] border border-[#E5E5E3] rounded-xl px-3.5 py-2.5 leading-relaxed">
-                  <strong>补充后能判断什么：</strong>上传对应版本的 TXT/DOCX/PDF 原件，或在对话中明确改查已有全文副本的其他版本后，即可核对具体条款原文与适用条件。
-                </div>
-              </div>
+            {/* Missing Material Explicit Card (Distinguishes real missing cause — NEVER universally claims "缺少法规正文"!) */}
+            {latestAssistantMsg?.result?.kind === 'missing' && missingEvidenceGuidance && (
+              <NoticeBanner
+                testId="evidence-missing-guidance"
+                severity={missingEvidenceGuidance.cause === 'no_permission' ? 'danger' : 'warning'}
+                badgeLabel={missingEvidenceGuidance.badgeLabel}
+                title={missingEvidenceGuidance.title}
+                description={latestAssistantMsg.text || missingEvidenceGuidance.impact}
+                nextStep={missingEvidenceGuidance.nextStep}
+              />
             )}
 
             {/* Issue 08 FIX: Side-by-Side Comparison ONLY when selected compare turn has >=2 valid comparable versions of the SAME document! */}
@@ -448,11 +644,13 @@ export const SwaMaterialPanel: React.FC<Props> = ({
 
                 <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
                   {compareEval.compareRefs.map((r) => {
-                    const gs = GRADE_STYLE[r.valid ? r.grade : 'unavailable'];
+                    const gradeInfo = evaluateRefGrade(r);
+                    const cmpCopyKey = `cmp:${r.ref}`;
+                    const cmpFb = quoteCopyFeedback?.key === cmpCopyKey ? quoteCopyFeedback : null;
                     return (
                       <div
                         key={r.ref}
-                        className={`rounded-xl border p-3.5 space-y-2 ${
+                        className={`rounded-xl border p-3.5 space-y-2 min-w-0 ${
                           !r.valid
                             ? 'border-[#FECACA] bg-[#FEF2F2]/40'
                             : focusedRefCode === r.ref
@@ -464,19 +662,43 @@ export const SwaMaterialPanel: React.FC<Props> = ({
                           <span className="px-2 py-0.5 rounded bg-[#18181B] text-white text-[12px] font-semibold">
                             [{r.ref}] {r.version}
                           </span>
-                          <span className={`px-2 py-0.5 rounded text-[11.5px] font-medium ${gs.cls}`}>
-                            {gs.label}
-                          </span>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span
+                              className={`px-2 py-0.5 rounded text-[11.5px] font-medium ${
+                                REF_GRADE_STYLE[gradeInfo.tone]
+                              }`}
+                            >
+                              {gradeInfo.label}
+                            </span>
+                            {r.quote.trim() && (
+                              <button
+                                type="button"
+                                onClick={() => void handleCopyVerbatimQuote(cmpCopyKey, r.quote)}
+                                className="h-6.5 px-2 rounded border border-[#E5E5E3] bg-white hover:border-[#18181B] text-[11.5px] text-[#52525B] inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                {cmpFb?.ok ? (
+                                  <Check className="w-3 h-3 text-[#16A34A]" />
+                                ) : (
+                                  <Copy className="w-3 h-3" />
+                                )}
+                                {cmpFb ? cmpFb.label : '复制原文'}
+                              </button>
+                            )}
+                          </div>
                         </div>
-                        <div className="text-[14px] font-semibold text-[#18181B]">{r.title}</div>
-                        <div className="text-[13px] text-[#71717A]">
+                        <div className="text-[14px] font-semibold text-[#18181B] break-words">
+                          {r.title}
+                        </div>
+                        <div className="text-[13px] text-[#71717A] break-words">
                           条款定位：{r.location} ｜ 分类：{r.category}
                         </div>
-                        <div className="rounded-lg bg-white border border-[#E5E5E3] p-3 text-[14px] text-[#18181B] leading-relaxed whitespace-pre-wrap">
+                        <div className="rounded-lg bg-white border border-[#E5E5E3] p-3 text-[14px] text-[#18181B] leading-relaxed whitespace-pre-wrap break-words">
                           {r.quote || '（该条仅有题录信息，无可用原文引文）'}
                         </div>
                         {r.restriction && (
-                          <div className="text-[13px] text-[#B91C1C]">{r.restriction}</div>
+                          <div className="text-[13px] text-[#92400E] break-words">
+                            {r.restriction}
+                          </div>
                         )}
                       </div>
                     );
@@ -504,8 +726,10 @@ export const SwaMaterialPanel: React.FC<Props> = ({
               ) : (
                 <div className="space-y-3">
                   {activeTask.refs.map((r) => {
-                    const gs = GRADE_STYLE[r.valid ? r.grade : 'unavailable'];
+                    const gradeInfo = evaluateRefGrade(r);
                     const focused = focusedRefCode === r.ref;
+                    const refCopyKey = `ref:${r.ref}`;
+                    const refFb = quoteCopyFeedback?.key === refCopyKey ? quoteCopyFeedback : null;
                     return (
                       <div
                         key={r.ref}
@@ -514,7 +738,7 @@ export const SwaMaterialPanel: React.FC<Props> = ({
                         }}
                         data-testid={`ref-card-${r.ref}`}
                         onClick={() => setFocusedRefCode(r.ref)}
-                        className={`rounded-xl border p-4 space-y-2.5 transition-colors cursor-pointer ${
+                        className={`rounded-xl border p-4 space-y-2.5 transition-colors cursor-pointer min-w-0 ${
                           !r.valid
                             ? 'border-[#FECACA] bg-[#FEF2F2]/50'
                             : focused
@@ -523,13 +747,13 @@ export const SwaMaterialPanel: React.FC<Props> = ({
                         }`}
                       >
                         <div className="flex items-start justify-between gap-2 flex-wrap">
-                          <div className="space-y-1 min-w-0">
+                          <div className="space-y-1 min-w-0 flex-1">
                             <div className="flex items-center gap-2 flex-wrap">
-                              <span className="font-mono text-[12.5px] font-semibold px-1.5 py-0.5 rounded bg-[#18181B] text-white">
+                              <span className="font-mono text-[12.5px] font-semibold px-1.5 py-0.5 rounded bg-[#18181B] text-white shrink-0">
                                 {r.ref}
                               </span>
                               <span
-                                className={`text-[15px] font-semibold ${
+                                className={`text-[15px] font-semibold break-words ${
                                   r.valid ? 'text-[#18181B]' : 'text-[#B91C1C] line-through'
                                 }`}
                               >
@@ -539,21 +763,49 @@ export const SwaMaterialPanel: React.FC<Props> = ({
                                 {r.version || '版本待核'}
                               </span>
                             </div>
-                            <div className="text-[13px] text-[#71717A]">
+                            <div className="text-[13px] text-[#71717A] break-words">
                               条款位置：{r.location} ｜ 类别：{r.category}
                             </div>
                           </div>
-                          <span className={`px-2 py-0.5 rounded text-[12px] font-medium shrink-0 ${gs.cls}`}>
-                            {gs.label}
-                          </span>
+                          <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+                            <span
+                              className={`px-2 py-0.5 rounded text-[12px] font-medium ${
+                                REF_GRADE_STYLE[gradeInfo.tone]
+                              }`}
+                            >
+                              {gradeInfo.label}
+                            </span>
+                            {r.quote.trim() && (
+                              <button
+                                type="button"
+                                data-testid={`copy-ref-quote-btn-${r.ref}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void handleCopyVerbatimQuote(refCopyKey, r.quote);
+                                }}
+                                className="h-7 px-2 rounded-lg border border-[#E5E5E3] bg-white hover:border-[#18181B] text-[12px] text-[#52525B] hover:text-[#18181B] inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                {refFb?.ok ? (
+                                  <Check className="w-3 h-3 text-[#16A34A]" />
+                                ) : (
+                                  <Copy className="w-3 h-3" />
+                                )}
+                                {refFb ? refFb.label : '复制原文'}
+                              </button>
+                            )}
+                          </div>
                         </div>
 
-                        <div className="rounded-lg bg-white border border-[#E5E5E3] p-3.5 text-[14.5px] text-[#18181B] leading-relaxed whitespace-pre-wrap">
+                        <div className="rounded-lg bg-white border border-[#E5E5E3] p-3.5 text-[14.5px] text-[#18181B] leading-relaxed whitespace-pre-wrap break-words">
                           {r.quote || '（无可用原文内容）'}
                         </div>
 
                         {(r.restriction || !r.valid) && (
-                          <div className="text-[13px] text-[#B91C1C] font-medium">
+                          <div
+                            className={`text-[13px] font-medium break-words ${
+                              !r.valid ? 'text-[#B91C1C]' : 'text-[#92400E]'
+                            }`}
+                          >
                             {r.restriction || '该引用已失效，禁止继续作为有效原件使用或用于导出。'}
                           </div>
                         )}
@@ -733,7 +985,14 @@ export const SwaMaterialPanel: React.FC<Props> = ({
                     type="button"
                     data-testid="save-draft-btn"
                     disabled={!hasDirtyDraft || savingDraft || activeTask.busy || isSwitching}
-                    onClick={() => void saveDirtyDraft()}
+                    onClick={() => {
+                      setLocalSuccessNote(null);
+                      void saveDirtyDraft().then((ok) => {
+                        if (ok) {
+                          setLocalSuccessNote('已保存本次修改的底稿字段并标记为人工已确认。');
+                        }
+                      });
+                    }}
                     className="h-9 px-4 rounded-xl bg-[#18181B] hover:bg-[#27272A] disabled:bg-[#D4D4D2] disabled:cursor-not-allowed text-white text-[13.5px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     {savingDraft ? (
@@ -1055,54 +1314,81 @@ export const SwaMaterialPanel: React.FC<Props> = ({
                 </div>
               )}
 
+              {hasPartialOrFailedAttachments && (
+                <NoticeBanner
+                  testId="attachments-partial-warning"
+                  severity="warning"
+                  badgeLabel="部分文件异常"
+                  title="当前任务存在部分解析或解析失败的文件，已可读文件不受影响"
+                  description="可正常核对已可读文件的分段原文；解析失败的文件可单独移除后重新上传。"
+                  compact
+                />
+              )}
+
               {activeTask.attachments.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-[#D4D4D2] bg-[#FAFAFA] p-6 text-center text-[14px] text-[#71717A]">
                   本任务尚未上传资料附件。可直接拖拽 TXT/DOCX/PDF 到对话区，或点击上方上传。
                 </div>
               ) : (
                 <div className="divide-y divide-[#E5E5E3] border border-[#E5E5E3] rounded-xl overflow-hidden">
-                  {activeTask.attachments.map((att) => (
-                    <div
-                      key={att.id}
-                      className="p-3.5 bg-white flex items-center justify-between gap-3 flex-wrap text-[14px]"
-                    >
-                      <div className="min-w-0 space-y-0.5">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <FileText className="w-4 h-4 text-[#DF5A2B] shrink-0" />
-                          <span className="font-semibold text-[#18181B] truncate">{att.name}</span>
-                          <span className="px-2 py-0.5 rounded bg-[#F3F3F1] text-[#52525B] text-[12px]">
-                            {att.category}
-                          </span>
-                          <span className="px-2 py-0.5 rounded bg-[#FFF4F0] text-[#DF5A2B] text-[12px]">
-                            {att.version}
-                          </span>
+                  {activeTask.attachments.map((att) => {
+                    const stMeta = getAttachmentStatusMeta(att.status);
+                    const isFailedAtt = stMeta.label === '解析失败';
+                    return (
+                      <div
+                        key={att.id}
+                        data-testid={`attachment-row-${att.id}`}
+                        className="p-3.5 bg-white flex items-center justify-between gap-3 flex-wrap text-[14px]"
+                      >
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <FileText className="w-4 h-4 text-[#DF5A2B] shrink-0" />
+                            <span className="font-semibold text-[#18181B] break-all">
+                              {att.name}
+                            </span>
+                            <span className={`px-2 py-0.5 rounded text-[11.5px] font-medium shrink-0 ${stMeta.cls}`}>
+                              {stMeta.label}
+                            </span>
+                            <span className="px-2 py-0.5 rounded bg-[#F3F3F1] text-[#52525B] text-[12px]">
+                              {att.category}
+                            </span>
+                            <span className="px-2 py-0.5 rounded bg-[#FFF4F0] text-[#DF5A2B] text-[12px]">
+                              {att.version}
+                            </span>
+                          </div>
+                          <div
+                            className={`text-[13px] break-words ${
+                              isFailedAtt ? 'text-[#B91C1C]' : 'text-[#71717A]'
+                            }`}
+                          >
+                            {att.message} · 片段 {att.count} 段
+                          </div>
                         </div>
-                        <div className="text-[13px] text-[#71717A]">
-                          状态：{att.status} · {att.message} · 片段 {att.count} 段
-                        </div>
-                      </div>
 
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          disabled={loadingPartsId === att.id || isSwitching}
-                          onClick={() => void handleOpenParts(att.id, att.name)}
-                          className="h-8.5 px-3 rounded-lg border border-[#E5E5E3] bg-[#FAFAFA] hover:border-[#DF5A2B] disabled:opacity-50 text-[13px] text-[#18181B] cursor-pointer"
-                        >
-                          {loadingPartsId === att.id ? '读取中…' : '核对分段原文'}
-                        </button>
-                        <button
-                          type="button"
-                          disabled={isSwitching}
-                          onClick={() => setConfirmRemoveAttId(att.id)}
-                          className="h-8.5 px-2.5 rounded-lg border border-[#E5E5E3] bg-white hover:bg-[#FEF2F2] disabled:opacity-50 text-[#71717A] hover:text-[#B91C1C] cursor-pointer"
-                          title="移除附件"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {att.count > 0 && (
+                            <button
+                              type="button"
+                              disabled={loadingPartsId === att.id || isSwitching}
+                              onClick={() => void handleOpenParts(att.id, att.name)}
+                              className="h-8.5 px-3 rounded-lg border border-[#E5E5E3] bg-[#FAFAFA] hover:border-[#DF5A2B] disabled:opacity-50 text-[13px] text-[#18181B] cursor-pointer"
+                            >
+                              {loadingPartsId === att.id ? '读取中…' : '核对分段原文'}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={isSwitching}
+                            onClick={() => setConfirmRemoveAttId(att.id)}
+                            className="h-8.5 px-2.5 rounded-lg border border-[#E5E5E3] bg-white hover:bg-[#FEF2F2] disabled:opacity-50 text-[#71717A] hover:text-[#B91C1C] cursor-pointer"
+                            title="移除附件"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>

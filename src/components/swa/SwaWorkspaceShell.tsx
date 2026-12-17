@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  AlertCircle,
   AlertTriangle,
   BookOpen,
   Columns2,
@@ -11,14 +10,14 @@ import {
   PanelRightOpen,
   Plus,
   RefreshCw,
-  ShieldAlert,
-  X,
 } from 'lucide-react';
 import type { Context, Message } from '../../types/swaProtocol';
 import type { FixtureFaultMode } from '../../dev/swaFixtureAdapter';
 import { useSwa } from '../../store/SwaContext';
 import { SwaConversationPane, type ConversationLayoutMode } from './SwaConversationPane';
 import { SwaMaterialPanel, type MaterialTabKey } from './SwaMaterialPanel';
+import { NoticeBanner } from './NoticeBanner';
+import { classifyOperationError } from '../../utils/errorRecovery';
 
 interface Props {
   entryKind: 'query' | 'inspection';
@@ -562,46 +561,57 @@ export const SwaWorkspaceShell: React.FC<Props> = ({
         </div>
       ) : isBlankInspectionHome ? (
         <div className="flex-1 min-h-0 overflow-y-auto p-5 sm:p-8 bg-[#F7F7F5]">
-          {/* Issue 06 FIX: Surface connection & POST /new errors right in place on the inspection start screen! */}
+          {/* Issue 06 FIX: Surface connection & POST /new errors right in place on the inspection start screen via unified NoticeBanner! */}
           {(lastError || (connection.phase !== 'ready' && connection.errorMessage)) && (
             <div className="max-w-[880px] mx-auto mb-4 space-y-2">
-              {connection.phase !== 'ready' && connection.errorMessage && (
-                <div className="rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-4 py-3 text-[13.5px] text-[#B91C1C] flex items-center justify-between gap-3 flex-wrap">
-                  <div className="flex items-start gap-2 min-w-0">
-                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                    <div>{connection.errorMessage}</div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => void refreshCapabilitiesAndState()}
-                    className="h-8 px-3 rounded-lg border border-[#FECACA] bg-white text-[12.5px] font-medium cursor-pointer shrink-0"
-                  >
-                    重试连接
-                  </button>
-                </div>
-              )}
-              {lastError && (
-                <div
-                  data-testid="inspection-start-error-banner"
-                  className="rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-4 py-3 text-[13.5px] text-[#B91C1C] flex items-center justify-between gap-3"
-                >
-                  <div className="flex items-start gap-2 min-w-0">
-                    <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
-                    <div className="leading-snug">
-                      创建或加载核查任务失败：{lastError.message}
-                      {lastError.status ? `（HTTP ${lastError.status}）` : ''}。可直接重新点击下方入口重试。
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={clearLastError}
-                    className="p-1 rounded hover:bg-black/5 cursor-pointer shrink-0"
-                    aria-label="关闭错误提示"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-              )}
+              {connection.phase !== 'ready' && connection.errorMessage && (() => {
+                const connErr = classifyOperationError({
+                  operation: 'connect',
+                  status: connection.errorStatus,
+                  code: connection.errorCode,
+                  message: connection.errorMessage,
+                  isNetworkOrTimeout: connection.phase === 'offline' && !connection.errorCode,
+                });
+                return (
+                  <NoticeBanner
+                    testId="inspection-start-connection-banner"
+                    severity={connErr.severity}
+                    badgeLabel={connErr.badgeLabel}
+                    title={connErr.title}
+                    description={connErr.impact}
+                    nextStep={connErr.nextStep}
+                    techDetails={connErr.techDetails}
+                    actions={[
+                      {
+                        label: connErr.actionLabel || '重试连接',
+                        variant: 'primary',
+                        onClick: () => void refreshCapabilitiesAndState(),
+                      },
+                    ]}
+                  />
+                );
+              })()}
+              {lastError && (() => {
+                const startErr = classifyOperationError({
+                  operation: lastError.operation || 'create',
+                  status: lastError.status,
+                  code: lastError.code,
+                  message: lastError.message,
+                  isNetworkOrTimeout: lastError.isNetworkOrTimeout,
+                });
+                return (
+                  <NoticeBanner
+                    testId="inspection-start-error-banner"
+                    severity={startErr.severity}
+                    badgeLabel={startErr.badgeLabel}
+                    title={startErr.title}
+                    description={startErr.impact}
+                    nextStep={startErr.nextStep}
+                    techDetails={startErr.techDetails}
+                    onDismiss={clearLastError}
+                  />
+                );
+              })()}
             </div>
           )}
           {emptyStateSlot}

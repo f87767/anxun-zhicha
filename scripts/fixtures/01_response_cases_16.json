@@ -1,0 +1,1037 @@
+{
+  "schema": "swa-4.1-response-ux-cases-v1",
+  "note": "等价构造的 16 组 SWA-4.1 隔离演练与自动化测试响应状态（仅用于隔离测试与演练，不打入 live 构建，不代表真实法规结论或真实企业数据）。",
+  "cases": [
+    {
+      "id": "case-01-markdown-list",
+      "title": "场景甲：普通回答含表 A.1～A.8、加粗八项列表与括号说明",
+      "category": "markdown-prose",
+      "state": {
+        "tasks": [
+          { "id": "ux-case-01", "name": "特殊作业安全作业票清单说明", "updated": "2026-12-16T18:00:00+08:00" }
+        ],
+        "library": { "total": 42, "readable": 38 },
+        "task": {
+          "id": "ux-case-01",
+          "name": "特殊作业安全作业票清单说明",
+          "updated": "2026-12-16T18:00:00+08:00",
+          "context": { "kind": "query", "enterprise_id": null, "case_id": null, "item_id": null, "condition_version": null },
+          "rev": 2,
+          "busy": false,
+          "progress": "",
+          "error": "",
+          "warnings": [],
+          "messages": [
+            {
+              "role": "user",
+              "text": "危险化学品企业特殊作业安全作业票有哪些类型？",
+              "refs": [],
+              "time": "2026-12-16T18:00:00+08:00",
+              "client_turn_id": "10000000-0000-4000-8000-000000000001"
+            },
+            {
+              "role": "assistant",
+              "text": "### 特殊作业安全作业票清单\n\n根据已核对资料中的 **表 A.1～A.8**，演练示例涵盖以下八类常见特殊作业票证 [E1]：\n- **动火安全作业票**（分特级、一级、二级动火，须附气体分析记录）\n- **受限空间安全作业票**（作业前 30 min 内检测氧含量 19.5%～21% 及有毒有害气体）\n- **盲板抽堵安全作业票**（须附盲板位置图并统一编号，压力降至常压）\n- **高处安全作业票**（坠落高度基准面 2 m 及以上，区分 Ⅰ～Ⅳ 级）\n- **吊装安全作业票**（按起吊重物质量区分一、二、三级，大雪/大雾及 6 级以上大风停止室外作业）\n- **临时用电安全作业票**（须执行“一机一闸一保护”，安装漏电保护器）\n- **动土安全作业票**（深度超过 0.5 m 或涉及地下管线区域，作业前核对地下管网图）\n- **断路安全作业票**（须设置明显交通警示标志并确保消防通道替代路线畅通）\n\n上述清单按 **表 A.1～A.8** 原顺序排列；具体审批权限与有效期需结合企业现行制度及对应标准条文 5.1、5.1.2 进一步核对。",
+              "refs": ["E1"],
+              "time": "2026-12-16T18:00:02+08:00",
+              "client_turn_id": "10000000-0000-4000-8000-000000000001",
+              "result": { "kind": "answer", "warnings": [] }
+            }
+          ],
+          "refs": [
+            {
+              "ref": "E1",
+              "title": "虚构危险化学品特殊作业管理指引",
+              "category": "演练材料",
+              "version": "2022 演练版",
+              "location": "附录 A 表 A.1～A.8 · 副本行 420",
+              "quote": "附录 A（规范性）安全作业票样式：表 A.1 动火安全作业票至表 A.8 断路安全作业票。",
+              "valid": true,
+              "grade": "full"
+            }
+          ],
+          "draft": { "facts": "", "origin": "", "location": "", "division": "", "pending": "", "next": "", "notes": "" },
+          "confirmed": [],
+          "proposals": {},
+          "attachments": [],
+          "versions": [],
+          "exports": []
+        }
+      }
+    },
+    {
+      "id": "case-02-omitted-directory",
+      "title": "场景乙：目录回答仅剩附录且含 12 条连续行号核验省略提示",
+      "category": "omission-directory",
+      "state": {
+        "tasks": [
+          { "id": "ux-case-02", "name": "查询演练规范完整目录", "updated": "2026-12-16T18:01:00+08:00" }
+        ],
+        "library": { "total": 42, "readable": 38 },
+        "task": {
+          "id": "ux-case-02",
+          "name": "查询演练规范完整目录",
+          "updated": "2026-12-16T18:01:00+08:00",
+          "context": { "kind": "query", "enterprise_id": null, "case_id": null, "item_id": null, "condition_version": null },
+          "rev": 2,
+          "busy": false,
+          "progress": "",
+          "error": "",
+          "warnings": [
+            "答复第 3 行的题名、版本、定位或量值无法核对，已略去相关内容，请复核来源卡。",
+            "答复第 4 行的题名、版本、定位或量值无法核对，已略去相关内容，请复核来源卡。",
+            "答复第 5 行的题名、版本、定位或量值无法核对，已略去相关内容，请复核来源卡。",
+            "答复第 6 行的题名、版本、定位或量值无法核对，已略去相关内容，请复核来源卡。",
+            "答复第 7 行的题名、版本、定位或量值无法核对，已略去相关内容，请复核来源卡。",
+            "答复第 8 行的题名、版本、定位或量值无法核对，已略去相关内容，请复核来源卡。",
+            "答复第 9 行的题名、版本、定位或量值无法核对，已略去相关内容，请复核来源卡。",
+            "答复第 10 行的题名、版本、定位或量值无法核对，已略去相关内容，请复核来源卡。",
+            "答复第 11 行的题名、版本、定位或量值无法核对，已略去相关内容，请复核来源卡。",
+            "答复第 12 行的题名、版本、定位或量值无法核对，已略去相关内容，请复核来源卡。",
+            "答复第 13 行的题名、版本、定位或量值无法核对，已略去相关内容，请复核来源卡。",
+            "答复第 14 行的题名、版本、定位或量值无法核对，已略去相关内容，请复核来源卡。"
+          ],
+          "messages": [
+            {
+              "role": "user",
+              "text": "请列出《虚构工贸安全管理规范》的完整章节目录。",
+              "refs": [],
+              "time": "2026-12-16T18:01:00+08:00",
+              "client_turn_id": "10000000-0000-4000-8000-000000000002"
+            },
+            {
+              "role": "assistant",
+              "text": "以下是《虚构工贸安全管理规范》的主要章节与完整目录 [E1]：\n\n### 附录\n- **附录 A**（规范性）作业票与现场检查表样式\n- **附录 B**（资料性）常见风险点位复核清单",
+              "refs": ["E1"],
+              "time": "2026-12-16T18:01:03+08:00",
+              "client_turn_id": "10000000-0000-4000-8000-000000000002",
+              "result": {
+                "kind": "answer",
+                "warnings": [
+                  "答复第 3 行的题名、版本、定位或量值无法核对，已略去相关内容，请复核来源卡。",
+                  "答复第 4 行的题名、版本、定位或量值无法核对，已略去相关内容，请复核来源卡。",
+                  "答复第 5 行的题名、版本、定位或量值无法核对，已略去相关内容，请复核来源卡。",
+                  "答复第 6 行的题名、版本、定位或量值无法核对，已略去相关内容，请复核来源卡。",
+                  "答复第 7 行的题名、版本、定位或量值无法核对，已略去相关内容，请复核来源卡。",
+                  "答复第 8 行的题名、版本、定位或量值无法核对，已略去相关内容，请复核来源卡。",
+                  "答复第 9 行的题名、版本、定位或量值无法核对，已略去相关内容，请复核来源卡。",
+                  "答复第 10 行的题名、版本、定位或量值无法核对，已略去相关内容，请复核来源卡。",
+                  "答复第 11 行的题名、版本、定位或量值无法核对，已略去相关内容，请复核来源卡。",
+                  "答复第 12 行的题名、版本、定位或量值无法核对，已略去相关内容，请复核来源卡。",
+                  "答复第 13 行的题名、版本、定位或量值无法核对，已略去相关内容，请复核来源卡。",
+                  "答复第 14 行的题名、版本、定位或量值无法核对，已略去相关内容，请复核来源卡。"
+                ]
+              }
+            }
+          ],
+          "refs": [
+            {
+              "ref": "E1",
+              "title": "虚构工贸安全管理规范",
+              "category": "演练材料",
+              "version": "2025 演练版",
+              "location": "附录 A–B · 副本行 880",
+              "quote": "附录 A（规范性）作业票与现场检查表样式；附录 B（资料性）常见风险点位复核清单。",
+              "valid": true,
+              "grade": "excerpt",
+              "restriction": "当前仅检索到附录节选，正文前序章节未在本次引用中返回。"
+            }
+          ],
+          "draft": { "facts": "", "origin": "", "location": "", "division": "", "pending": "", "next": "", "notes": "" },
+          "confirmed": [],
+          "proposals": {},
+          "attachments": [],
+          "versions": [],
+          "exports": []
+        }
+      }
+    },
+    {
+      "id": "case-03-omission-no-refs-mixed-causes",
+      "title": "无依据部分省略 + 旧文案兼容 + 授权/未知警告分流",
+      "category": "notice-separation",
+      "state": {
+        "tasks": [
+          { "id": "ux-case-03", "name": "混合提示分类与无依据处理", "updated": "2026-12-16T18:02:00+08:00" }
+        ],
+        "library": { "total": 42, "readable": 38 },
+        "task": {
+          "id": "ux-case-03",
+          "name": "混合提示分类与无依据处理",
+          "updated": "2026-12-16T18:02:00+08:00",
+          "context": { "kind": "inspection", "enterprise_id": "ent-demo-chem", "case_id": "CASE-C-03", "item_id": null, "condition_version": "v1" },
+          "rev": 2,
+          "busy": false,
+          "progress": "",
+          "error": "",
+          "warnings": ["历史任务级待核：需补充防爆区域等级划分图原件。"],
+          "messages": [
+            {
+              "role": "user",
+              "text": "请说明涂装车间电气防爆检查重点，并顺便帮我改写底稿与导出 Word。",
+              "refs": [],
+              "time": "2026-12-16T18:02:00+08:00",
+              "client_turn_id": "10000000-0000-4000-8000-000000000003"
+            },
+            {
+              "role": "assistant",
+              "text": "当前仅提供一般性排查方向：\n1. 核实作业区是否存在易燃易爆漆雾及爆炸危险区域划分结论。\n2. 查验现场灯具、开关、风机电机防爆合格证与安装密封状态。",
+              "refs": [],
+              "time": "2026-12-16T18:02:02+08:00",
+              "client_turn_id": "10000000-0000-4000-8000-000000000003",
+              "result": {
+                "kind": "answer",
+                "warnings": [
+                  "部分说法的来源编号、条号或量值无法核对，未展示，请核实原件。",
+                  "模型转录已省略，请以引用卡的原文为准。",
+                  "本轮未授权改稿",
+                  "本轮未授权生成文件",
+                  "自定义扩展提示：现场静电跨接测试周期需由电气专业复核。"
+                ]
+              }
+            }
+          ],
+          "refs": [],
+          "draft": { "facts": "", "origin": "", "location": "", "division": "", "pending": "", "next": "", "notes": "" },
+          "confirmed": [],
+          "proposals": {},
+          "attachments": [],
+          "versions": [],
+          "exports": []
+        }
+      }
+    },
+    {
+      "id": "case-04-quote-four-grades",
+      "title": "原文引用区分 full / excerpt / clue / unavailable(invalid)",
+      "category": "quote-grades",
+      "state": {
+        "tasks": [
+          { "id": "ux-case-04", "name": "四类证据等级核对", "updated": "2026-12-16T18:03:00+08:00" }
+        ],
+        "library": { "total": 42, "readable": 38 },
+        "task": {
+          "id": "ux-case-04",
+          "name": "四类证据等级核对",
+          "updated": "2026-12-16T18:03:00+08:00",
+          "context": { "kind": "query", "enterprise_id": null, "case_id": null, "item_id": null, "condition_version": null },
+          "rev": 2,
+          "busy": false,
+          "progress": "",
+          "error": "",
+          "warnings": [],
+          "messages": [
+            {
+              "role": "user",
+              "text": "请回读涉爆粉尘除尘系统清灰相关的原文与题录线索。",
+              "refs": [],
+              "time": "2026-12-16T18:03:00+08:00",
+              "client_turn_id": "10000000-0000-4000-8000-000000000004"
+            },
+            {
+              "role": "assistant",
+              "text": "已检索到 4 份不同完整度的关联材料：其中 [E1] 可完整回读，[E2] 仅为节选，[E3] 仅有题录线索，[E4] 因原附件被移除已失效。请结合具体等级分别核对。",
+              "refs": ["E1", "E2", "E3", "E4"],
+              "time": "2026-12-16T18:03:02+08:00",
+              "client_turn_id": "10000000-0000-4000-8000-000000000004",
+              "result": { "kind": "quote", "warnings": ["E4 对应附件已移除，不得再作为有效依据。"] }
+            }
+          ],
+          "refs": [
+            {
+              "ref": "E1",
+              "title": "虚构粉尘防爆安全规程",
+              "category": "演练材料",
+              "version": "2024 演练版",
+              "location": "第 7.2.4 条 · 副本行 188",
+              "quote": "7.2.4 干式除尘器应规范采用锁气卸灰装置，并建立每班清灰检查记录。",
+              "valid": true,
+              "grade": "full"
+            },
+            {
+              "ref": "E2",
+              "title": "虚构金属抛光车间检查指南",
+              "category": "演练材料",
+              "version": "V2.1 节选",
+              "location": "第三章 · 节选段 3",
+              "quote": "湿式除尘系统应监控液位与循环水流量，防止泥浆淤积。",
+              "valid": true,
+              "grade": "excerpt",
+              "restriction": "仅提供章节节选，未涵盖适用范围与例外条款。"
+            },
+            {
+              "ref": "E3",
+              "title": "虚构铝镁粉尘专项治理通报",
+              "category": "演练材料",
+              "version": "2023 题录",
+              "location": "目录索引 #19",
+              "quote": "",
+              "valid": true,
+              "grade": "clue",
+              "restriction": "本机仅登记题录信息，无正文可供核对。"
+            },
+            {
+              "ref": "E4",
+              "title": "旧版车间清扫制度.txt",
+              "category": "企业制度",
+              "version": "V1.0",
+              "location": "第 2 段",
+              "quote": "每班交接前清扫地面。",
+              "valid": false,
+              "grade": "unavailable",
+              "restriction": "原附件已移除，该引用已失效，禁止继续使用。"
+            }
+          ],
+          "draft": { "facts": "", "origin": "", "location": "", "division": "", "pending": "", "next": "", "notes": "" },
+          "confirmed": [],
+          "proposals": {},
+          "attachments": [],
+          "versions": [],
+          "exports": []
+        }
+      }
+    },
+    {
+      "id": "case-05-compare-valid",
+      "title": "同文件新旧版本可比对照（含节选提示）",
+      "category": "compare-valid",
+      "state": {
+        "tasks": [
+          { "id": "ux-case-05", "name": "对比虚构动火管理规定新旧版", "updated": "2026-12-16T18:04:00+08:00" }
+        ],
+        "library": { "total": 42, "readable": 38 },
+        "task": {
+          "id": "ux-case-05",
+          "name": "对比虚构动火管理规定新旧版",
+          "updated": "2026-12-16T18:04:00+08:00",
+          "context": { "kind": "query", "enterprise_id": null, "case_id": null, "item_id": null, "condition_version": null },
+          "rev": 2,
+          "busy": false,
+          "progress": "",
+          "error": "",
+          "warnings": [],
+          "messages": [
+            {
+              "role": "user",
+              "text": "对比《虚构危化动火管理规定》2022版与2026版关于气体分析时限的差异。",
+              "refs": [],
+              "time": "2026-12-16T18:04:00+08:00",
+              "client_turn_id": "10000000-0000-4000-8000-000000000005"
+            },
+            {
+              "role": "assistant",
+              "text": "本次仅就 **第 5.3 条（动火分析时限）** 对比两个版本 [E1][E2]：\n- **2022 演练版** [E1]：动火分析与动火作业间隔一般不超过 30 min。\n- **2026 演练版** [E2]：补充规定特级动火期间须全程连续监测，且作业中断超 30 min 须重新取样分析。\n\n其余章节未纳入本次比对。",
+              "refs": ["E1", "E2"],
+              "time": "2026-12-16T18:04:02+08:00",
+              "client_turn_id": "10000000-0000-4000-8000-000000000005",
+              "result": { "kind": "compare", "warnings": [] }
+            }
+          ],
+          "refs": [
+            {
+              "ref": "E1",
+              "title": "虚构危化动火管理规定",
+              "category": "演练材料",
+              "version": "2022 演练版",
+              "location": "第 5.3 条 · 副本行 94",
+              "quote": "5.3 动火分析与动火作业间隔一般不超过 30 min。",
+              "valid": true,
+              "grade": "full"
+            },
+            {
+              "ref": "E2",
+              "title": "虚构危化动火管理规定",
+              "category": "演练材料",
+              "version": "2026 演练版",
+              "location": "第 5.3 条 · 副本行 102",
+              "quote": "5.3 动火分析与动火作业间隔不超过 30 min；特级动火须全程连续监测，中断超 30 min 须重新取样分析。",
+              "valid": true,
+              "grade": "excerpt",
+              "restriction": "本版为修订条款节选，未比对全文其他条款。"
+            }
+          ],
+          "draft": { "facts": "", "origin": "", "location": "", "division": "", "pending": "", "next": "", "notes": "" },
+          "confirmed": [],
+          "proposals": {},
+          "attachments": [],
+          "versions": [],
+          "exports": []
+        }
+      }
+    },
+    {
+      "id": "case-06-compare-incomparable",
+      "title": "不可比材料（不同文件）拒绝冒充同事项版本对比",
+      "category": "compare-incomparable",
+      "state": {
+        "tasks": [
+          { "id": "ux-case-06", "name": "跨文件对比保护演练", "updated": "2026-12-16T18:05:00+08:00" }
+        ],
+        "library": { "total": 42, "readable": 38 },
+        "task": {
+          "id": "ux-case-06",
+          "name": "跨文件对比保护演练",
+          "updated": "2026-12-16T18:05:00+08:00",
+          "context": { "kind": "query", "enterprise_id": null, "case_id": null, "item_id": null, "condition_version": null },
+          "rev": 2,
+          "busy": false,
+          "progress": "",
+          "error": "",
+          "warnings": [],
+          "messages": [
+            {
+              "role": "user",
+              "text": "请比对煤矿通防要求和工贸粉尘指引是否属于新旧版本替换。",
+              "refs": [],
+              "time": "2026-12-16T18:05:00+08:00",
+              "client_turn_id": "10000000-0000-4000-8000-000000000006"
+            },
+            {
+              "role": "assistant",
+              "text": "检索到的 [E1] 与 [E2] 属于不同行业的两份独立文件，不能作为同一文件的新旧版本差异对照。",
+              "refs": ["E1", "E2"],
+              "time": "2026-12-16T18:05:02+08:00",
+              "client_turn_id": "10000000-0000-4000-8000-000000000006",
+              "result": { "kind": "compare", "warnings": ["两份材料分属不同文件，不构成同文件新旧版本比对。"] }
+            }
+          ],
+          "refs": [
+            {
+              "ref": "E1",
+              "title": "虚构井工煤矿通防规定",
+              "category": "演练材料",
+              "version": "2024版",
+              "location": "第十二条",
+              "quote": "井工煤矿须建立主通风机在线监测。",
+              "valid": true,
+              "grade": "full"
+            },
+            {
+              "ref": "E2",
+              "title": "虚构工贸粉尘作业指引",
+              "category": "演练材料",
+              "version": "2025版",
+              "location": "第六条",
+              "quote": "金属抛光车间应独立设置防爆除尘系统。",
+              "valid": true,
+              "grade": "full"
+            }
+          ],
+          "draft": { "facts": "", "origin": "", "location": "", "division": "", "pending": "", "next": "", "notes": "" },
+          "confirmed": [],
+          "proposals": {},
+          "attachments": [],
+          "versions": [],
+          "exports": []
+        }
+      }
+    },
+    {
+      "id": "case-07-clarify",
+      "title": "clarify 明确版本或行业范围引导追问",
+      "category": "clarify",
+      "state": {
+        "tasks": [
+          { "id": "ux-case-07", "name": "燃气管道间距范围澄清", "updated": "2026-12-16T18:06:00+08:00" }
+        ],
+        "library": { "total": 42, "readable": 38 },
+        "task": {
+          "id": "ux-case-07",
+          "name": "燃气管道间距范围澄清",
+          "updated": "2026-12-16T18:06:00+08:00",
+          "context": { "kind": "query", "enterprise_id": null, "case_id": null, "item_id": null, "condition_version": null },
+          "rev": 2,
+          "busy": false,
+          "progress": "",
+          "error": "",
+          "warnings": [],
+          "messages": [
+            {
+              "role": "user",
+              "text": "厂区燃气管道安全距离按哪条执行？",
+              "refs": [],
+              "time": "2026-12-16T18:06:00+08:00",
+              "client_turn_id": "10000000-0000-4000-8000-000000000007"
+            },
+            {
+              "role": "assistant",
+              "text": "厂区工业燃气与城镇公共燃气适用不同标准，当前问题未明确管道类型与适用版本。请选择需要继续核对的方向：",
+              "refs": [],
+              "time": "2026-12-16T18:06:02+08:00",
+              "client_turn_id": "10000000-0000-4000-8000-000000000007",
+              "result": {
+                "kind": "clarify",
+                "warnings": [],
+                "options": [
+                  { "label": "城镇商业餐饮燃气软管", "question": "请查城镇餐饮场所燃气软管与切断阀检查要求。" },
+                  { "label": "工业企业厂区架空燃气管道", "question": "请查工业企业厂区架空燃气管道安全间距要求。" },
+                  { "label": "液化石油气瓶组间", "question": "请查液化石油气瓶组间通风与防火间距要求。" }
+                ]
+              }
+            }
+          ],
+          "refs": [],
+          "draft": { "facts": "", "origin": "", "location": "", "division": "", "pending": "", "next": "", "notes": "" },
+          "confirmed": [],
+          "proposals": {},
+          "attachments": [],
+          "versions": [],
+          "exports": []
+        }
+      }
+    },
+    {
+      "id": "case-08-missing-variants",
+      "title": "missing 四种原因区分（题录/缺版本/权限/信息不足保守文案）",
+      "category": "missing-variants",
+      "state": {
+        "tasks": [
+          { "id": "ux-case-08", "name": "四类资料缺失区分演练", "updated": "2026-12-16T18:07:00+08:00" }
+        ],
+        "library": { "total": 42, "readable": 38 },
+        "task": {
+          "id": "ux-case-08",
+          "name": "四类资料缺失区分演练",
+          "updated": "2026-12-16T18:07:00+08:00",
+          "context": { "kind": "query", "enterprise_id": null, "case_id": null, "item_id": null, "condition_version": null },
+          "rev": 5,
+          "busy": false,
+          "progress": "",
+          "error": "",
+          "warnings": [],
+          "messages": [
+            {
+              "role": "user",
+              "text": "请查《虚构地方法规丙版》第八条原文。",
+              "refs": [],
+              "time": "2026-12-16T18:07:00+08:00",
+              "client_turn_id": "10000000-0000-4000-8000-000000000081"
+            },
+            {
+              "role": "assistant",
+              "text": "《虚构地方法规丙版》当前仅有题录登记，未收录正文副本，不能以其他版本替代回答。",
+              "refs": [],
+              "time": "2026-12-16T18:07:01+08:00",
+              "client_turn_id": "10000000-0000-4000-8000-000000000081",
+              "result": { "kind": "missing", "warnings": ["丙版仅有题录，不得以甲版顶替。"] }
+            },
+            {
+              "role": "user",
+              "text": "某矿 9 月产量 31.2 万吨，算重大事故隐患吗？",
+              "refs": [],
+              "time": "2026-12-16T18:07:10+08:00",
+              "client_turn_id": "10000000-0000-4000-8000-000000000082"
+            },
+            {
+              "role": "assistant",
+              "text": "尚缺核定年产能、矿井类型（井工/露天）及连续三个自然月的完整月度产量数据，当前无法作出是否构成重大事故隐患的判断。",
+              "refs": [],
+              "time": "2026-12-16T18:07:12+08:00",
+              "client_turn_id": "10000000-0000-4000-8000-000000000082",
+              "result": { "kind": "missing", "warnings": [] }
+            },
+            {
+              "role": "user",
+              "text": "请调取企业内部涉密工艺台账第 4 页。",
+              "refs": [],
+              "time": "2026-12-16T18:07:20+08:00",
+              "client_turn_id": "10000000-0000-4000-8000-000000000083"
+            },
+            {
+              "role": "assistant",
+              "text": "当前账号或任务范围无权限访问该企业内部受限台账，因此未能返回相关内容。",
+              "refs": [],
+              "time": "2026-12-16T18:07:21+08:00",
+              "client_turn_id": "10000000-0000-4000-8000-000000000083",
+              "result": { "kind": "missing", "warnings": [] }
+            }
+          ],
+          "refs": [],
+          "draft": { "facts": "", "origin": "", "location": "", "division": "", "pending": "", "next": "", "notes": "" },
+          "confirmed": [],
+          "proposals": {},
+          "attachments": [],
+          "versions": [],
+          "exports": []
+        }
+      }
+    },
+    {
+      "id": "case-09-draft-proposals",
+      "title": "核查底稿建议、已确认字段与假设边界区分",
+      "category": "draft-workflow",
+      "state": {
+        "tasks": [
+          { "id": "ux-case-09", "name": "星河仓储·东侧通道核查", "updated": "2026-12-16T18:08:00+08:00" }
+        ],
+        "library": { "total": 42, "readable": 38 },
+        "task": {
+          "id": "ux-case-09",
+          "name": "星河仓储·东侧通道核查",
+          "updated": "2026-12-16T18:08:00+08:00",
+          "context": { "kind": "inspection", "enterprise_id": "ent-xinghe-wh", "case_id": "CASE-WH-09", "item_id": "ITEM-01", "condition_version": "v1" },
+          "rev": 4,
+          "busy": false,
+          "progress": "",
+          "error": "",
+          "warnings": ["分工备忘录 V2.0 为未签字草案，区域边界图尚未提供。"],
+          "messages": [
+            {
+              "role": "user",
+              "text": "假设三号门也有同样堵塞，先别写入底稿。",
+              "refs": [],
+              "time": "2026-12-16T18:08:00+08:00",
+              "client_turn_id": "10000000-0000-4000-8000-000000000091"
+            },
+            {
+              "role": "assistant",
+              "text": "按**假设前提**讨论：若三号门亦存在堆积物，需现场实测净宽并核对疏散图；该假设未写入现场事实与底稿。",
+              "refs": [],
+              "time": "2026-12-16T18:08:01+08:00",
+              "client_turn_id": "10000000-0000-4000-8000-000000000091",
+              "result": { "kind": "answer", "warnings": ["本轮未授权改稿，假设情形未写入底稿。"] }
+            },
+            {
+              "role": "user",
+              "text": "按本次授权仅整理「双方分工」和「待核事项」建议。",
+              "refs": [],
+              "time": "2026-12-16T18:08:10+08:00",
+              "client_turn_id": "10000000-0000-4000-8000-000000000092"
+            },
+            {
+              "role": "assistant",
+              "text": "已按本轮授权生成「双方分工」与「待核事项」修改建议（未改动已人工确认的「位置与区域」）[E1]。请在底稿区核对原值与建议值后决定采纳或保留原值。",
+              "refs": ["E1"],
+              "time": "2026-12-16T18:08:12+08:00",
+              "client_turn_id": "10000000-0000-4000-8000-000000000092",
+              "result": { "kind": "draft", "warnings": ["分工备忘录 V2.0 为未签字草案，区域边界图尚未提供。"] }
+            }
+          ],
+          "refs": [
+            {
+              "ref": "E1",
+              "title": "02-联合巡查制度.txt",
+              "category": "企业制度",
+              "version": "V1.2",
+              "location": "第 4 项 · 附件段 5",
+              "quote": "第4项 现场边界不明确时，先核对双方签认的区域图，再明确具体事项的分工。",
+              "valid": true,
+              "grade": "excerpt"
+            }
+          ],
+          "draft": {
+            "facts": "二层东侧通道②号门旁堆放两箱包装材料。",
+            "origin": "企业内部月度巡查 XJ-09",
+            "location": "二层东侧通道②号门",
+            "division": "原分工待核",
+            "pending": "",
+            "next": "核对双方签认区域图",
+            "notes": ""
+          },
+          "confirmed": ["location", "facts"],
+          "proposals": {
+            "division": "建议先核对双方签认区域图后再确认出租方/承租方清理责任 [E1]。",
+            "pending": "1. 实测通道有效疏散净宽；2. 查验双方签认区域图及箱体归属。"
+          },
+          "attachments": [
+            { "id": "att-09-1", "name": "02-联合巡查制度.txt", "category": "企业制度", "status": "readable", "message": "已读取 5 段", "version": "V1.2", "count": 5 }
+          ],
+          "versions": [
+            { "number": 1, "label": "人工保存（location/facts）", "created": "2026-12-16T18:07:30+08:00" }
+          ],
+          "exports": []
+        }
+      }
+    },
+    {
+      "id": "case-10-exported-exact-vs-unverified",
+      "title": "Word 导出校验：exact=true 可下载 vs 编号不匹配拒绝宣称成功",
+      "category": "export-verification",
+      "state": {
+        "tasks": [
+          { "id": "ux-case-10", "name": "Word 导出校验演练", "updated": "2026-12-16T18:09:00+08:00" }
+        ],
+        "library": { "total": 42, "readable": 38 },
+        "task": {
+          "id": "ux-case-10",
+          "name": "Word 导出校验演练",
+          "updated": "2026-12-16T18:09:00+08:00",
+          "context": { "kind": "inspection", "enterprise_id": "ent-demo", "case_id": "CASE-10", "item_id": null, "condition_version": "v1" },
+          "rev": 5,
+          "busy": false,
+          "progress": "",
+          "error": "",
+          "warnings": [],
+          "messages": [
+            {
+              "role": "user",
+              "text": "请生成第 1 版核查草稿 Word。",
+              "refs": [],
+              "time": "2026-12-16T18:09:00+08:00",
+              "client_turn_id": "10000000-0000-4000-8000-000000000101"
+            },
+            {
+              "role": "assistant",
+              "text": "已按当前底稿生成 v1 版本 Word（演练界面状态，不含真实 DOCX 字节）。",
+              "refs": [],
+              "time": "2026-12-16T18:09:02+08:00",
+              "client_turn_id": "10000000-0000-4000-8000-000000000101",
+              "result": { "kind": "exported", "warnings": [], "export_number": 1 }
+            },
+            {
+              "role": "user",
+              "text": "再次导出但服务端返回了无法校验的编号。",
+              "refs": [],
+              "time": "2026-12-16T18:09:10+08:00",
+              "client_turn_id": "10000000-0000-4000-8000-000000000102"
+            },
+            {
+              "role": "assistant",
+              "text": "已尝试生成文件。",
+              "refs": [],
+              "time": "2026-12-16T18:09:11+08:00",
+              "client_turn_id": "10000000-0000-4000-8000-000000000102",
+              "result": { "kind": "exported", "warnings": [], "export_number": 99 }
+            }
+          ],
+          "refs": [],
+          "draft": { "facts": "现场记录已确认", "origin": "", "location": "一号库房", "division": "", "pending": "", "next": "", "notes": "" },
+          "confirmed": ["facts", "location"],
+          "proposals": {},
+          "attachments": [],
+          "versions": [],
+          "exports": [
+            { "number": 1, "filename": "星河核查草稿_v1.docx", "exact": true, "sha256": "e3b0c44298fc1c149afbf4c8996fb924" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "case-11-stopped-interrupted",
+      "title": "用户主动停止与半截片段中性提示",
+      "category": "stopped",
+      "state": {
+        "tasks": [
+          { "id": "ux-case-11", "name": "主动停止与半截片段保留", "updated": "2026-12-16T18:10:00+08:00" }
+        ],
+        "library": { "total": 42, "readable": 38 },
+        "task": {
+          "id": "ux-case-11",
+          "name": "主动停止与半截片段保留",
+          "updated": "2026-12-16T18:10:00+08:00",
+          "context": { "kind": "query", "enterprise_id": null, "case_id": null, "item_id": null, "condition_version": null },
+          "rev": 3,
+          "busy": false,
+          "progress": "",
+          "error": "",
+          "warnings": [],
+          "messages": [
+            {
+              "role": "user",
+              "text": "请详细梳理化工储罐区防雷防静电与呼吸阀检查要点。",
+              "refs": [],
+              "time": "2026-12-16T18:10:00+08:00",
+              "client_turn_id": "10000000-0000-4000-8000-000000000111"
+            },
+            {
+              "role": "assistant",
+              "text": "### 储罐区检查要点（已返回部分）\n1. **接地电阻检测**：核查最近一次防雷防静电检测报告及接地极外观。\n2. **法兰静电跨接**：查验金属法兰连接处",
+              "refs": [],
+              "time": "2026-12-16T18:10:04+08:00",
+              "client_turn_id": "10000000-0000-4000-8000-000000000111",
+              "interrupted": true,
+              "result": { "kind": "stopped", "warnings": [] }
+            }
+          ],
+          "refs": [],
+          "draft": { "facts": "", "origin": "", "location": "", "division": "", "pending": "", "next": "", "notes": "" },
+          "confirmed": [],
+          "proposals": {},
+          "attachments": [],
+          "versions": [],
+          "exports": []
+        }
+      }
+    },
+    {
+      "id": "case-12-failed-and-empty",
+      "title": "操作失败态与空文本结果绝不伪装完成",
+      "category": "failed-empty",
+      "state": {
+        "tasks": [
+          { "id": "ux-case-12", "name": "失败态与空响应保底演练", "updated": "2026-12-16T18:11:00+08:00" }
+        ],
+        "library": { "total": 42, "readable": 38 },
+        "task": {
+          "id": "ux-case-12",
+          "name": "失败态与空响应保底演练",
+          "updated": "2026-12-16T18:11:00+08:00",
+          "context": { "kind": "query", "enterprise_id": null, "case_id": null, "item_id": null, "condition_version": null },
+          "rev": 4,
+          "busy": false,
+          "progress": "",
+          "error": "本机推理服务在生成回答时超时中止，原提问与历史记录已保留。",
+          "warnings": [],
+          "messages": [
+            {
+              "role": "user",
+              "text": "请核对受限空间气体检测频次要求。",
+              "refs": [],
+              "time": "2026-12-16T18:11:00+08:00",
+              "client_turn_id": "10000000-0000-4000-8000-000000000121"
+            },
+            {
+              "role": "assistant",
+              "text": "本机模型响应超时，未能生成有效答复。",
+              "refs": [],
+              "time": "2026-12-16T18:11:05+08:00",
+              "client_turn_id": "10000000-0000-4000-8000-000000000121",
+              "result": { "kind": "failed", "warnings": [] }
+            },
+            {
+              "role": "user",
+              "text": "再查一次空内容异常响应测试。",
+              "refs": [],
+              "time": "2026-12-16T18:11:10+08:00",
+              "client_turn_id": "10000000-0000-4000-8000-000000000122"
+            },
+            {
+              "role": "assistant",
+              "text": "   ",
+              "refs": [],
+              "time": "2026-12-16T18:11:12+08:00",
+              "client_turn_id": "10000000-0000-4000-8000-000000000122",
+              "result": { "kind": "answer", "warnings": [] }
+            }
+          ],
+          "refs": [],
+          "draft": { "facts": "", "origin": "", "location": "", "division": "", "pending": "", "next": "", "notes": "" },
+          "confirmed": [],
+          "proposals": {},
+          "attachments": [],
+          "versions": [],
+          "exports": []
+        }
+      }
+    },
+    {
+      "id": "case-13-legacy-and-unknown",
+      "title": "历史无 result 旧消息与未知未来类型保守降级",
+      "category": "legacy-unknown",
+      "state": {
+        "tasks": [
+          { "id": "ux-case-13", "name": "历史记录与未知类型兼容", "updated": "2026-12-16T18:12:00+08:00" }
+        ],
+        "library": { "total": 42, "readable": 38 },
+        "task": {
+          "id": "ux-case-13",
+          "name": "历史记录与未知类型兼容",
+          "updated": "2026-12-16T18:12:00+08:00",
+          "context": { "kind": "query", "enterprise_id": null, "case_id": null, "item_id": null, "condition_version": null },
+          "rev": 3,
+          "busy": false,
+          "progress": "",
+          "error": "",
+          "warnings": [],
+          "messages": [
+            {
+              "role": "user",
+              "text": "历史旧版提问：灭火器配置间距一般看哪些指标？",
+              "refs": [],
+              "time": "2026-11-20T09:15:00+08:00",
+              "client_turn_id": "10000000-0000-4000-8000-000000000131"
+            },
+            {
+              "role": "assistant",
+              "text": "历史记录：**灭火器配置**主要关注火灾危险等级、最大保护距离与单具最小配置级别，具体数值请核对现行规范原件。",
+              "refs": [],
+              "time": "2026-11-20T09:15:03+08:00",
+              "client_turn_id": "10000000-0000-4000-8000-000000000131"
+            },
+            {
+              "role": "user",
+              "text": "测试未来后端新增结果类型时的兼容表现。",
+              "refs": [],
+              "time": "2026-12-16T18:12:00+08:00",
+              "client_turn_id": "10000000-0000-4000-8000-000000000132"
+            },
+            {
+              "role": "assistant",
+              "text": "这是后端未来扩展结果类型返回的说明正文，前端应安全展示文本并采用保守只读动作权限。",
+              "refs": [],
+              "time": "2026-12-16T18:12:02+08:00",
+              "client_turn_id": "10000000-0000-4000-8000-000000000132",
+              "result": { "kind": "future_checklist_v2", "warnings": ["未来扩展提示：请人工复核适用范围。"] }
+            }
+          ],
+          "refs": [],
+          "draft": { "facts": "", "origin": "", "location": "", "division": "", "pending": "", "next": "", "notes": "" },
+          "confirmed": [],
+          "proposals": {},
+          "attachments": [],
+          "versions": [],
+          "exports": []
+        }
+      }
+    },
+    {
+      "id": "case-14-100-warnings-stress",
+      "title": "100 条同类逐行核验提示折叠聚合与防挤出压力测试",
+      "category": "stress-100-warnings",
+      "state": {
+        "tasks": [
+          { "id": "ux-case-14", "name": "100 条提示聚合压测", "updated": "2026-12-16T18:13:00+08:00" }
+        ],
+        "library": { "total": 42, "readable": 38 },
+        "task": {
+          "id": "ux-case-14",
+          "name": "100 条提示聚合压测",
+          "updated": "2026-12-16T18:13:00+08:00",
+          "context": { "kind": "query", "enterprise_id": null, "case_id": null, "item_id": null, "condition_version": null },
+          "rev": 2,
+          "busy": false,
+          "progress": "",
+          "error": "",
+          "warnings": [],
+          "messages": [
+            {
+              "role": "user",
+              "text": "请汇总全本矿山安全检查细则全部条款。",
+              "refs": [],
+              "time": "2026-12-16T18:13:00+08:00",
+              "client_turn_id": "10000000-0000-4000-8000-000000000141"
+            },
+            {
+              "role": "assistant",
+              "text": "已保留经核对的重点摘要 [E1]：\n- **井下通风**：定期测风并保留测风台账。\n- **瓦斯防治**：落实监测监控系统调校与断电复电测试。",
+              "refs": ["E1"],
+              "time": "2026-12-16T18:13:05+08:00",
+              "client_turn_id": "10000000-0000-4000-8000-000000000141",
+              "result": {
+                "kind": "answer",
+                "warnings": "__GENERATE_100_LINE_WARNINGS__"
+              }
+            }
+          ],
+          "refs": [
+            {
+              "ref": "E1",
+              "title": "虚构矿山通风瓦斯检查细则",
+              "category": "演练材料",
+              "version": "2025版",
+              "location": "第二章 · 副本行 45",
+              "quote": "矿井应建立完整测风台账与瓦斯监测监控定期调校记录。",
+              "valid": true,
+              "grade": "full"
+            }
+          ],
+          "draft": { "facts": "", "origin": "", "location": "", "division": "", "pending": "", "next": "", "notes": "" },
+          "confirmed": [],
+          "proposals": {},
+          "attachments": [],
+          "versions": [],
+          "exports": []
+        }
+      }
+    },
+    {
+      "id": "case-15-regulations-tables-xss",
+      "title": "复杂 Markdown、跳号列表、表格横滚、长文件名与 XSS/假引用防护",
+      "category": "markdown-security-edge",
+      "state": {
+        "tasks": [
+          { "id": "ux-case-15", "name": "法规层级表格与安全转义压测", "updated": "2026-12-16T18:14:00+08:00" }
+        ],
+        "library": { "total": 42, "readable": 38 },
+        "task": {
+          "id": "ux-case-15",
+          "name": "法规层级表格与安全转义压测",
+          "updated": "2026-12-16T18:14:00+08:00",
+          "context": { "kind": "query", "enterprise_id": null, "case_id": null, "item_id": null, "condition_version": null },
+          "rev": 2,
+          "busy": false,
+          "progress": "",
+          "error": "",
+          "warnings": [],
+          "messages": [
+            {
+              "role": "user",
+              "text": "请测试中文标点、跳号条款、宽表格、长文件名与未闭合标记渲染。",
+              "refs": [],
+              "time": "2026-12-16T18:14:00+08:00",
+              "client_turn_id": "10000000-0000-4000-8000-000000000151"
+            },
+            {
+              "role": "assistant",
+              "text": "## 5.1 重点核查要求与数值边界\n依据 **《虚构安全规程》** **（一）** 与 **第十条**，需保护如下原始编号与参数 [E1]（模型自写假编号 [E99] 不应变成来源按钮）：\n1. **温度与占比**：工况范围 `-15℃～45℃`，产能超限阈值 `110%` 与季度 `30%`（见 5.1.2 与表 A.1）。\n3. **跳号条文保留**：此处原编号为 3，不应被自动改写为 2。\n   - 嵌套子项一：检查 `2026_Extremely_Long_Inspection_Attachment_Filename_For_Horizontal_Overflow_Test_V12_Final.pdf`\n   - 嵌套子项二：参考说明链接 https://example.invalid/safety/very/long/path/that/must/wrap/cleanly/on/390px/mobile\n5. **原始第五项**：未闭合标记保留字面 **待核实尾注\n\n| 序号 | 检查项目 | 适用条款 | 关键限值 | 核查资料 | 复核结论要求 |\n| --- | --- | --- | --- | --- | --- |\n| 1 | 通风监测 | 5.1.2 | ≥ 4 m³/min | 测风台账与传感器校验单 | 须附原始签字记录 |\n| 2 | 粉尘清理 | 表 A.1 | 积尘厚度 < 1 mm | 每班清扫记录与除尘台账 | 须现场复测并留痕 |\n\n> 引用提示：模型自行输出的引用块不代表原件已核实。\n\n```text\n超限判定公式示例: (m8 + m9 + m10) > capacity * 0.30\n```\n\n安全转义校验：<script>window.__xss=1</script> <img src=x onerror=alert(1)> [危险链接](javascript:alert(1))",
+              "refs": ["E1"],
+              "time": "2026-12-16T18:14:03+08:00",
+              "client_turn_id": "10000000-0000-4000-8000-000000000151",
+              "result": { "kind": "answer", "warnings": [] }
+            }
+          ],
+          "refs": [
+            {
+              "ref": "E1",
+              "title": "虚构安全规程",
+              "category": "演练材料",
+              "version": "2026版",
+              "location": "第 5.1.2 条 · 副本行 77",
+              "quote": "5.1.2 数值边界与工况参数以原始监测记录为准，不得估测。",
+              "valid": true,
+              "grade": "full"
+            }
+          ],
+          "draft": { "facts": "", "origin": "", "location": "", "division": "", "pending": "", "next": "", "notes": "" },
+          "confirmed": [],
+          "proposals": {},
+          "attachments": [],
+          "versions": [],
+          "exports": []
+        }
+      }
+    },
+    {
+      "id": "case-16-busy-and-partial-attachments",
+      "title": "运行中无阶段进度 + 多文件解析部分失败状态反馈",
+      "category": "busy-attachments",
+      "state": {
+        "tasks": [
+          { "id": "ux-case-16", "name": "多文件上传解析与处理中状态", "updated": "2026-12-16T18:15:00+08:00" }
+        ],
+        "library": { "total": 42, "readable": 38 },
+        "task": {
+          "id": "ux-case-16",
+          "name": "多文件上传解析与处理中状态",
+          "updated": "2026-12-16T18:15:00+08:00",
+          "context": { "kind": "inspection", "enterprise_id": "ent-demo-multi", "case_id": "CASE-16", "item_id": null, "condition_version": "v1" },
+          "rev": 3,
+          "busy": true,
+          "progress": "",
+          "error": "",
+          "warnings": [],
+          "messages": [
+            {
+              "role": "user",
+              "text": "请结合刚上传的三份材料梳理目前可核实事实与缺口。",
+              "refs": [],
+              "time": "2026-12-16T18:15:00+08:00",
+              "client_turn_id": "10000000-0000-4000-8000-000000000161"
+            }
+          ],
+          "refs": [],
+          "draft": { "facts": "", "origin": "", "location": "", "division": "", "pending": "", "next": "", "notes": "" },
+          "confirmed": [],
+          "proposals": {},
+          "attachments": [
+            { "id": "att-16-1", "name": "01-现场巡查记录.txt", "category": "现场记录", "status": "readable", "message": "已成功读取 4 段正文", "version": "V1.0", "count": 4 },
+            { "id": "att-16-2", "name": "02-扫描制度影印件.pdf", "category": "企业制度", "status": "partial", "message": "仅提取 1 段文字，其余页面为图片扫描件", "version": "V1.1", "count": 1 },
+            { "id": "att-16-3", "name": "03-损坏文件.docx", "category": "其他资料", "status": "failed", "message": "文件解析失败（格式异常），可单独移除或重新上传", "version": "V1.0", "count": 0 }
+          ],
+          "versions": [],
+          "exports": []
+        }
+      }
+    }
+  ]
+}

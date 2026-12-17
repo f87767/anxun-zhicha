@@ -35,6 +35,7 @@ import {
   type SwaTransport,
 } from '../services/swaClient';
 import type { FixtureFaultMode, SwaFixtureController } from '../dev/swaFixtureAdapter';
+import type { SwaOperationKind } from '../utils/errorRecovery';
 
 /**
  * Hardened Application-level SWA-4.1 Workspace Store (Pre-Integration Audit Fixes 01-08 + UI-RETURN 4 Regressions).
@@ -79,6 +80,9 @@ export interface SwaTaskError {
   status?: number;
   code?: string;
   isRevConflict?: boolean;
+  isNetworkOrTimeout?: boolean;
+  operation?: SwaOperationKind;
+  retryExportNumber?: number;
 }
 
 export interface SwaUnconfirmedTurnState {
@@ -95,6 +99,8 @@ export interface SwaConnectionStatus {
   phase: 'loading' | 'ready' | 'degraded' | 'offline';
   capabilities: Capabilities | null;
   errorMessage: string | null;
+  errorCode?: string;
+  errorStatus?: number;
 }
 
 export interface SwaTransferRefSnapshot {
@@ -225,6 +231,7 @@ interface SwaContextValue {
   exportingWord: boolean;
   savingDraft: boolean;
   pastingMaterial: boolean;
+  isLongWaitBusy: boolean;
   lastError: SwaTaskError | null;
   clearLastError: () => void;
 
@@ -390,6 +397,7 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const [stoppingTask, setStoppingTask] = useState(false);
   const [exportingWord, setExportingWord] = useState(false);
+  const [isLongWaitBusy, setIsLongWaitBusy] = useState(false);
 
   // Authoritative concurrency refs
   const activeTaskRef = useRef<Task | null>(null);
@@ -562,19 +570,35 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [activeTask, pasteDraftByTask]);
 
   const handleApiErrorForScope = useCallback(
-    (scopeKey: string, err: unknown): SwaClientError => {
+    (
+      scopeKey: string,
+      err: unknown,
+      operation: SwaOperationKind = 'general',
+      extra?: { retryExportNumber?: number },
+    ): SwaClientError => {
       if (err instanceof SwaClientError) {
+        const resolvedOp = err.operation || operation;
+        const isBusyConflict =
+          err.status === 409 &&
+          (err.code === 'TASK_BUSY' || /任务正忙|正在处理|busy/i.test(err.message));
         setTaskError(scopeKey, {
           message: err.message,
           status: err.status,
           code: err.code,
-          isRevConflict: err.status === 409 || err.code === 'REV_CONFLICT',
+          isRevConflict: (err.status === 409 && !isBusyConflict) || err.code === 'REV_CONFLICT',
+          isNetworkOrTimeout: err.isNetworkOrTimeout,
+          operation: resolvedOp,
+          retryExportNumber: extra?.retryExportNumber,
         });
         return err;
       }
       const msg = err instanceof Error ? err.message : String(err);
-      setTaskError(scopeKey, { message: msg });
-      return new SwaClientError(msg);
+      setTaskError(scopeKey, {
+        message: msg,
+        operation,
+        retryExportNumber: extra?.retryExportNumber,
+      });
+      return new SwaClientError(msg, { operation });
     },
     [setTaskError],
   );
@@ -796,7 +820,13 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const rawCaps = await tr.getCapabilities();
       const checked = validateCapabilitiesContract(rawCaps, isLiveBuild);
       if (!checked.ok) {
-        setConnection({ phase: 'offline', capabilities: null, errorMessage: checked.error });
+        setConnection({
+          phase: 'offline',
+          capabilities: null,
+          errorMessage: checked.error,
+          errorCode: checked.code,
+          errorStatus: 200,
+        });
         setRestoringUrlTask(false);
         return;
       }
@@ -807,6 +837,8 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         errorMessage: caps.local_ready
           ? null
           : '后端服务已连通，但本机模型尚未就绪（local_ready=false），发送问题可能返回 503。',
+        errorCode: caps.local_ready ? undefined : 'MODEL_NOT_READY',
+        errorStatus: undefined,
       });
 
       const st = await tr.getState(requestedTaskId);
@@ -823,6 +855,8 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         phase: 'offline',
         capabilities: null,
         errorMessage: e.message,
+        errorCode: e.code,
+        errorStatus: e.status,
       });
     } finally {
       setRestoringUrlTask(false);
@@ -833,6 +867,14 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!fixtureReady) return;
     void refreshCapabilitiesAndState();
   }, [fixtureReady, refreshCapabilitiesAndState]);
+
+  // Track genuine long wait (>15s continuous busy) without fabricating percentages or ETA
+  useEffect(() => {
+    setIsLongWaitBusy(false);
+    if (!activeTask?.busy) return;
+    const t = globalThis.setTimeout(() => setIsLongWaitBusy(true), 15000);
+    return () => globalThis.clearTimeout(t);
+  }, [activeTask?.id, activeTask?.busy]);
 
   // Single active poller while `activeTask?.busy === true`
   useEffect(() => {
@@ -861,6 +903,16 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ) {
           return;
         }
+        // Auto-clear recovered transient poll/connection error (Section 五.3)
+        setErrorByTask((prev) => {
+          const cur = prev[targetId];
+          if (cur && (cur.isNetworkOrTimeout || cur.status === 0 || cur.operation === 'refresh')) {
+            const next = { ...prev };
+            delete next[targetId];
+            return next;
+          }
+          return prev;
+        });
         applyServerState(st, {
           expectedSelectionSeq: capturedSeq,
           expectedTaskId: targetId,
@@ -870,7 +922,7 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       } catch (err) {
         if (!alive || selectionSeqRef.current !== capturedSeq) return;
-        handleApiErrorForScope(targetId, err);
+        handleApiErrorForScope(targetId, err, 'refresh');
         pollTimerRef.current = globalThis.setTimeout(tick, 1500);
       }
     };
@@ -949,7 +1001,7 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           desiredTaskIdRef.current = fallbackId;
           switchingToTaskIdRef.current = null;
           setSwitchingToTaskId(null);
-          handleApiErrorForScope(fallbackId || BLANK_COMPOSER_KEY, err);
+          handleApiErrorForScope(fallbackId || BLANK_COMPOSER_KEY, err, 'switch');
         }
       }
     },
@@ -1005,7 +1057,7 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return st.task;
       } catch (err) {
         if (mySeq === selectionSeqRef.current) {
-          handleApiErrorForScope(originErrorKey, err);
+          handleApiErrorForScope(originErrorKey, err, 'create');
         }
         return null;
       } finally {
@@ -1042,7 +1094,7 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       } catch (err) {
         if (capturedSeq === selectionSeqRef.current) {
-          handleApiErrorForScope(tid || BLANK_COMPOSER_KEY, err);
+          handleApiErrorForScope(tid || BLANK_COMPOSER_KEY, err, 'refresh');
         }
       }
     },
@@ -1092,7 +1144,7 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         );
       }
     } catch (err) {
-      handleApiErrorForScope(origTaskId, err);
+      handleApiErrorForScope(origTaskId, err, 'refresh');
       setUnconfirmedTurnsByTask((prev) =>
         prev[origTaskId] ? { ...prev, [origTaskId]: { ...prev[origTaskId], checking: false } } : prev,
       );
@@ -1278,7 +1330,7 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return true;
       } catch (err) {
         const errScope = targetTaskId || origScopeKey;
-        const e = handleApiErrorForScope(errScope, err);
+        const e = handleApiErrorForScope(errScope, err, 'ask');
 
         // Issue 03 FIX: Always reconcile against ORIGINAL `targetTaskId` — NEVER `activeTaskIdRef.current`!
         if (e.isNetworkOrTimeout && targetTaskId) {
@@ -1385,7 +1437,7 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         applyServerState(refreshed, { expectedSelectionSeq: capturedSeq, expectedTaskId: tid });
       }
     } catch (err) {
-      handleApiErrorForScope(tid, err);
+      handleApiErrorForScope(tid, err, 'stop');
     } finally {
       setStoppingTask(false);
     }
@@ -1399,7 +1451,7 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (task.id !== activeTaskIdRef.current || task.id !== desiredTaskIdRef.current) return false;
       const check = validateUploadBatch(params.files, task.attachments.length);
       if (!check.ok) {
-        setTaskError(task.id, { message: check.error, status: 400 });
+        setTaskError(task.id, { message: check.error, status: 400, operation: 'upload' });
         return false;
       }
       const tid = task.id;
@@ -1416,7 +1468,7 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         applyServerState(st, { expectedSelectionSeq: capturedSeq, expectedTaskId: tid });
         return true;
       } catch (err) {
-        handleApiErrorForScope(tid, err);
+        handleApiErrorForScope(tid, err, 'upload');
         return false;
       }
     },
@@ -1463,7 +1515,7 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const tid = task.id;
       if (inFlightPasteTasksRef.current[tid]) return false;
       if (!params.text.trim()) {
-        setTaskError(tid, { message: '粘贴内容不能为空。', status: 400 });
+        setTaskError(tid, { message: '粘贴内容不能为空。', status: 400, operation: 'paste' });
         return false;
       }
 
@@ -1492,7 +1544,7 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
         return true;
       } catch (err) {
-        handleApiErrorForScope(tid, err);
+        handleApiErrorForScope(tid, err, 'paste');
         return false;
       } finally {
         delete inFlightPasteTasksRef.current[tid];
@@ -1521,7 +1573,7 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
         return res;
       } catch (err) {
-        handleApiErrorForScope(tid, err);
+        handleApiErrorForScope(tid, err, 'parts');
         return null;
       }
     },
@@ -1546,7 +1598,7 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         applyServerState(st, { expectedSelectionSeq: capturedSeq, expectedTaskId: tid });
         return true;
       } catch (err) {
-        handleApiErrorForScope(tid, err);
+        handleApiErrorForScope(tid, err, 'remove');
         return false;
       }
     },
@@ -1651,7 +1703,7 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
         return true;
       } catch (err) {
-        handleApiErrorForScope(origTaskId, err);
+        handleApiErrorForScope(origTaskId, err, 'save');
         return false;
       } finally {
         delete inFlightSaveTasksRef.current[origTaskId];
@@ -1776,7 +1828,7 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         applyServerState(st, { expectedSelectionSeq: capturedSeq, expectedTaskId: tid });
         return true;
       } catch (err) {
-        handleApiErrorForScope(tid, err);
+        handleApiErrorForScope(tid, err, 'decide');
         return false;
       }
     },
@@ -1802,7 +1854,7 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         clearDirtyDraftForTaskId(tid);
         return true;
       } catch (err) {
-        handleApiErrorForScope(tid, err);
+        handleApiErrorForScope(tid, err, 'restore');
         return false;
       }
     },
@@ -1824,7 +1876,7 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       applyServerState(st, { expectedSelectionSeq: capturedSeq, expectedTaskId: tid });
       return true;
     } catch (err) {
-      const e = handleApiErrorForScope(tid, err);
+      const e = handleApiErrorForScope(tid, err, 'export');
       if (e.isNetworkOrTimeout && tid) {
         try {
           const recovered = await tr.getState(tid);
@@ -1852,7 +1904,7 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         triggerBrowserBlobDownload(res.blob, res.filename);
         return true;
       } catch (err) {
-        handleApiErrorForScope(tid, err);
+        handleApiErrorForScope(tid, err, 'download', { retryExportNumber: exportNumber });
         return false;
       }
     },
@@ -1994,6 +2046,7 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       exportingWord,
       savingDraft,
       pastingMaterial,
+      isLongWaitBusy,
       lastError,
       clearLastError,
       dirtyDraft,
@@ -2063,6 +2116,7 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       exportingWord,
       savingDraft,
       pastingMaterial,
+      isLongWaitBusy,
       lastError,
       clearLastError,
       dirtyDraft,

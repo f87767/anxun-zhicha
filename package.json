@@ -12,7 +12,8 @@
     "build:fixture": "tsc -b && vite build --mode fixture",
     "preview": "vite preview",
     "verify:rules": "node scripts/verify-business-rules.ts",
-    "verify:swa": "node scripts/verify-swa-client.ts"
+    "verify:swa": "node scripts/verify-swa-client.ts",
+    "verify:ux": "node scripts/verify-response-experience.ts"
   },
   "dependencies": {
     "lucide-react": "^0.511.0",

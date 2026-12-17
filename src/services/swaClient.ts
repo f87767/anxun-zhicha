@@ -17,6 +17,7 @@ import {
   type State,
   type Task,
 } from '../types/swaProtocol.ts';
+import type { SwaOperationKind } from '../utils/errorRecovery.ts';
 
 /**
  * Single same-origin SWA-4.1 client adapter.
@@ -32,16 +33,23 @@ export class SwaClientError extends Error {
   readonly status: number;
   readonly code?: string;
   readonly isNetworkOrTimeout: boolean;
+  readonly operation?: SwaOperationKind;
 
   constructor(
     message: string,
-    opts: { status?: number; code?: string; isNetworkOrTimeout?: boolean } = {},
+    opts: {
+      status?: number;
+      code?: string;
+      isNetworkOrTimeout?: boolean;
+      operation?: SwaOperationKind;
+    } = {},
   ) {
     super(message);
     this.name = 'SwaClientError';
     this.status = opts.status ?? 0;
     this.code = opts.code;
     this.isNetworkOrTimeout = Boolean(opts.isNetworkOrTimeout);
+    this.operation = opts.operation;
   }
 }
 
@@ -169,33 +177,47 @@ export function parseContentDispositionFilename(
 export function validateCapabilitiesContract(
   caps: unknown,
   requireLiveMode: boolean,
-): { ok: true; capabilities: Capabilities } | { ok: false; error: string } {
+): { ok: true; capabilities: Capabilities } | { ok: false; error: string; code: 'CONTRACT_MISMATCH' | 'MODE_MISMATCH' } {
   if (!caps || typeof caps !== 'object') {
-    return { ok: false, error: '服务端 capabilities 响应格式无效。' };
+    return { ok: false, error: '服务端 capabilities 响应格式无效。', code: 'CONTRACT_MISMATCH' };
   }
   const c = caps as Partial<Capabilities>;
   if (c.contract !== SWA_CONTRACT_VERSION) {
     return {
       ok: false,
       error: `接口契约版本不符：前端要求 ${SWA_CONTRACT_VERSION}，服务端返回 ${String(c.contract ?? '未知')}。`,
+      code: 'CONTRACT_MISMATCH',
     };
   }
   if (c.mode !== 'live' && c.mode !== 'fixture') {
-    return { ok: false, error: `服务端返回了未知运行模式：${String(c.mode)}。` };
+    return {
+      ok: false,
+      error: `服务端返回了未知运行模式：${String(c.mode)}。`,
+      code: 'MODE_MISMATCH',
+    };
   }
   if (requireLiveMode && c.mode !== 'live') {
     return {
       ok: false,
       error: `当前为真实生产构建，拒绝接入非 live 模式服务（服务端返回 mode=${c.mode}）。`,
+      code: 'MODE_MISMATCH',
     };
   }
   if (typeof c.local_ready !== 'boolean' || !c.features || typeof c.features !== 'object') {
-    return { ok: false, error: '服务端 capabilities 缺少 local_ready 或 features 开关字段。' };
+    return {
+      ok: false,
+      error: '服务端 capabilities 缺少 local_ready 或 features 开关字段。',
+      code: 'CONTRACT_MISMATCH',
+    };
   }
   const featKeys = ['attachments', 'draft', 'word', 'office', 'images'] as const;
   for (const k of featKeys) {
     if (typeof c.features[k] !== 'boolean') {
-      return { ok: false, error: `服务端 capabilities.features.${k} 缺失或非布尔值。` };
+      return {
+        ok: false,
+        error: `服务端 capabilities.features.${k} 缺失或非布尔值。`,
+        code: 'CONTRACT_MISMATCH',
+      };
     }
   }
   return { ok: true, capabilities: c as Capabilities };
@@ -325,19 +347,43 @@ export function createSwaHttpTransport(options: HttpTransportOptions = {}): SwaT
 
       if (!resp.ok) {
         const apiErr = (parsed && typeof parsed === 'object' ? parsed : {}) as Partial<ApiError>;
+        const looksLikeMissingApiRoute =
+          resp.status === 404 &&
+          (!parsed ||
+            !apiErr.code &&
+              (!apiErr.error || /Unknown API path|Cannot (?:GET|POST)|Not Found/i.test(apiErr.error)));
+        const inferredCode =
+          apiErr.code ||
+          (looksLikeMissingApiRoute
+            ? 'API_PATH_NOT_FOUND'
+            : resp.status === 404
+              ? 'NOT_FOUND'
+              : resp.status === 413
+                ? 'PAYLOAD_TOO_LARGE'
+                : resp.status === 429
+                  ? 'RATE_LIMITED'
+                  : undefined);
         const fallbackMsg =
           resp.status === 404
-            ? `后端接口不存在（HTTP 404：${path}），请确认已启动 SWA-4.1 服务。`
-            : resp.status === 403
-              ? '当前操作未获后端授权（HTTP 403）。'
-              : resp.status === 409
-                ? '稿件版本冲突或任务正忙（HTTP 409），请先刷新核对服务端最新状态。'
-                : resp.status === 503
-                  ? '本机模型或助手服务暂未就绪（HTTP 503）。'
-                  : `请求失败（HTTP ${resp.status}）`;
+            ? looksLikeMissingApiRoute
+              ? `后端接口不存在（HTTP 404：${path}），请确认已启动 SWA-4.1 服务。`
+              : '目标任务或资源在服务端不存在（HTTP 404）。'
+            : resp.status === 400
+              ? '请求参数或内容不符合要求（HTTP 400）。'
+              : resp.status === 403
+                ? '当前操作未获后端授权（HTTP 403）。'
+                : resp.status === 409
+                  ? '稿件版本冲突或任务正忙（HTTP 409），请先刷新核对服务端最新状态。'
+                  : resp.status === 413
+                    ? '上传文件体积超出限制（HTTP 413）。'
+                    : resp.status === 429
+                      ? '当前请求过于频繁，请稍后再试（HTTP 429）。'
+                      : resp.status === 503
+                        ? '本机模型或助手服务暂未就绪（HTTP 503）。'
+                        : `请求失败（HTTP ${resp.status}）`;
         throw new SwaClientError(apiErr.error || fallbackMsg, {
           status: resp.status,
-          code: apiErr.code,
+          code: inferredCode,
           isNetworkOrTimeout: false,
         });
       }
@@ -478,7 +524,11 @@ export function createSwaHttpTransport(options: HttpTransportOptions = {}): SwaT
           } catch {
             /* ignore parse error */
           }
-          throw new SwaClientError(errMsg, { status: resp.status, code: errCode });
+          throw new SwaClientError(errMsg, {
+            status: resp.status,
+            code: errCode,
+            operation: 'download',
+          });
         }
         const blob = await resp.blob();
         const filename = parseContentDispositionFilename(
@@ -493,7 +543,12 @@ export function createSwaHttpTransport(options: HttpTransportOptions = {}): SwaT
           isAbort
             ? '下载 Word 文件超时，请稍后重试。'
             : `下载 Word 文件失败：${err instanceof Error ? err.message : String(err)}`,
-          { isNetworkOrTimeout: true },
+          {
+            status: 0,
+            code: isAbort ? 'TIMEOUT' : 'NETWORK_ERROR',
+            isNetworkOrTimeout: true,
+            operation: 'download',
+          },
         );
       } finally {
         globalThis.clearTimeout(timer);

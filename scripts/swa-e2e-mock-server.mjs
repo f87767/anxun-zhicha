@@ -17,6 +17,42 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
 const DIST_DIR = path.join(REPO_ROOT, 'dist');
+const CASES_16_PATH = path.join(__dirname, 'fixtures', '01_response_cases_16.json');
+
+function load16Cases() {
+  try {
+    if (!fs.existsSync(CASES_16_PATH)) return [];
+    const raw = JSON.parse(fs.readFileSync(CASES_16_PATH, 'utf8'));
+    const list = Array.isArray(raw?.cases) ? raw.cases : [];
+    return list.map((item) => {
+      const copy = JSON.parse(JSON.stringify(item));
+      const msgs = copy?.state?.task?.messages || [];
+      for (const m of msgs) {
+        if (m?.result?.warnings === '__GENERATE_100_LINE_WARNINGS__') {
+          const generated = [];
+          for (let line = 3; line <= 98; line += 1) {
+            generated.push(
+              `答复第 ${line} 行的题名、版本、定位或量值无法核对，已略去相关内容，请复核来源卡。`,
+            );
+          }
+          // Add 4 intentional duplicates (total = 100 entries, 96 unique lines: 3..98)
+          generated.push(
+            '答复第 3 行的题名、版本、定位或量值无法核对，已略去相关内容，请复核来源卡。',
+            '答复第 10 行的题名、版本、定位或量值无法核对，已略去相关内容，请复核来源卡。',
+            '答复第 50 行的题名、版本、定位或量值无法核对，已略去相关内容，请复核来源卡。',
+            '答复第 98 行的题名、版本、定位或量值无法核对，已略去相关内容，请复核来源卡。',
+          );
+          m.result.warnings = generated;
+        }
+      }
+      return copy;
+    });
+  } catch {
+    return [];
+  }
+}
+
+const CASES_16 = load16Cases();
 
 const args = process.argv.slice(2);
 let PORT = 4176;
@@ -216,6 +252,11 @@ let store = {
     failSaveOnce409: false,
     delayAskMs: 0,
     delayPartsMs: 0,
+    capabilitiesOverride: null,
+    failAskNext: null,
+    failDownloadNext: null,
+    failUploadNext: null,
+    failExportNext: null,
   },
   requests: [],
   seqCounter: 0,
@@ -265,6 +306,11 @@ function resetScenario(name) {
       failSaveOnce409: false,
       delayAskMs: 0,
       delayPartsMs: 0,
+      capabilitiesOverride: null,
+      failAskNext: null,
+      failDownloadNext: null,
+      failUploadNext: null,
+      failExportNext: null,
     },
     requests: [],
     seqCounter: 0,
@@ -344,12 +390,103 @@ function resetScenario(name) {
     case 'reg_08_02_full':
       redirect = '/work/?entry=query';
       break;
+    case 'err_400_ask':
+      store.rules.failAskNext = { status: 400, code: 'INVALID_PARAM', error: '请求参数格式不合法（question 含无效控制字符）' };
+      redirect = '/work/?task=task-a-xinghe&entry=inspection';
+      break;
+    case 'err_403_ask':
+      store.rules.failAskNext = { status: 403, code: 'FORBIDDEN', error: '当前账号无权修改该核查底稿字段' };
+      redirect = '/work/?task=task-a-xinghe&entry=inspection';
+      break;
+    case 'err_404_res':
+      store.rules.failAskNext = { status: 404, code: 'TASK_NOT_FOUND', error: '目标核查任务已归档或不存在' };
+      redirect = '/work/?task=task-a-xinghe&entry=inspection';
+      break;
+    case 'err_409_busy':
+      store.rules.failAskNext = { status: 409, code: 'TASK_BUSY', error: '当前任务正忙，请等待处理完成或停止后再试' };
+      redirect = '/work/?task=task-a-xinghe&entry=inspection';
+      break;
+    case 'err_413_upload':
+      store.rules.failUploadNext = { status: 413, code: 'PAYLOAD_TOO_LARGE', error: '上传文件体积超出服务端限制（单件 ≤ 10 MiB）' };
+      redirect = '/work/?task=task-a-xinghe&entry=inspection';
+      break;
+    case 'err_429_ask':
+      store.rules.failAskNext = { status: 429, code: 'RATE_LIMITED', error: '当前请求过于频繁，请稍后再试' };
+      redirect = '/work/?task=task-a-xinghe&entry=inspection';
+      break;
+    case 'err_503_ask':
+      store.rules.failAskNext = { status: 503, code: 'MODEL_UNAVAILABLE', error: '本机推理服务暂时不可用（模型正在重新加载）' };
+      redirect = '/work/?task=task-a-xinghe&entry=inspection';
+      break;
+    case 'err_download_fail':
+      store.tasks['task-a-xinghe'].exports = [
+        { number: 1, filename: '星河核查草稿_v1.docx', exact: true, sha256: 'abc1234567890fedcba' },
+      ];
+      store.tasks['task-a-xinghe'].messages.push(
+        {
+          role: 'user',
+          text: '生成第 1 版 Word',
+          refs: [],
+          time: '2026-12-16T10:06:00+08:00',
+          client_turn_id: '00000000-0000-4000-8000-000000000777',
+        },
+        {
+          role: 'assistant',
+          text: '已生成 v1 版本 Word，请核对后下载。',
+          refs: [],
+          time: '2026-12-16T10:06:02+08:00',
+          client_turn_id: '00000000-0000-4000-8000-000000000777',
+          result: { kind: 'exported', warnings: [], export_number: 1 },
+        },
+      );
+      store.rules.failDownloadNext = { status: 503, code: 'FILE_IO_ERROR', error: '下载导出文件失败：临时存储读取超时，请重试下载（不会重新生成版本）' };
+      redirect = '/work/?task=task-a-xinghe&entry=inspection';
+      break;
+    case 'err_degraded':
+      store.rules.capabilitiesOverride = {
+        contract: 'SWA-4.1',
+        mode: 'live',
+        local_ready: false,
+        features: { attachments: true, draft: true, word: true, office: false, images: false },
+      };
+      redirect = '/work/?entry=query';
+      break;
+    case 'err_contract_mismatch':
+      store.rules.capabilitiesOverride = {
+        contract: 'SWA-3.0',
+        mode: 'live',
+        local_ready: true,
+        features: { attachments: true, draft: true, word: true, office: false, images: false },
+      };
+      redirect = '/work/?entry=query';
+      break;
     default:
       redirect = '/work/';
       break;
   }
   persistLog();
   return redirect;
+}
+
+function loadCaseSnapshot(caseId) {
+  const found = CASES_16.find((c) => c.id === caseId);
+  if (!found || !found.state?.task) return null;
+  const task = clone(found.state.task);
+  resetScenario(`case:${caseId}`);
+  store.tasks = {
+    [task.id]: task,
+    ...makeBaseTasks(),
+  };
+  store.taskOrder = [task.id, 'task-a-xinghe', 'task-b-antai', 'task-q-existing'];
+  if (Array.isArray(task.attachments)) {
+    for (const att of task.attachments) {
+      store.parts[`${task.id}:${att.id}`] = [
+        { part: '段落 1', text: `${att.name}（${att.version}）演示分段原文。` },
+      ];
+    }
+  }
+  persistLog();
+  return `/work/?task=${encodeURIComponent(task.id)}&entry=${encodeURIComponent(task.context?.kind || 'query')}`;
 }
 
 function makeState(taskId) {
@@ -430,6 +567,23 @@ const server = http.createServer(async (req, res) => {
   const pathname = parsedUrl.pathname;
 
   // ---- Control Endpoints ----
+  if (pathname.startsWith('/__ctrl/case/')) {
+    const caseId = decodeURIComponent(pathname.slice('/__ctrl/case/'.length));
+    const redirect = loadCaseSnapshot(caseId);
+    if (!redirect) {
+      sendJson(res, 404, { error: `Case not found: ${caseId}`, available: CASES_16.map((c) => c.id) });
+      return;
+    }
+    res.writeHead(302, { Location: redirect, 'Cache-Control': 'no-store' });
+    res.end();
+    return;
+  }
+
+  if (pathname === '/__ctrl/cases') {
+    sendJson(res, 200, { count: CASES_16.length, cases: CASES_16.map((c) => ({ id: c.id, title: c.title, category: c.category })) });
+    return;
+  }
+
   if (pathname.startsWith('/__ctrl/scenario/')) {
     const scenarioName = decodeURIComponent(pathname.slice('/__ctrl/scenario/'.length));
     const redirect = resetScenario(scenarioName);
@@ -472,7 +626,7 @@ const server = http.createServer(async (req, res) => {
     const xInsp = req.headers['x-inspection'] || '';
 
     if (apiPath === '/capabilities' && req.method === 'GET') {
-      const resp = {
+      const resp = store.rules.capabilitiesOverride || {
         contract: 'SWA-4.1',
         mode: 'live',
         local_ready: true,
@@ -569,6 +723,13 @@ const server = http.createServer(async (req, res) => {
       const body = await readJsonBody(req);
       if (store.rules.delayAskMs > 0) {
         await sleep(store.rules.delayAskMs);
+      }
+      if (store.rules.failAskNext) {
+        const f = store.rules.failAskNext;
+        store.rules.failAskNext = null;
+        recordReq({ method: 'POST', path: '/ask', xInspection: xInsp, body, status: f.status });
+        sendJson(res, f.status, { code: f.code, error: f.error });
+        return;
       }
       const task = store.tasks[body?.task];
       if (!task) {
@@ -884,6 +1045,109 @@ const server = http.createServer(async (req, res) => {
       task.rev += 1;
       recordReq({ method: 'POST', path: '/stop', xInspection: xInsp, body, status: 200 });
       sendJson(res, 200, makeState(task.id));
+      return;
+    }
+
+    if (apiPath === '/upload' && req.method === 'POST') {
+      // Drain body cleanly
+      await new Promise((resolve) => {
+        req.on('data', () => {});
+        req.on('end', resolve);
+      });
+      if (store.rules.failUploadNext) {
+        const f = store.rules.failUploadNext;
+        store.rules.failUploadNext = null;
+        recordReq({ method: 'POST', path: '/upload', xInspection: xInsp, status: f.status });
+        sendJson(res, f.status, { code: f.code, error: f.error });
+        return;
+      }
+      recordReq({ method: 'POST', path: '/upload', xInspection: xInsp, status: 200 });
+      sendJson(res, 200, makeState(store.taskOrder[0] || null));
+      return;
+    }
+
+    if (apiPath === '/remove' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      const task = store.tasks[body?.task];
+      if (!task) {
+        sendJson(res, 404, { code: 'NOT_FOUND', error: '任务不存在' });
+        return;
+      }
+      task.attachments = task.attachments.filter((a) => a.id !== body?.attachment);
+      task.rev += 1;
+      task.updated = nowIso();
+      recordReq({ method: 'POST', path: '/remove', xInspection: xInsp, body, status: 200 });
+      sendJson(res, 200, makeState(task.id));
+      return;
+    }
+
+    if (apiPath === '/restore' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      const task = store.tasks[body?.task];
+      if (!task) {
+        sendJson(res, 404, { code: 'NOT_FOUND', error: '任务不存在' });
+        return;
+      }
+      task.rev += 1;
+      task.updated = nowIso();
+      recordReq({ method: 'POST', path: '/restore', xInspection: xInsp, body, status: 200 });
+      sendJson(res, 200, makeState(task.id));
+      return;
+    }
+
+    if (apiPath === '/export' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      const task = store.tasks[body?.task];
+      if (!task) {
+        sendJson(res, 404, { code: 'NOT_FOUND', error: '任务不存在' });
+        return;
+      }
+      if (store.rules.failExportNext) {
+        const f = store.rules.failExportNext;
+        store.rules.failExportNext = null;
+        recordReq({ method: 'POST', path: '/export', xInspection: xInsp, body, status: f.status });
+        sendJson(res, f.status, { code: f.code, error: f.error });
+        return;
+      }
+      const nextNum = task.exports.length + 1;
+      task.exports.push({
+        number: nextNum,
+        filename: `${task.name}_v${nextNum}.docx`,
+        exact: true,
+        sha256: `mocksha256v${nextNum}`,
+      });
+      task.rev += 1;
+      task.updated = nowIso();
+      recordReq({ method: 'POST', path: '/export', xInspection: xInsp, body, status: 200 });
+      sendJson(res, 200, makeState(task.id));
+      return;
+    }
+
+    if (apiPath === '/file' && req.method === 'GET') {
+      const taskId = parsedUrl.searchParams.get('task') || '';
+      const num = Number(parsedUrl.searchParams.get('number') || 0);
+      if (store.rules.failDownloadNext) {
+        const f = store.rules.failDownloadNext;
+        store.rules.failDownloadNext = null;
+        recordReq({ method: 'GET', path: '/file', task: taskId, number: num, status: f.status });
+        sendJson(res, f.status, { code: f.code, error: f.error });
+        return;
+      }
+      const task = store.tasks[taskId];
+      const exp = task?.exports?.find((e) => e.number === num && e.exact);
+      if (!exp) {
+        recordReq({ method: 'GET', path: '/file', task: taskId, number: num, status: 404 });
+        sendJson(res, 404, { code: 'EXPORT_NOT_FOUND', error: '未找到对应版本的可下载文件' });
+        return;
+      }
+      recordReq({ method: 'GET', path: '/file', task: taskId, number: num, status: 200 });
+      const content = Buffer.from(`Mock DOCX placeholder for ${exp.filename} (test only)`, 'utf8');
+      res.writeHead(200, {
+        'Content-Type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(exp.filename)}`,
+        'Cache-Control': 'no-store',
+      });
+      res.end(content);
       return;
     }
 
