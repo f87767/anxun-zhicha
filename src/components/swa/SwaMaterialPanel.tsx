@@ -39,8 +39,9 @@ import {
 import { classifyMissingCause } from '../../utils/responsePresenter';
 import { classifyOperationError, type SwaOperationKind } from '../../utils/errorRecovery';
 import { formatRefLocation, resolveTurnEvidence } from '../../utils/evidenceLocation';
+import { MaterialReviewWorkspace } from './MaterialReviewWorkspace';
 
-export type MaterialTabKey = 'evidence' | 'draft' | 'attachments' | 'exports';
+export type MaterialTabKey = 'inventory' | 'evidence' | 'draft' | 'attachments' | 'exports';
 
 interface Props {
   activeTab: MaterialTabKey;
@@ -48,6 +49,8 @@ interface Props {
   entryKind: 'query' | 'inspection';
   /** Optional explicit callback to bring verified items into local V3 draft (explicit diff-reviewed only!) */
   onBackfillToLocalDraft?: () => void;
+  /** Optional callback to switch to another saved task ("也可以从上次工作继续") */
+  onSelectSavedTask?: (taskId: string) => void;
   /** Optional collapse button callback (shown in Legal Query split evidence view to return to wide conversation!) */
   onClosePanel?: () => void;
   /** Optional callback to open on-demand business assistant drawer on Hazard Inspection */
@@ -101,6 +104,7 @@ export const SwaMaterialPanel: React.FC<Props> = ({
   onTabChange,
   entryKind,
   onBackfillToLocalDraft,
+  onSelectSavedTask,
   onClosePanel,
   onOpenAssistant,
 }) => {
@@ -312,6 +316,11 @@ export const SwaMaterialPanel: React.FC<Props> = ({
 
   const tabs: { key: MaterialTabKey; label: string; count?: number; show: boolean }[] = [
     {
+      key: 'inventory',
+      label: '资料盘点',
+      show: isInspection,
+    },
+    {
       key: 'draft',
       label: '核查底稿',
       count: proposalFields.length > 0 ? proposalFields.length : undefined,
@@ -467,7 +476,17 @@ export const SwaMaterialPanel: React.FC<Props> = ({
         </div>
       )}
 
-      {/* Scrollable Main Content (extra bottom clearance on mobile so bottom assistant pill never blocks actions!) */}
+      {/* Section 02《资料协同排查》dedicated full-height business canvas when 'inventory' tab is active */}
+      {effectiveTab === 'inventory' ? (
+        <div className="flex-1 min-h-0 overflow-hidden">
+          <MaterialReviewWorkspace
+            onOpenDraftTab={() => onTabChange('draft')}
+            onOpenAssistant={onOpenAssistant}
+            onSelectSavedTask={onSelectSavedTask}
+          />
+        </div>
+      ) : (
+      /* Scrollable Main Content (extra bottom clearance on mobile so bottom assistant pill never blocks actions!) */
       <div className="flex-1 min-h-0 overflow-y-auto p-4 pb-24 lg:pb-6 space-y-4">
         {/* 02-transfer: Persistent Independent Read-Only Transfer Provenance Card */}
         {activeTransferProvenance && (
@@ -1633,6 +1652,7 @@ export const SwaMaterialPanel: React.FC<Props> = ({
           </div>
         )}
       </div>
+      )}
     </div>
   );
 };

@@ -51,6 +51,10 @@ import { SwaWorkspaceShell } from './SwaWorkspaceShell';
 import { RiskEmptyView } from './RiskEmptyView';
 import { PersonalTodoView } from './PersonalTodoView';
 import { describeSwaRuntime } from '../../utils/runtimeEnv';
+import {
+  isTaskMaterialReviewMode,
+  markTaskAsMaterialReview,
+} from '../../utils/materialReviewMode';
 
 const DEFAULT_RECENT_LIMIT = 6;
 
@@ -129,6 +133,7 @@ export const SwaAppShell: React.FC<Props> = ({
   const [showAllRecent, setShowAllRecent] = useState(false);
   const [connectionDrawerOpen, setConnectionDrawerOpen] = useState(false);
   const [creatingCardTitle, setCreatingCardTitle] = useState<string | null>(null);
+  const [materialReviewModeTick, setMaterialReviewModeTick] = useState<number>(0);
 
   const parsedRoute = useMemo(() => parseUrlRoute(urlSearch), [urlSearch]);
   const routeAccess = useMemo(
@@ -404,6 +409,10 @@ export const SwaAppShell: React.FC<Props> = ({
           initialComposerText: safeInitialText,
         });
         if (created) {
+          if (modeLabel === '资料协同排查') {
+            markTaskAsMaterialReview(entitlementScopeSig, created.id);
+            setMaterialReviewModeTick((n) => n + 1);
+          }
           setActiveView('hazard');
           setAssistantOpen(false);
           syncUrl('hazard', created.id, 'push');
@@ -1379,6 +1388,13 @@ export const SwaAppShell: React.FC<Props> = ({
           <div className="flex-1 min-h-0 overflow-hidden">
             <SwaWorkspaceShell
               entryKind={activeView === 'hazard' ? 'inspection' : 'query'}
+              preferredInspectionTab={
+                materialReviewModeTick >= 0 &&
+                activeTask &&
+                isTaskMaterialReviewMode(entitlementScopeSig, activeTask.id)
+                  ? 'inventory'
+                  : 'draft'
+              }
               boundContext={
                 activeView === 'hazard'
                   ? {
@@ -1391,6 +1407,7 @@ export const SwaAppShell: React.FC<Props> = ({
                   : undefined
               }
               onBackfillToLocalDraft={onBackfillToV3Draft}
+              onSelectSavedTask={handleSelectRecentTask}
               onSwitchToInspectionRoute={() => {
                 setActiveView('hazard');
                 syncUrl('hazard', activeTaskRef.current?.id ?? null, 'push');

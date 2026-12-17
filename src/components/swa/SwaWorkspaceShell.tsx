@@ -26,10 +26,14 @@ import {
 
 interface Props {
   entryKind: 'query' | 'inspection';
+  /** Optional Section 02 hint so 资料协同排查 tasks open directly into inventory view without guessing by title */
+  preferredInspectionTab?: 'inventory' | 'draft';
   /** Optional business context bound when creating a new inspection task */
   boundContext?: Context;
   /** Optional explicit callback to bring findings into local V3 draft (explicit user click only) */
   onBackfillToLocalDraft?: () => void;
+  /** Optional callback to switch to another saved task ("也可以从上次工作继续") */
+  onSelectSavedTask?: (taskId: string) => void;
   /** Optional explicit callback when transferring from Legal Query -> Hazard Inspection */
   onSwitchToInspectionRoute?: () => void;
   /** Optional callback to open a new inspection start screen on mobile "更多" menu */
@@ -85,8 +89,10 @@ const FAULT_OPTIONS: { key: FixtureFaultMode; label: string }[] =
  */
 export const SwaWorkspaceShell: React.FC<Props> = ({
   entryKind,
+  preferredInspectionTab = 'draft',
   boundContext,
   onBackfillToLocalDraft,
+  onSelectSavedTask,
   onSwitchToInspectionRoute,
   onRequestNewInspection,
   emptyStateSlot,
@@ -157,13 +163,27 @@ export const SwaWorkspaceShell: React.FC<Props> = ({
     if (activeTask.context.kind === 'query') {
       setMaterialTab('evidence');
       setNarrowLegalPane('chat');
+    } else if (preferredInspectionTab === 'inventory') {
+      setMaterialTab('inventory');
     } else {
       const hasProposals = Object.keys(activeTask.proposals || {}).length > 0;
       const defaultTab: MaterialTabKey =
         hasProposals || !activeTransferProvenance ? 'draft' : 'evidence';
       setMaterialTab(defaultTab);
     }
-  }, [activeTask, activeTransferProvenance]);
+  }, [activeTask, activeTransferProvenance, preferredInspectionTab]);
+
+  // If a newly created task is registered as Section 02 资料协同排查 right after creation, switch cleanly once
+  useEffect(() => {
+    if (
+      activeTask &&
+      activeTask.context.kind === 'inspection' &&
+      preferredInspectionTab === 'inventory' &&
+      !manualTabByTaskRef.current[activeTask.id]
+    ) {
+      setMaterialTab('inventory');
+    }
+  }, [activeTask, preferredInspectionTab]);
 
   // Auto-switch to draft ONLY on a fresh draft proposal turn if user hasn't manually pinned another tab
   const latestProposalKey = activeTask
@@ -793,6 +813,7 @@ export const SwaWorkspaceShell: React.FC<Props> = ({
                 onTabChange={handleManualTabChange}
                 entryKind={effectiveKind}
                 onBackfillToLocalDraft={onBackfillToLocalDraft}
+                onSelectSavedTask={onSelectSavedTask}
                 onClosePanel={
                   isQuerySplitEvidence
                     ? () => {

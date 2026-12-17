@@ -16,7 +16,8 @@
     "verify:ux": "node scripts/verify-response-experience.ts",
     "verify:proxy": "node scripts/verify-live-proxy.ts",
     "verify:evidence": "node scripts/verify-evidence-display.ts",
-    "verify:s01": "node scripts/verify-s01-shell.ts"
+    "verify:s01": "node scripts/verify-s01-shell.ts",
+    "verify:s02": "node scripts/verify-s02-material.ts"
   },
   "dependencies": {
     "lucide-react": "^0.511.0",
