@@ -33,6 +33,7 @@ import {
 } from '../../types/productShell';
 import {
   buildCanonicalUrl,
+  buildEntitlementScopeSignature,
   canAccessPersonalTodo,
   evaluateRouteAccess,
   getDefaultLandingView,
@@ -113,8 +114,10 @@ export const SwaAppShell: React.FC<Props> = ({
     assistantOpen,
     setAssistantOpen,
     selectTask,
+    cancelPendingTransitions,
     startBlankQuery,
     createNewTask,
+    mobileSheetHistory,
     requestGuardedAction,
   } = useSwa();
 
@@ -142,13 +145,15 @@ export const SwaAppShell: React.FC<Props> = ({
   activeViewRef.current = activeView;
   const activeTaskRef = useRef(activeTask);
   activeTaskRef.current = activeTask;
-  const assistantOpenRef = useRef(assistantOpen);
-  assistantOpenRef.current = assistantOpen;
 
   const isLegacyCompat = entitlements.source === 'legacy_compat';
   const enabledProducts = useMemo(() => getEnabledProducts(entitlements), [entitlements]);
   const showSwitcher = shouldShowProductSwitcher(entitlements);
   const canTodo = canAccessPersonalTodo(entitlements);
+  const entitlementScopeSig = buildEntitlementScopeSignature(entitlements);
+  const entitlementContextSig = `${entitlementScopeSig}::${entitlements.source}::${enabledProducts.join(',')}`;
+  const prevEntitlementContextSigRef = useRef<string>(entitlementContextSig);
+  const prevScopeSigRef = useRef<string>(entitlementScopeSig);
 
   const syncUrl = useCallback(
     (view: ShellViewKey, taskId: string | null, mode: 'push' | 'replace' = 'replace') => {
@@ -176,18 +181,42 @@ export const SwaAppShell: React.FC<Props> = ({
   // Sync activeView cleanly whenever entitlements or allowed route change (without ping-pong!)
   useEffect(() => {
     setProductSwitcherOpen(false);
+    const scopeChanged = prevScopeSigRef.current !== entitlementScopeSig;
+    const contextChanged = prevEntitlementContextSigRef.current !== entitlementContextSig;
+    prevScopeSigRef.current = entitlementScopeSig;
+    prevEntitlementContextSigRef.current = entitlementContextSig;
+
     if (routeAccess.state !== 'allowed') return;
 
-    // If an active SWA task is currently loaded and allowed, keep view aligned with its verified kind
+    // A01 FIX: Enterprise/user changed -> ALWAYS reset to new enterprise's default landing view & strip old ?task= from URL!
+    if (scopeChanged) {
+      const nextDefault = getDefaultLandingView(entitlements) || routeAccess.activeView;
+      setActiveView(nextDefault);
+      syncUrl(nextDefault, null, 'replace');
+      return;
+    }
+
+    // If an active SWA task is currently loaded and allowed under current enterprise & products, keep aligned
     if (activeTask) {
       const check = reconcileLoadedTaskWithEntitlement(entitlements, activeTask);
       if (check.allowed) {
         if (activeViewRef.current !== check.targetView) {
           setActiveView(check.targetView);
         }
-        syncUrl(check.targetView, activeTask.id, 'replace');
+        // Push when transitioning from a task-less start view into a task so Browser Back returns to the start view!
+        const navMode =
+          !parsedRoute.taskId && activeViewRef.current === check.targetView ? 'push' : 'replace';
+        syncUrl(check.targetView, activeTask.id, navMode);
         return;
       }
+    }
+
+    // A08 FIX: When switching product combinations / source mode with no active task, land cleanly on that combination's default view!
+    if (contextChanged) {
+      const nextDefault = getDefaultLandingView(entitlements) || routeAccess.activeView;
+      setActiveView(nextDefault);
+      syncUrl(nextDefault, null, 'replace');
+      return;
     }
 
     if (!isViewAllowed(entitlements, activeViewRef.current)) {
@@ -197,15 +226,26 @@ export const SwaAppShell: React.FC<Props> = ({
     } else if (parsedRoute.requestedView && parsedRoute.requestedView !== activeViewRef.current) {
       setActiveView(parsedRoute.requestedView);
     }
-  }, [activeTask, entitlements, parsedRoute.requestedView, routeAccess, syncUrl]);
+  }, [
+    activeTask,
+    entitlementContextSig,
+    entitlementScopeSig,
+    entitlements,
+    parsedRoute.requestedView,
+    routeAccess,
+    syncUrl,
+  ]);
 
-  // Browser Back / Forward (`popstate`) routed through the SAME unsaved-edit guard (01-D & E03 & E11!)
+  // SINGLE Authoritative Browser Back / Forward (`popstate`) listener (A01, A05, E03, E11!)
   useEffect(() => {
     const onPopState = () => {
-      // If mobile assistant bottom sheet was open, SwaWorkspaceShell's capture listener closes it first (E11)
-      if (assistantOpenRef.current) {
+      // A05 FIX: Only consume popstate for mobile bottom-sheet temporary history entries!
+      // On PC, assistant drawer NEVER pushes history and NEVER hijacks browser Back!
+      const sheetAction = mobileSheetHistory.handlePopState();
+      if (sheetAction === 'ignored' || sheetAction === 'closed_sheet') {
         return;
       }
+
       const nextSearch = getCurrentSearch();
       const targetParsed = parseUrlRoute(nextSearch);
       const targetAccess = evaluateRouteAccess(entitlements, targetParsed);
@@ -219,11 +259,16 @@ export const SwaAppShell: React.FC<Props> = ({
         async () => {
           setUrlSearch(nextSearch);
           clearUnauthorizedTaskError();
+          setAssistantOpen(false);
           if (targetAccess.state !== 'allowed') return;
           setActiveView(targetAccess.activeView);
           if (targetAccess.pendingTaskId) {
             await selectTask(targetAccess.pendingTaskId);
-          } else if (activeTaskRef.current) {
+            // A01 FIX: If target task was rejected (cross-enterprise 403/404 or unauthorized), strip stale ?task= from URL!
+            if (activeTaskRef.current?.id !== targetAccess.pendingTaskId) {
+              syncUrl(targetAccess.activeView, null, 'replace');
+            }
+          } else {
             await selectTask(null);
           }
         },
@@ -233,7 +278,15 @@ export const SwaAppShell: React.FC<Props> = ({
 
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, [clearUnauthorizedTaskError, entitlements, requestGuardedAction, selectTask, syncUrl]);
+  }, [
+    clearUnauthorizedTaskError,
+    entitlements,
+    mobileSheetHistory,
+    requestGuardedAction,
+    selectTask,
+    setAssistantOpen,
+    syncUrl,
+  ]);
 
   const handleNavigateView = useCallback(
     (nextView: ShellViewKey) => {
@@ -253,13 +306,19 @@ export const SwaAppShell: React.FC<Props> = ({
 
       requestGuardedAction(`切换到「${getViewDisplayName(nextView)}」`, () => {
         clearUnauthorizedTaskError();
+        mobileSheetHistory.clearWithoutPop();
         setAssistantOpen(false);
         setActiveView(nextView);
         const shouldKeepCurrentTask = Boolean(
           activeTask && nextSwaKind !== null && activeTask.context.kind === nextSwaKind,
         );
-        if (!shouldKeepCurrentTask && activeTask) {
-          void selectTask(null);
+        if (!shouldKeepCurrentTask) {
+          if (activeTask) {
+            void selectTask(null);
+          } else {
+            // A06 FIX: Bump selection sequence even when activeTask === null so slow blank /new cannot hijack!
+            cancelPendingTransitions();
+          }
         }
         syncUrl(nextView, shouldKeepCurrentTask ? activeTask!.id : null, 'push');
       });
@@ -267,8 +326,10 @@ export const SwaAppShell: React.FC<Props> = ({
     [
       activeTask,
       activeView,
+      cancelPendingTransitions,
       clearUnauthorizedTaskError,
       entitlements,
+      mobileSheetHistory,
       requestGuardedAction,
       selectTask,
       setAssistantOpen,

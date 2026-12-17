@@ -19,7 +19,10 @@ import { SwaMaterialPanel, type MaterialTabKey } from './SwaMaterialPanel';
 import { NoticeBanner } from './NoticeBanner';
 import { classifyOperationError } from '../../utils/errorRecovery';
 import { formatRefLocation, resolveTurnEvidence } from '../../utils/evidenceLocation';
-import { canShowCrossProductHazardDraft } from '../../utils/productRouting';
+import {
+  canShowCrossProductHazardDraft,
+  filterQualifiedLegalTransferRefs,
+} from '../../utils/productRouting';
 
 interface Props {
   entryKind: 'query' | 'inspection';
@@ -107,6 +110,7 @@ export const SwaWorkspaceShell: React.FC<Props> = ({
     startBlankQuery,
     createNewTask,
     refreshActiveTask,
+    mobileSheetHistory,
     recordTransferProvenance,
     pendingNavGuard,
     requestGuardedAction,
@@ -136,7 +140,6 @@ export const SwaWorkspaceShell: React.FC<Props> = ({
   const lastInitializedTaskIdRef = useRef<string | null>(null);
   const focusBeforeAssistantRef = useRef<HTMLElement | null>(null);
   const openAssistantBtnRef = useRef<HTMLButtonElement | null>(null);
-  const pushedMobileSheetHistoryRef = useRef<boolean>(false);
 
   const effectiveKind: 'query' | 'inspection' = activeTask ? activeTask.context.kind : entryKind;
   const hasActiveMessages = Boolean(activeTask && activeTask.messages.length > 0);
@@ -187,7 +190,7 @@ export const SwaWorkspaceShell: React.FC<Props> = ({
     setMaterialTab(tab);
   };
 
-  // Open / close on-demand business assistant preserving focus cleanly (01-C, E02, E11)
+  // Open / close on-demand business assistant preserving focus cleanly (A05, 01-C, E02, E11)
   const handleOpenAssistant = useCallback(() => {
     const activeEl = document.activeElement;
     if (activeEl instanceof HTMLElement && activeEl !== document.body) {
@@ -195,40 +198,17 @@ export const SwaWorkspaceShell: React.FC<Props> = ({
     } else {
       focusBeforeAssistantRef.current = openAssistantBtnRef.current;
     }
-    // On mobile viewports (<1024px), push a lightweight history marker so First Back closes sheet first!
-    if (typeof window !== 'undefined' && window.innerWidth < 1024 && !pushedMobileSheetHistoryRef.current) {
-      try {
-        window.history.pushState(
-          { ...(window.history.state || {}), swaAssistantSheet: true },
-          '',
-          window.location.href,
-        );
-        pushedMobileSheetHistoryRef.current = true;
-      } catch {
-        /* ignore history errors */
-      }
-    }
+    // A05 FIX: Push ONE lightweight history entry ONLY on mobile (<1024px); PC NEVER touches history!
+    mobileSheetHistory.pushIfMobile(activeTask?.id ?? null);
     setAssistantOpen(true);
-  }, [setAssistantOpen]);
+  }, [activeTask?.id, mobileSheetHistory, setAssistantOpen]);
 
   const handleCloseAssistant = useCallback(
     (fromPopstate = false) => {
       setAssistantOpen(false);
-      if (pushedMobileSheetHistoryRef.current) {
-        pushedMobileSheetHistoryRef.current = false;
-        if (!fromPopstate && typeof window !== 'undefined') {
-          // Cleanly replace current sheet marker without triggering extra navigation away
-          try {
-            const st = window.history.state;
-            if (st && st.swaAssistantSheet) {
-              const nextState = { ...st };
-              delete nextState.swaAssistantSheet;
-              window.history.replaceState(nextState, '', window.location.href);
-            }
-          } catch {
-            /* ignore */
-          }
-        }
+      // A05 FIX: On mobile manual close, cleanly pop the temporary sheet entry so history.length never bloats!
+      if (!fromPopstate) {
+        mobileSheetHistory.popOnManualClose();
       }
       requestAnimationFrame(() => {
         const prevEl = focusBeforeAssistantRef.current;
@@ -239,7 +219,7 @@ export const SwaWorkspaceShell: React.FC<Props> = ({
         }
       });
     },
-    [setAssistantOpen],
+    [mobileSheetHistory, setAssistantOpen],
   );
 
   // Close assistant drawer on ESC key
@@ -253,17 +233,6 @@ export const SwaWorkspaceShell: React.FC<Props> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [assistantOpen, handleCloseAssistant]);
-
-  // Mobile first-Back closes assistant bottom sheet cleanly before leaving the task (E11)
-  useEffect(() => {
-    const onPopState = () => {
-      if (assistantOpen) {
-        handleCloseAssistant(true);
-      }
-    };
-    window.addEventListener('popstate', onPopState, true);
-    return () => window.removeEventListener('popstate', onPopState, true);
   }, [assistantOpen, handleCloseAssistant]);
 
   // Desktop container-relative drag resize for Legal Query split evidence ONLY (30%–50%)
@@ -292,20 +261,22 @@ export const SwaWorkspaceShell: React.FC<Props> = ({
     const sourceTask = activeTask;
     // Defense-in-depth permission & valid-citation check at BOTH render and click time (Section 一 & 四)!
     const seenCodes = new Set<string>();
-    const validSourceRefs = (sourceMsg.refs || [])
-      .map((rawCode) => (rawCode || '').trim())
-      .filter((code) => {
-        if (!code || seenCodes.has(code)) return false;
-        seenCodes.add(code);
-        return true;
-      })
-      .map((code) => sourceTask?.refs.find((r) => r.ref === code))
-      .filter((r): r is NonNullable<typeof r> => Boolean(r));
+    const validSourceRefs = filterQualifiedLegalTransferRefs(
+      (sourceMsg.refs || [])
+        .map((rawCode) => (rawCode || '').trim())
+        .filter((code) => {
+          if (!code || seenCodes.has(code)) return false;
+          seenCodes.add(code);
+          return true;
+        })
+        .map((code) => sourceTask?.refs.find((r) => r.ref === code))
+        .filter((r): r is NonNullable<typeof r> => Boolean(r)),
+    );
 
     const allowed = canShowCrossProductHazardDraft({
       entitlements,
       currentView: effectiveKind === 'query' ? 'legal' : 'hazard',
-      hasValidRefs: validSourceRefs.some((r) => r.valid),
+      hasValidRefs: validSourceRefs.length > 0,
     });
     if (!allowed) return;
 
@@ -314,6 +285,7 @@ export const SwaWorkspaceShell: React.FC<Props> = ({
         (m) => m.role === 'user' && m.client_turn_id === sourceMsg.client_turn_id,
       );
       const sourceQuestion = matchedUserMsg?.text || sourceTask?.name || '';
+      // A07 FIX: Persist ONLY minimal authorized reference metadata (title, version, short location) — NEVER cache full quote prose!
       const sourceRefs = validSourceRefs.map((r) => {
         const loc = formatRefLocation(r);
         return {
@@ -322,7 +294,6 @@ export const SwaWorkspaceShell: React.FC<Props> = ({
           location: r.location,
           location_summary: loc.summary,
           location_count: loc.count,
-          quote: r.quote,
           grade: r.grade,
           validAtTransfer: r.valid,
         };
@@ -822,7 +793,14 @@ export const SwaWorkspaceShell: React.FC<Props> = ({
                 onTabChange={handleManualTabChange}
                 entryKind={effectiveKind}
                 onBackfillToLocalDraft={onBackfillToLocalDraft}
-                onClosePanel={isQuerySplitEvidence ? closeQueryEvidence : undefined}
+                onClosePanel={
+                  isQuerySplitEvidence
+                    ? () => {
+                        setNarrowLegalPane('chat');
+                        closeQueryEvidence();
+                      }
+                    : undefined
+                }
                 onOpenAssistant={isActiveInspection ? handleOpenAssistant : undefined}
               />
             </section>
@@ -871,7 +849,8 @@ export const SwaWorkspaceShell: React.FC<Props> = ({
               canCrossDraftToHazard={canCrossDraftToHazard}
               onInspectRef={() => {
                 setMaterialTab('evidence');
-                if (isQuerySplitEvidence) {
+                // A04 FIX: Switch mobile narrow pane to 'material' immediately on first click (even before queryEvidenceOpen flips!)
+                if (effectiveKind === 'query') {
                   setNarrowLegalPane('material');
                 }
                 if (isActiveInspection && typeof window !== 'undefined' && window.innerWidth < 1024) {
@@ -888,25 +867,6 @@ export const SwaWorkspaceShell: React.FC<Props> = ({
               onCloseDrawer={isActiveInspection ? () => handleCloseAssistant(false) : undefined}
             />
           </section>
-
-          {/* PC Right-Edge Floating "协办助手" Trigger (Default closed, NEVER covers bottom Save/Export!) */}
-          {isActiveInspection && !assistantOpen && (
-            <button
-              type="button"
-              data-testid="floating-assistant-btn"
-              onClick={handleOpenAssistant}
-              className="hidden lg:inline-flex items-center gap-1.5 fixed right-4 top-1/2 -translate-y-1/2 z-20 px-3 py-2.5 rounded-xl border border-[#F5D0C5] bg-white/95 hover:bg-[#FFF4F0] hover:border-[#DF5A2B] text-[#DF5A2B] text-[13px] font-semibold shadow-sm cursor-pointer transition-colors"
-              title="打开当前核查任务的协办助手"
-            >
-              <Sparkles className="w-4 h-4 shrink-0" />
-              <span>协办助手</span>
-              {pendingProposalCount > 0 && (
-                <span className="px-1.5 py-0.5 rounded-full bg-[#DF5A2B] text-white text-[11px] leading-none tabular-nums">
-                  {pendingProposalCount}
-                </span>
-              )}
-            </button>
-          )}
         </div>
       )}
 

@@ -42,6 +42,7 @@ import {
 } from '../../utils/responseCopy';
 import { classifyOperationError } from '../../utils/errorRecovery';
 import { formatRefLocation, resolveTurnEvidence } from '../../utils/evidenceLocation';
+import { filterQualifiedLegalTransferRefs } from '../../utils/productRouting';
 
 export type ConversationLayoutMode =
   | 'home-centered'
@@ -201,10 +202,10 @@ export const SwaConversationPane: React.FC<Props> = ({
     return firstValid?.ref || resolved.currentItems[0]?.ref || null;
   }, [activeTask, focusedTurnId]);
 
-  // Auto-collapse one-shot authorization drawer when switching tasks or entering unconfirmed lock
+  // Auto-collapse one-shot authorization drawer when switching tasks, entering unconfirmed lock, or losing write permission (A02)
   useEffect(() => {
     setShowAuthOptions(false);
-  }, [activeTask?.id, isSwitching, sendBlockedByUnconfirmed]);
+  }, [activeTask?.id, isSwitching, sendBlockedByUnconfirmed, canDraftAuth]);
 
   // Auto-grow the SINGLE textarea smoothly according to layoutMode & text length
   useEffect(() => {
@@ -846,7 +847,7 @@ export const SwaConversationPane: React.FC<Props> = ({
                 canCrossDraftToHazard &&
                 isQueryReadOnly &&
                 !isAssistantDrawer &&
-                pres.matchedRefs.some((r) => r.valid) && (
+                filterQualifiedLegalTransferRefs(pres.matchedRefs).length > 0 && (
                   <button
                     type="button"
                     data-testid="transfer-to-inspection-btn"
@@ -1247,9 +1248,9 @@ export const SwaConversationPane: React.FC<Props> = ({
               </button>
               <button
                 type="button"
-                disabled={isSwitching || activeTask.busy}
+                disabled={!entitlements.permissions.hazardWrite || isSwitching || activeTask.busy}
                 onClick={() => void decideProposals([])}
-                className="px-2.5 py-1 rounded-lg border border-[#E5E5E3] bg-white hover:bg-[#EFEFED] disabled:opacity-50 text-[12.5px] text-[#52525B] cursor-pointer"
+                className="px-2.5 py-1 rounded-lg border border-[#E5E5E3] bg-white hover:bg-[#EFEFED] disabled:opacity-50 disabled:cursor-not-allowed text-[12.5px] text-[#52525B] cursor-pointer"
               >
                 保留原值
               </button>

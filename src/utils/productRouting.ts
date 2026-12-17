@@ -1,4 +1,4 @@
-import type { Task } from '../types/swaProtocol.ts';
+import type { Ref, Task } from '../types/swaProtocol.ts';
 import {
   ORDERED_PRODUCTS,
   PRODUCT_META,
@@ -254,8 +254,8 @@ export function evaluateRouteAccess(
 }
 
 /**
- * Verifies a server-returned SWA task against current entitlements before displaying its content.
- * Prevents leaking unauthorized query/inspection titles, attachments, or refs!
+ * Verifies a server-returned SWA task against current entitlements AND enterprise boundary
+ * before displaying its content. Prevents leaking unauthorized product or cross-enterprise tasks (A01)!
  */
 export function reconcileLoadedTaskWithEntitlement(
   ent: ProductEntitlementSnapshot,
@@ -279,11 +279,60 @@ export function reconcileLoadedTaskWithEntitlement(
           : '该历史链接属于隐患核查任务，当前开通范围未包含「隐患排查治理」，已拦截访问。',
     };
   }
+  // A01 FIX: Strict enterprise ownership verification in formal entitled mode!
+  if (ent.source === 'entitled' && ent.enterpriseId) {
+    const taskOrg = task.context.enterprise_id;
+    if (task.context.kind === 'inspection') {
+      if (!taskOrg || taskOrg !== ent.enterpriseId) {
+        return {
+          allowed: false,
+          targetView,
+          reason: '该历史核查任务不属于当前企业范围，已拦截访问并保持企业数据隔离。',
+        };
+      }
+    } else if (taskOrg && taskOrg !== ent.enterpriseId) {
+      return {
+        allowed: false,
+        targetView,
+        reason: '该历史查询会话不属于当前企业范围，已拦截访问并保持企业数据隔离。',
+      };
+    }
+  }
   return {
     allowed: true,
     targetView,
     reason: null,
   };
+}
+
+const NON_REGULATION_ATTACHMENT_CATEGORIES = new Set([
+  '现场记录',
+  '企业制度',
+  '分工材料',
+  '其他资料',
+]);
+
+const DISQUALIFIED_LEGAL_TRANSFER_PATTERN =
+  /草案|征求意见稿|讨论稿|未签字|内部纪要|会议纪要|事故通报|典型案例|警示案例|企业内部/;
+
+/**
+ * A07 FIX: Strict qualification check for cross-product Legal -> Hazard transfer.
+ * ONLY verifiable regulation/standard/official-guidance citations with valid full/excerpt text qualify;
+ * task-uploaded attachments, drafts, cases, clues, or invalidated refs NEVER qualify!
+ */
+export function isQualifiedLegalTransferRef(ref: Ref): boolean {
+  if (!ref || !ref.valid) return false;
+  if (ref.grade !== 'full' && ref.grade !== 'excerpt') return false;
+  if (ref.source_id && ref.source_id.trim().length > 0) return false;
+  const cat = (ref.category || '').trim();
+  if (NON_REGULATION_ATTACHMENT_CATEGORIES.has(cat)) return false;
+  const combined = `${ref.title || ''} ${ref.version || ''} ${cat} ${ref.restriction || ''}`;
+  if (DISQUALIFIED_LEGAL_TRANSFER_PATTERN.test(combined)) return false;
+  return Boolean((ref.title || '').trim());
+}
+
+export function filterQualifiedLegalTransferRefs(refs: Ref[]): Ref[] {
+  return (refs || []).filter(isQualifiedLegalTransferRef);
 }
 
 /**

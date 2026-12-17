@@ -5,12 +5,15 @@ import { fileURLToPath } from 'node:url';
 import { createLegacyCompatEntitlements } from '../src/types/productShell.ts';
 import {
   buildCanonicalUrl,
+  buildEntitlementScopeSignature,
   buildScopedTransferKey,
   canAccessPersonalTodo,
   canShowCrossProductHazardDraft,
   evaluateRouteAccess,
+  filterQualifiedLegalTransferRefs,
   getDefaultLandingView,
   getEnabledProducts,
+  isQualifiedLegalTransferRef,
   isViewAllowed,
   parseUrlRoute,
   reconcileLoadedTaskWithEntitlement,
@@ -18,11 +21,12 @@ import {
   shouldShowProductSwitcher,
 } from '../src/utils/productRouting.ts';
 import { getS01FixturePreset } from '../src/dev/s01EntitlementPresets.ts';
+import { createSwaFixtureController } from '../src/dev/swaFixtureAdapter.ts';
 import {
   evaluatePendingTurnReconciliation,
   shouldApplySelectedTaskResponse,
 } from '../src/services/swaClient.ts';
-import type { Task } from '../src/types/swaProtocol.ts';
+import type { Ref, Task } from '../src/types/swaProtocol.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
@@ -210,19 +214,49 @@ test('E04 旧链接恢复、task/entry 冲突校正与未授权任务拦截', ()
   assert.equal(parseUrlRoute('?product=nonexistent').invalidViewParam, true);
   assert.equal(evaluateRouteAccess(legacy, parseUrlRoute('?product=nonexistent')).state, 'denied');
 
-  // Mismatched entry=query with inspection task on C06 -> allowed & auto-corrected to hazard
+  // Mismatched entry=query with inspection task belonging to SAME enterprise on C06 -> allowed & auto-corrected to hazard
   const c06 = getS01FixturePreset('C06');
-  const fakeInspTask = {
+  const fakeInspTaskSameOrg = {
     id: 'task-insp-1',
-    context: { kind: 'inspection', enterprise_id: null, case_id: null, item_id: null, condition_version: null },
+    context: {
+      kind: 'inspection',
+      enterprise_id: 'demo-org-alpha',
+      case_id: null,
+      item_id: null,
+      condition_version: null,
+    },
+  } as Pick<Task, 'id' | 'context'>;
+  const fakeInspTaskOtherOrg = {
+    id: 'task-insp-other',
+    context: {
+      kind: 'inspection',
+      enterprise_id: 'demo-org-beta',
+      case_id: null,
+      item_id: null,
+      condition_version: null,
+    },
+  } as Pick<Task, 'id' | 'context'>;
+  const fakeInspTaskNullOrg = {
+    id: 'task-insp-null',
+    context: {
+      kind: 'inspection',
+      enterprise_id: null,
+      case_id: null,
+      item_id: null,
+      condition_version: null,
+    },
   } as Pick<Task, 'id' | 'context'>;
   const fakeQueryTask = {
     id: 'task-q-1',
-    context: { kind: 'query', enterprise_id: null, case_id: null, item_id: null, condition_version: null },
+    context: { kind: 'query', enterprise_id: 'demo-org-alpha', case_id: null, item_id: null, condition_version: null },
   } as Pick<Task, 'id' | 'context'>;
 
-  const okCheck = reconcileLoadedTaskWithEntitlement(c06, fakeInspTask);
+  const okCheck = reconcileLoadedTaskWithEntitlement(c06, fakeInspTaskSameOrg);
   assert.deepEqual(okCheck, { allowed: true, targetView: 'hazard', reason: null });
+
+  // A01 FIX: Cross-enterprise or null-enterprise inspection task MUST be blocked in entitled mode!
+  assert.equal(reconcileLoadedTaskWithEntitlement(c06, fakeInspTaskOtherOrg).allowed, false);
+  assert.equal(reconcileLoadedTaskWithEntitlement(c06, fakeInspTaskNullOrg).allowed, false);
 
   // Query task opened under C02 (Hazard only) -> MUST be blocked!
   const c02 = getS01FixturePreset('C02');
@@ -309,7 +343,120 @@ test('01-C & 01-A 静态守卫: 业务主工作区已彻底移除视角翻转且
 
   const protoSrc = fs.readFileSync(path.join(REPO_ROOT, 'src', 'types', 'swaProtocol.ts'), 'utf8');
   assert.ok(protoSrc.includes("kind: 'query' | 'inspection';"), 'SWA-4.1 Context.kind 必须保持仅允许 query | inspection');
+
+  // A03 FIX: Ensure overlapping floating-assistant-btn is completely removed
+  const shellSrc = fs.readFileSync(path.join(REPO_ROOT, 'src', 'components', 'swa', 'SwaWorkspaceShell.tsx'), 'utf8');
+  assert.equal(shellSrc.includes('floating-assistant-btn'), false, '必须移除遮挡保存按钮的悬浮助手触发器');
 });
+
+// ---------------------------------------------------------------------------
+// 6. S01 Audit Fix Regressions (A01 Enterprise Store Isolation & A07 Transfer Qualification)
+// ---------------------------------------------------------------------------
+test('A07 跨产品转入条件收紧: 仅可核验法规/标准条文可转入，排除附件/草案/案例/线索/失效引用', () => {
+  const refs: Ref[] = [
+    {
+      ref: 'E1',
+      title: '中华人民共和国安全生产法',
+      category: '法律',
+      version: '2021修正',
+      location: '第四十二条',
+      quote: '第四十二条……',
+      valid: true,
+      grade: 'full',
+    },
+    {
+      ref: 'E2',
+      title: '01-巡查记录.txt',
+      category: '现场记录',
+      version: 'XJ-02',
+      location: '第1段',
+      quote: '现场记录',
+      valid: true,
+      grade: 'excerpt',
+      source_id: 'att-1',
+    },
+    {
+      ref: 'E3',
+      title: '修订后最新版',
+      category: '演练材料',
+      version: '征求意见稿',
+      location: '第2条',
+      quote: '草案内容',
+      valid: true,
+      grade: 'full',
+    },
+    {
+      ref: 'E4',
+      title: '某事故典型案例通报',
+      category: '案例',
+      version: '2026',
+      location: '第1页',
+      quote: '案例说明',
+      valid: true,
+      grade: 'excerpt',
+    },
+    {
+      ref: 'E5',
+      title: '虚构标准',
+      category: '标准',
+      version: '2026',
+      location: '线索',
+      quote: '线索',
+      valid: true,
+      grade: 'clue',
+    },
+    {
+      ref: 'E6',
+      title: '已失效条款',
+      category: '法规',
+      version: '2020',
+      location: '第1条',
+      quote: '失效',
+      valid: false,
+      grade: 'full',
+    },
+  ];
+  assert.equal(isQualifiedLegalTransferRef(refs[0]), true);
+  assert.equal(isQualifiedLegalTransferRef(refs[1]), false);
+  assert.equal(isQualifiedLegalTransferRef(refs[2]), false);
+  assert.equal(isQualifiedLegalTransferRef(refs[3]), false);
+  assert.equal(isQualifiedLegalTransferRef(refs[4]), false);
+  assert.equal(isQualifiedLegalTransferRef(refs[5]), false);
+  assert.deepEqual(
+    filterQualifiedLegalTransferRefs(refs).map((r) => r.ref),
+    ['E1'],
+  );
+});
+
+async function runAsyncAuditChecks() {
+  const ctrl = createSwaFixtureController({ persistInLocalStorage: false, simulatedDelayMs: 5 });
+  const entA = getS01FixturePreset('C02');
+  const entB = getS01FixturePreset('E01_enterprise_b');
+  ctrl.setScope(buildEntitlementScopeSignature(entA), entA.enterpriseId);
+  const createdA = await ctrl.transport.createTask({
+    name: '甲厂核查单',
+    context: { kind: 'inspection', enterprise_id: entA.enterpriseId, case_id: null, item_id: null, condition_version: null },
+  });
+  assert.ok(createdA.task?.id);
+  const alphaId = createdA.task!.id;
+  await ctrl.transport.saveDraft({ task: alphaId, rev: createdA.task!.rev, draft: { facts: 'TEST-S01-A' } });
+
+  // Switch to Enterprise B -> must see 0 Alpha tasks and reject Alpha task ID with 403!
+  ctrl.setScope(buildEntitlementScopeSignature(entB), entB.enterpriseId);
+  const listB = await ctrl.transport.getState(null);
+  assert.equal(listB.tasks.length, 0, '乙厂列表不得出现甲厂任务');
+  let got403 = false;
+  try {
+    await ctrl.transport.getState(alphaId);
+  } catch (err: any) {
+    got403 = err?.status === 403;
+  }
+  assert.equal(got403, true, '乙厂请求甲厂 taskId 必须返回 403');
+  passed += 1;
+  console.log('  [PASS] A01 演练适配器按企业与用户严格分仓，跨企业按 taskId 读取返回 403');
+}
+
+await runAsyncAuditChecks();
 
 console.log(`\n共通过 ${passed} 项第 01 节自动化回归校验。`);
 if (process.exitCode && process.exitCode !== 0) {

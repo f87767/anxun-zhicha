@@ -324,8 +324,21 @@ const FixtureInnerHost: React.FC<InnerHostProps> = ({
   );
 };
 
+function readInitialFixturePreset(): S01FixturePresetId {
+  try {
+    if (typeof window === 'undefined') return 'legacy';
+    const raw = new URLSearchParams(window.location.search).get('fixture_preset');
+    if (raw && S01_FIXTURE_PRESETS.some((p) => p.id === raw)) {
+      return raw as S01FixturePresetId;
+    }
+  } catch {
+    /* ignore */
+  }
+  return 'legacy';
+}
+
 const FixtureDevHost: React.FC<HostProps> = (props) => {
-  const [presetId, setPresetId] = useState<S01FixturePresetId>('legacy');
+  const [presetId, setPresetId] = useState<S01FixturePresetId>(() => readInitialFixturePreset());
   const entitlements = getS01FixturePreset(presetId);
 
   return (

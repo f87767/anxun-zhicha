@@ -47,6 +47,8 @@ interface FixtureInternalStore {
 
 export interface SwaFixtureController {
   transport: SwaTransport;
+  setScope(scopeKey: string, enterpriseId: string | null): void;
+  getScopeKey(): string;
   getFaultMode(): FixtureFaultMode;
   setFaultMode(mode: FixtureFaultMode): void;
   getSampleCaseIds(): string[];
@@ -598,33 +600,92 @@ export function createSwaFixtureController(opts?: {
   const delayMs = opts?.simulatedDelayMs ?? 120;
   const sampleTasks = buildTenSampleTasks();
   let faultMode: FixtureFaultMode = 'none';
+  let currentScopeKey = 'legacy_compat::default::anon';
+  let currentEnterpriseId: string | null = null;
   const pendingTimers = new Map<string, ReturnType<typeof globalThis.setTimeout>>();
+  const storesByScope = new Map<string, FixtureInternalStore>();
 
-  function loadStore(): FixtureInternalStore {
-    if (!persist) return createInitialFixtureStore();
-    try {
-      const raw = globalThis.localStorage.getItem(SWA_FIXTURE_STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as FixtureInternalStore;
-        if (parsed && parsed.tasks && Array.isArray(parsed.taskOrder)) {
-          return parsed;
-        }
-      }
-    } catch {
-      /* ignore corrupt fixture cache */
-    }
-    return createInitialFixtureStore();
+  function scopedStorageKey(scopeKey: string): string {
+    return `${SWA_FIXTURE_STORAGE_KEY}::${scopeKey}`;
   }
 
-  let store: FixtureInternalStore = loadStore();
+  function loadStoreForScope(scopeKey: string): FixtureInternalStore {
+    const cached = storesByScope.get(scopeKey);
+    if (cached) return cached;
+    if (persist) {
+      try {
+        const raw = globalThis.localStorage.getItem(scopedStorageKey(scopeKey));
+        if (raw) {
+          const parsed = JSON.parse(raw) as FixtureInternalStore;
+          if (parsed && parsed.tasks && Array.isArray(parsed.taskOrder)) {
+            storesByScope.set(scopeKey, parsed);
+            return parsed;
+          }
+        }
+        // Only migrate legacy unscoped cache into the default legacy_compat scope (NEVER into formal entitled enterprises!)
+        if (scopeKey === 'legacy_compat::default::anon') {
+          const legacyRaw = globalThis.localStorage.getItem(SWA_FIXTURE_STORAGE_KEY);
+          if (legacyRaw) {
+            const parsed = JSON.parse(legacyRaw) as FixtureInternalStore & { _scopeKey?: string };
+            if (
+              parsed &&
+              parsed.tasks &&
+              Array.isArray(parsed.taskOrder) &&
+              (!parsed._scopeKey || parsed._scopeKey === scopeKey)
+            ) {
+              storesByScope.set(scopeKey, parsed);
+              return parsed;
+            }
+          }
+        }
+      } catch {
+        /* ignore corrupt fixture cache */
+      }
+    }
+    const fresh = createInitialFixtureStore();
+    storesByScope.set(scopeKey, fresh);
+    return fresh;
+  }
 
-  function saveStore(): void {
+  let store: FixtureInternalStore = loadStoreForScope(currentScopeKey);
+
+  function saveStore(targetScopeKey = currentScopeKey, targetStore = store): void {
+    storesByScope.set(targetScopeKey, targetStore);
     if (!persist) return;
     try {
-      globalThis.localStorage.setItem(SWA_FIXTURE_STORAGE_KEY, JSON.stringify(store));
+      const serialized = JSON.stringify({ ...targetStore, _scopeKey: targetScopeKey });
+      globalThis.localStorage.setItem(scopedStorageKey(targetScopeKey), serialized);
+      // Mirror ONLY the active scope to SWA_FIXTURE_STORAGE_KEY so external checks & page reloads read ONLY active scope!
+      if (targetScopeKey === currentScopeKey) {
+        globalThis.localStorage.setItem(SWA_FIXTURE_STORAGE_KEY, serialized);
+      }
     } catch {
       /* ignore */
     }
+  }
+
+  function hasTaskInOtherScope(taskId: string): boolean {
+    for (const [k, s] of storesByScope.entries()) {
+      if (k !== currentScopeKey && s.tasks[taskId]) return true;
+    }
+    if (persist && typeof globalThis.localStorage !== 'undefined') {
+      try {
+        const prefix = `${SWA_FIXTURE_STORAGE_KEY}::`;
+        for (let i = 0; i < globalThis.localStorage.length; i += 1) {
+          const k = globalThis.localStorage.key(i);
+          if (!k || !k.startsWith(prefix)) continue;
+          if (k === scopedStorageKey(currentScopeKey)) continue;
+          const raw = globalThis.localStorage.getItem(k);
+          if (raw && raw.includes(`"${taskId}"`)) {
+            const parsed = JSON.parse(raw) as FixtureInternalStore;
+            if (parsed?.tasks?.[taskId]) return true;
+          }
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+    return false;
   }
 
   function makeState(taskId?: string | null): State {
@@ -1082,7 +1143,6 @@ export function createSwaFixtureController(opts?: {
     task.rev += 1;
     task.updated = ts;
     task.messages.push(assistantMsg);
-    saveStore();
   }
 
   const transport: SwaTransport = {
@@ -1108,6 +1168,18 @@ export function createSwaFixtureController(opts?: {
         faultMode = 'none';
         await new Promise((r) => globalThis.setTimeout(r, 1200));
       }
+      if (taskId && !store.tasks[taskId]) {
+        if (hasTaskInOtherScope(taskId)) {
+          throw new SwaClientError('该历史任务不属于当前企业或账号范围，已拦截访问。', {
+            status: 403,
+            code: 'FORBIDDEN',
+          });
+        }
+        throw new SwaClientError(`未找到任务 ${taskId} 或无权查看。`, {
+          status: 404,
+          code: 'NOT_FOUND',
+        });
+      }
       return makeState(taskId);
     },
 
@@ -1115,11 +1187,15 @@ export function createSwaFixtureController(opts?: {
       checkGlobalFault('new');
       const id = makeHexId();
       const ts = nowIso();
+      const ctx = clone(params.context);
+      if (currentEnterpriseId && !ctx.enterprise_id) {
+        ctx.enterprise_id = currentEnterpriseId;
+      }
       const task: Task = {
         id,
-        name: params.name.trim() || (params.context.kind === 'query' ? '新建咨询任务' : '新建核查任务'),
+        name: params.name.trim() || (ctx.kind === 'query' ? '新建咨询任务' : '新建核查任务'),
         updated: ts,
-        context: clone(params.context),
+        context: ctx,
         rev: 1,
         busy: false,
         progress: '',
@@ -1197,19 +1273,24 @@ export function createSwaFixtureController(opts?: {
       store.turnLedger[turnKey] = { askSignature: sig, stateAfter: clone(task) };
       saveStore();
 
+      // Bind completion timers to the exact owning scope so switching enterprise never leaks or corrupts!
+      const ownerScopeKey = currentScopeKey;
+      const ownerStore = store;
+      const timerKey = `${ownerScopeKey}::${task.id}`;
+
       // If faultMode === 'drop_ask_after_accept', server accepted the turn (rev+1, user msg stored, will finish),
       // then simulates dropped HTTP response so client MUST recover via GET state and reset one-shot auth!
       if (faultMode === 'drop_ask_after_accept') {
         faultMode = 'none';
         const timer = globalThis.setTimeout(() => {
-          pendingTimers.delete(task.id);
-          const liveTask = store.tasks[task.id];
+          pendingTimers.delete(timerKey);
+          const liveTask = ownerStore.tasks[task.id];
           if (!liveTask || !liveTask.busy) return;
           completeTurnInTask(liveTask, payload);
-          store.turnLedger[turnKey] = { askSignature: sig, stateAfter: clone(liveTask) };
-          saveStore();
+          ownerStore.turnLedger[turnKey] = { askSignature: sig, stateAfter: clone(liveTask) };
+          saveStore(ownerScopeKey, ownerStore);
         }, delayMs);
-        pendingTimers.set(task.id, timer);
+        pendingTimers.set(timerKey, timer);
         throw new SwaClientError('服务端已接收请求但响应连接中断（模拟 10-cut-check 丢响应）', {
           status: 0,
           code: 'NETWORK_ERROR',
@@ -1220,14 +1301,14 @@ export function createSwaFixtureController(opts?: {
       // If faultMode === 'busy_hold', keep task busy so UI can test polling + stop!
       if (faultMode !== 'busy_hold') {
         const timer = globalThis.setTimeout(() => {
-          pendingTimers.delete(task.id);
-          const liveTask = store.tasks[task.id];
+          pendingTimers.delete(timerKey);
+          const liveTask = ownerStore.tasks[task.id];
           if (!liveTask || !liveTask.busy) return;
           completeTurnInTask(liveTask, payload);
-          store.turnLedger[turnKey] = { askSignature: sig, stateAfter: clone(liveTask) };
-          saveStore();
+          ownerStore.turnLedger[turnKey] = { askSignature: sig, stateAfter: clone(liveTask) };
+          saveStore(ownerScopeKey, ownerStore);
         }, delayMs);
-        pendingTimers.set(task.id, timer);
+        pendingTimers.set(timerKey, timer);
       }
 
       return makeState(task.id);
@@ -1236,10 +1317,11 @@ export function createSwaFixtureController(opts?: {
     async stop(payload) {
       checkGlobalFault('stop');
       const task = requireTask(payload.task);
-      const tmr = pendingTimers.get(task.id);
+      const timerKey = `${currentScopeKey}::${task.id}`;
+      const tmr = pendingTimers.get(timerKey);
       if (tmr) {
         globalThis.clearTimeout(tmr);
-        pendingTimers.delete(task.id);
+        pendingTimers.delete(timerKey);
       }
       if (task.busy) {
         const lastUser = [...task.messages].reverse().find((m) => m.role === 'user');
@@ -1458,6 +1540,19 @@ export function createSwaFixtureController(opts?: {
 
   return {
     transport,
+    setScope(scopeKey: string, enterpriseId: string | null) {
+      const normalized = (scopeKey || 'legacy_compat::default::anon').trim();
+      currentEnterpriseId = enterpriseId ?? null;
+      if (normalized === currentScopeKey) {
+        saveStore();
+        return;
+      }
+      saveStore();
+      currentScopeKey = normalized;
+      store = loadStoreForScope(currentScopeKey);
+      saveStore();
+    },
+    getScopeKey: () => currentScopeKey,
     getFaultMode: () => faultMode,
     setFaultMode(mode: FixtureFaultMode) {
       faultMode = mode;
@@ -1467,6 +1562,9 @@ export function createSwaFixtureController(opts?: {
       const sample = sampleTasks[sampleId];
       if (!sample) throw new Error(`Unknown sample id: ${sampleId}`);
       const copy = clone(sample);
+      if (currentEnterpriseId) {
+        copy.context.enterprise_id = currentEnterpriseId;
+      }
       store.tasks[copy.id] = copy;
       store.taskOrder = [copy.id, ...store.taskOrder.filter((id) => id !== copy.id)];
       saveStore();
@@ -1491,7 +1589,24 @@ export function createSwaFixtureController(opts?: {
       for (const tmr of pendingTimers.values()) globalThis.clearTimeout(tmr);
       pendingTimers.clear();
       faultMode = 'none';
+      storesByScope.clear();
+      if (persist && typeof globalThis.localStorage !== 'undefined') {
+        try {
+          const prefix = `${SWA_FIXTURE_STORAGE_KEY}::`;
+          const toDelete: string[] = [];
+          for (let i = 0; i < globalThis.localStorage.length; i += 1) {
+            const k = globalThis.localStorage.key(i);
+            if (k && (k === SWA_FIXTURE_STORAGE_KEY || k.startsWith(prefix))) {
+              toDelete.push(k);
+            }
+          }
+          for (const k of toDelete) globalThis.localStorage.removeItem(k);
+        } catch {
+          /* ignore */
+        }
+      }
       store = createInitialFixtureStore();
+      storesByScope.set(currentScopeKey, store);
       saveStore();
       return makeState(null);
     },

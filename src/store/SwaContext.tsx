@@ -117,7 +117,7 @@ export interface SwaTransferRefSnapshot {
   location: string;
   location_summary?: string | null;
   location_count?: number | null;
-  quote: string;
+  quote?: string;
   grade: Ref['grade'];
   validAtTransfer: boolean;
 }
@@ -204,6 +204,7 @@ interface SwaContextValue {
   /** Strictly verified task kinds (ONLY from server-loaded full tasks or trusted server metadata — NEVER guessed from titles!) */
   knownKindByTaskId: Record<string, 'query' | 'inspection'>;
   selectTask: (taskId: string | null) => Promise<void>;
+  cancelPendingTransitions: () => void;
   startBlankQuery: () => void;
   createNewTask: (params: {
     name: string;
@@ -211,6 +212,14 @@ interface SwaContextValue {
     initialComposerText?: string;
   }) => Promise<Task | null>;
   refreshActiveTask: (forceAcceptRev?: boolean) => Promise<void>;
+
+  /** A05 FIX: Coordinated single-listener mobile bottom sheet history helper */
+  mobileSheetHistory: {
+    pushIfMobile: (taskId: string | null) => void;
+    popOnManualClose: () => void;
+    clearWithoutPop: () => void;
+    handlePopState: () => 'ignored' | 'closed_sheet' | 'pass_through';
+  };
 
   /** Issue 03: Per-task unconfirmed turn receipt lock & explicit recovery */
   activeUnconfirmedTurn: SwaUnconfirmedTurnState | null;
@@ -454,6 +463,8 @@ export const SwaProvider: React.FC<SwaProviderProps> = ({
   const inFlightExportRef = useRef<boolean>(false);
   const pendingTurnsRef = useRef<Record<string, PendingTurnRecord>>({});
   const pollTimerRef = useRef<ReturnType<typeof globalThis.setTimeout> | null>(null);
+  const mobileSheetHistoryActiveRef = useRef<boolean>(false);
+  const mobileSheetIgnorePopCountRef = useRef<number>(0);
 
   const activeScopeKey = activeTask?.id || BLANK_COMPOSER_KEY;
   const composerText = composerByTask[activeScopeKey] ?? '';
@@ -521,13 +532,109 @@ export const SwaProvider: React.FC<SwaProviderProps> = ({
       if (switchingToTaskIdRef.current) return;
       const key = activeTaskIdRef.current || BLANK_COMPOSER_KEY;
       const curTask = activeTaskRef.current;
+      const ent = entitlementsRef.current;
       const base =
         turnAuthByTaskRef.current[key] || makeDefaultAuth(!curTask || curTask.context.kind === 'query');
-      const resolved = typeof updater === 'function' ? updater(base) : updater;
+      const rawResolved = typeof updater === 'function' ? updater(base) : updater;
+      // A02 FIX: Clamp write authorizations whenever inspection write permission is absent!
+      const canMutate =
+        Boolean(curTask && curTask.context.kind === 'inspection') &&
+        ent.status === 'ready' &&
+        ent.products.hazard &&
+        ent.permissions.hazardWrite;
+      const resolved: SwaTurnAuth = canMutate
+        ? rawResolved
+        : {
+            publicSearch: rawResolved.publicSearch,
+            allowDraft: false,
+            draftFields: [],
+            allowExport: false,
+          };
       const next = { ...turnAuthByTaskRef.current, [key]: resolved };
       turnAuthByTaskRef.current = next;
       setTurnAuthByTask(next);
     },
+    [],
+  );
+
+  // A02 FIX: Immediately strip draft/export turn authorizations when write permission is revoked or absent!
+  useEffect(() => {
+    if (entitlements.status === 'ready' && entitlements.products.hazard && entitlements.permissions.hazardWrite) {
+      return;
+    }
+    const prevMap = turnAuthByTaskRef.current;
+    let changed = false;
+    const nextMap: Record<string, SwaTurnAuth> = {};
+    for (const [k, v] of Object.entries(prevMap)) {
+      if (v.allowDraft || v.allowExport || v.draftFields.length > 0) {
+        changed = true;
+        nextMap[k] = {
+          publicSearch: v.publicSearch,
+          allowDraft: false,
+          draftFields: [],
+          allowExport: false,
+        };
+      } else {
+        nextMap[k] = v;
+      }
+    }
+    if (changed) {
+      turnAuthByTaskRef.current = nextMap;
+      setTurnAuthByTask(nextMap);
+    }
+  }, [entitlements.status, entitlements.products.hazard, entitlements.permissions.hazardWrite]);
+
+  const mobileSheetHistory = useMemo(
+    () => ({
+      pushIfMobile(taskId: string | null) {
+        if (
+          typeof window !== 'undefined' &&
+          window.innerWidth < 1024 &&
+          !mobileSheetHistoryActiveRef.current
+        ) {
+          try {
+            window.history.pushState(
+              { ...(window.history.state || {}), swaAssistantSheet: true, swaSheetTaskId: taskId },
+              '',
+              window.location.href,
+            );
+            mobileSheetHistoryActiveRef.current = true;
+          } catch {
+            /* ignore history errors */
+          }
+        }
+      },
+      popOnManualClose() {
+        if (!mobileSheetHistoryActiveRef.current) return;
+        mobileSheetHistoryActiveRef.current = false;
+        if (typeof window !== 'undefined') {
+          try {
+            mobileSheetIgnorePopCountRef.current += 1;
+            window.history.back();
+          } catch {
+            mobileSheetIgnorePopCountRef.current = Math.max(
+              0,
+              mobileSheetIgnorePopCountRef.current - 1,
+            );
+          }
+        }
+      },
+      clearWithoutPop() {
+        mobileSheetHistoryActiveRef.current = false;
+      },
+      handlePopState(): 'ignored' | 'closed_sheet' | 'pass_through' {
+        if (mobileSheetIgnorePopCountRef.current > 0) {
+          mobileSheetIgnorePopCountRef.current -= 1;
+          return 'ignored';
+        }
+        if (mobileSheetHistoryActiveRef.current) {
+          mobileSheetHistoryActiveRef.current = false;
+          setAssistantOpen(false);
+          return 'closed_sheet';
+        }
+        return 'pass_through';
+      },
+    }),
     [],
   );
 
@@ -906,6 +1013,8 @@ export const SwaProvider: React.FC<SwaProviderProps> = ({
       void import('../dev/swaFixtureAdapter').then((mod) => {
         if (cancelled) return;
         const ctrl = mod.createSwaFixtureController({ persistInLocalStorage: true });
+        const curEnt = entitlementsRef.current;
+        ctrl.setScope(buildEntitlementScopeSignature(curEnt), curEnt.enterpriseId);
         fixtureCtrlRef.current = ctrl;
         transportRef.current = ctrl.transport;
         setFixtureReady(true);
@@ -957,8 +1066,9 @@ export const SwaProvider: React.FC<SwaProviderProps> = ({
       setFocusedRefCode(null);
       setFocusedTurnId(null);
       setAssistantOpen(false);
+      mobileSheetHistory.clearWithoutPop();
     },
-    [clearPoller],
+    [clearPoller, mobileSheetHistory],
   );
 
   const refreshCapabilitiesAndState = useCallback(
@@ -1064,6 +1174,10 @@ export const SwaProvider: React.FC<SwaProviderProps> = ({
   useEffect(() => {
     const scopeChanged = prevScopeSigRef.current !== entitlementScopeSig;
     prevScopeSigRef.current = entitlementScopeSig;
+
+    if (fixtureReady && fixtureCtrlRef.current) {
+      fixtureCtrlRef.current.setScope(entitlementScopeSig, entitlements.enterpriseId);
+    }
 
     if (!swaSessionEnabled) {
       // Risk-only (C01), loading, error, or unsubscribed: immediately isolate/purge & NEVER fetch SWA!
@@ -1218,14 +1332,28 @@ export const SwaProvider: React.FC<SwaProviderProps> = ({
         setSwitchingToTaskId(null);
         return;
       }
+      const capturedScopeSig = buildEntitlementScopeSignature(entitlementsRef.current);
       try {
         const st = await tr.getState(taskId);
-        if (mySeq !== selectionSeqRef.current) {
+        if (
+          mySeq !== selectionSeqRef.current ||
+          buildEntitlementScopeSignature(entitlementsRef.current) !== capturedScopeSig
+        ) {
           return;
         }
         switchingToTaskIdRef.current = null;
         setSwitchingToTaskId(null);
         setTaskError(taskId, null);
+        if (!st.task || st.task.id !== taskId) {
+          activeTaskRef.current = null;
+          activeTaskIdRef.current = null;
+          desiredTaskIdRef.current = null;
+          activeRevRef.current = 0;
+          setActiveTask(null);
+          setAssistantOpen(false);
+          setUnauthorizedTaskError('未找到该历史任务或当前企业/账号无权查看，已拦截访问。');
+          return;
+        }
         applyServerState(st, {
           selectIfReturned: true,
           forceAcceptRev: true,
@@ -1233,7 +1361,28 @@ export const SwaProvider: React.FC<SwaProviderProps> = ({
           expectedTaskId: taskId,
         });
       } catch (err) {
-        if (mySeq === selectionSeqRef.current) {
+        if (
+          mySeq === selectionSeqRef.current &&
+          buildEntitlementScopeSignature(entitlementsRef.current) === capturedScopeSig
+        ) {
+          const e = err instanceof SwaClientError ? err : new SwaClientError(String(err));
+          if (e.status === 403 || e.status === 404) {
+            // A01 FIX: Reject cross-enterprise or unauthorized task without revealing stale content!
+            activeTaskRef.current = null;
+            activeTaskIdRef.current = null;
+            desiredTaskIdRef.current = null;
+            activeRevRef.current = 0;
+            switchingToTaskIdRef.current = null;
+            setSwitchingToTaskId(null);
+            setActiveTask(null);
+            setAssistantOpen(false);
+            setUnauthorizedTaskError(
+              e.status === 403
+                ? e.message || '该历史任务不属于当前企业或账号权限范围，已拦截访问。'
+                : '该历史任务不存在或不属于当前企业范围，已安全返回。',
+            );
+            return;
+          }
           // Issue 01 FIX: Target load failed -> restore desiredTaskId to the still-displayed original task and unfreeze it!
           const fallbackId = activeTaskIdRef.current;
           desiredTaskIdRef.current = fallbackId;
@@ -1245,6 +1394,17 @@ export const SwaProvider: React.FC<SwaProviderProps> = ({
     },
     [applyServerState, clearPoller, handleApiErrorForScope, resetAuthToReadOnlyForKey, setTaskError],
   );
+
+  // A06 FIX: Explicit transition cancellation even when activeTask === null (aborts in-flight blank /new!)
+  const cancelPendingTransitions = useCallback(() => {
+    clearPoller();
+    selectionSeqRef.current += 1;
+    if (!activeTaskIdRef.current) {
+      desiredTaskIdRef.current = null;
+    }
+    switchingToTaskIdRef.current = null;
+    setSwitchingToTaskId(null);
+  }, [clearPoller]);
 
   const startBlankQuery = useCallback(() => {
     const cur = activeTaskRef.current;
@@ -1293,9 +1453,13 @@ export const SwaProvider: React.FC<SwaProviderProps> = ({
       setCreatingTask(true);
       clearPoller();
       const mySeq = ++selectionSeqRef.current;
+      const capturedScopeSig = buildEntitlementScopeSignature(ent);
       setTaskError(originErrorKey, null);
       try {
         const st = await tr.createTask({ name: params.name, context: params.context });
+        if (buildEntitlementScopeSignature(entitlementsRef.current) !== capturedScopeSig) {
+          return null;
+        }
         if (mySeq !== selectionSeqRef.current) {
           setTasks(st.tasks || []);
           return null;
@@ -1490,6 +1654,7 @@ export const SwaProvider: React.FC<SwaProviderProps> = ({
         makeDefaultAuth(!curActive || curActive.context.kind === 'query');
 
       const submitSelectionSeq = selectionSeqRef.current;
+      const capturedScopeSig = buildEntitlementScopeSignature(ent);
       inFlightAskTasksRef.current[origScopeKey] = true;
       setSubmittingAskByTask((prev) => ({ ...prev, [origScopeKey]: true }));
       setTaskError(origScopeKey, null);
@@ -1500,7 +1665,7 @@ export const SwaProvider: React.FC<SwaProviderProps> = ({
       let capturedSeqForAsk = submitSelectionSeq;
 
       try {
-        // Issue 05 FIX: Auto-create from blank query without losing continued typing OR hijacking if user switched!
+        // Issue 05 & A06 FIX: Auto-create from blank query without losing continued typing OR hijacking if user switched!
         if (!targetTask) {
           if (inFlightCreateRef.current) return false;
           inFlightCreateRef.current = true;
@@ -1509,11 +1674,14 @@ export const SwaProvider: React.FC<SwaProviderProps> = ({
           try {
             const ctx: Context = opts?.autoCreateContext || {
               kind: 'query',
-              enterprise_id: null,
+              enterprise_id: ent.source === 'entitled' ? ent.enterpriseId : null,
               case_id: null,
               item_id: null,
               condition_version: null,
             };
+            if (ent.source === 'entitled' && ent.enterpriseId && !ctx.enterprise_id) {
+              ctx.enterprise_id = ent.enterpriseId;
+            }
             created = await tr.createTask({
               name: submittedText.slice(0, 18) + (submittedText.length > 18 ? '…' : ''),
               context: ctx,
@@ -1523,7 +1691,10 @@ export const SwaProvider: React.FC<SwaProviderProps> = ({
             setCreatingTask(false);
           }
 
-          // Issue 05 FIX: If user navigated elsewhere while POST /new was in-flight, DO NOT hijack selection!
+          // A01 & A06 FIX: If enterprise changed OR user navigated away while POST /new was in-flight, DO NOT hijack or send /ask!
+          if (buildEntitlementScopeSignature(entitlementsRef.current) !== capturedScopeSig) {
+            return false;
+          }
           if (selectionSeqRef.current !== submitSelectionSeq || desiredTaskIdRef.current !== null) {
             setTasks(created.tasks || []);
             return false;
@@ -1561,7 +1732,14 @@ export const SwaProvider: React.FC<SwaProviderProps> = ({
           throw new SwaClientError('无法建立会话任务，请检查服务连接。');
         }
 
+        const liveEnt = entitlementsRef.current;
         const isQueryOnly = targetTask.context.kind === 'query' || Boolean(opts?.forceReadOnly);
+        // A02 FIX: Re-verify live write permission immediately before firing /ask so revoked auth NEVER leaks!
+        const canMutateThisTurn =
+          !isQueryOnly &&
+          liveEnt.status === 'ready' &&
+          liveEnt.products.hazard &&
+          liveEnt.permissions.hazardWrite;
         const turnId = generateClientTurnId();
 
         pendingTurnsRef.current[targetTaskId] = {
@@ -1579,10 +1757,10 @@ export const SwaProvider: React.FC<SwaProviderProps> = ({
           question: submittedText,
           model: 'local',
           public: capturedAuth.publicSearch,
-          allow_draft: isQueryOnly ? false : capturedAuth.allowDraft,
+          allow_draft: canMutateThisTurn ? capturedAuth.allowDraft : false,
           draft_fields:
-            isQueryOnly || !capturedAuth.allowDraft ? [] : [...capturedAuth.draftFields],
-          allow_export: isQueryOnly ? false : capturedAuth.allowExport,
+            canMutateThisTurn && capturedAuth.allowDraft ? [...capturedAuth.draftFields] : [],
+          allow_export: canMutateThisTurn ? capturedAuth.allowExport : false,
         };
 
         const nextState = await tr.ask(payload);
@@ -1730,7 +1908,20 @@ export const SwaProvider: React.FC<SwaProviderProps> = ({
     async (params: { category: Category; version: string; files: File[] }): Promise<boolean> => {
       const tr = transportRef.current;
       const task = activeTaskRef.current;
+      const ent = entitlementsRef.current;
       if (!tr || !task || switchingToTaskIdRef.current) return false;
+      if (
+        task.context.kind === 'inspection' &&
+        (ent.status !== 'ready' || !ent.products.hazard || !ent.permissions.hazardWrite)
+      ) {
+        setTaskError(task.id, {
+          message: '当前角色为只读权限，无隐患核查资料上传权限。',
+          status: 403,
+          code: 'FORBIDDEN',
+          operation: 'upload',
+        });
+        return false;
+      }
       if (task.id !== activeTaskIdRef.current || task.id !== desiredTaskIdRef.current) return false;
       const check = validateUploadBatch(params.files, task.attachments.length);
       if (!check.ok) {
@@ -1792,8 +1983,21 @@ export const SwaProvider: React.FC<SwaProviderProps> = ({
     }): Promise<boolean> => {
       const tr = transportRef.current;
       const task = activeTaskRef.current;
-      // Issue 01 & 02 FIX: Bind strictly to active task & block during switch
+      const ent = entitlementsRef.current;
+      // Issue 01, 02 & A02 FIX: Bind strictly to active task, block during switch, and enforce hazardWrite!
       if (!tr || !task || switchingToTaskIdRef.current) return false;
+      if (
+        task.context.kind === 'inspection' &&
+        (ent.status !== 'ready' || !ent.products.hazard || !ent.permissions.hazardWrite)
+      ) {
+        setTaskError(task.id, {
+          message: '当前角色为只读权限，禁止新增或粘贴核查资料。',
+          status: 403,
+          code: 'FORBIDDEN',
+          operation: 'paste',
+        });
+        return false;
+      }
       if (task.id !== activeTaskIdRef.current || task.id !== desiredTaskIdRef.current) return false;
       const tid = task.id;
       if (inFlightPasteTasksRef.current[tid]) return false;
@@ -1867,7 +2071,20 @@ export const SwaProvider: React.FC<SwaProviderProps> = ({
     async (attachmentId: string): Promise<boolean> => {
       const tr = transportRef.current;
       const task = activeTaskRef.current;
+      const ent = entitlementsRef.current;
       if (!tr || !task || switchingToTaskIdRef.current) return false;
+      if (
+        task.context.kind === 'inspection' &&
+        (ent.status !== 'ready' || !ent.products.hazard || !ent.permissions.hazardWrite)
+      ) {
+        setTaskError(task.id, {
+          message: '当前角色为只读权限，禁止移除核查资料附件。',
+          status: 403,
+          code: 'FORBIDDEN',
+          operation: 'remove',
+        });
+        return false;
+      }
       if (task.id !== activeTaskIdRef.current || task.id !== desiredTaskIdRef.current) return false;
       const tid = task.id;
       const capturedSeq = selectionSeqRef.current;
@@ -2149,7 +2366,20 @@ export const SwaProvider: React.FC<SwaProviderProps> = ({
     async (versionNumber: number): Promise<boolean> => {
       const tr = transportRef.current;
       const task = activeTaskRef.current;
+      const ent = entitlementsRef.current;
       if (!tr || !task || switchingToTaskIdRef.current) return false;
+      if (
+        task.context.kind === 'inspection' &&
+        (ent.status !== 'ready' || !ent.products.hazard || !ent.permissions.hazardWrite)
+      ) {
+        setTaskError(task.id, {
+          message: '当前角色为只读权限，禁止恢复历史底稿版本。',
+          status: 403,
+          code: 'FORBIDDEN',
+          operation: 'restore',
+        });
+        return false;
+      }
       if (task.id !== activeTaskIdRef.current || task.id !== desiredTaskIdRef.current) return false;
       const tid = task.id;
       const capturedSeq = selectionSeqRef.current;
@@ -2274,7 +2504,21 @@ export const SwaProvider: React.FC<SwaProviderProps> = ({
 
   const seedFixtureDrillFiles = useCallback(async () => {
     if (__SWA_APP_MODE__ !== 'fixture' || !fixtureCtrlRef.current || !activeTaskRef.current) return;
-    const tid = activeTaskRef.current.id;
+    const task = activeTaskRef.current;
+    const ent = entitlementsRef.current;
+    if (
+      task.context.kind === 'inspection' &&
+      (ent.status !== 'ready' || !ent.products.hazard || !ent.permissions.hazardWrite)
+    ) {
+      setTaskError(task.id, {
+        message: '当前角色为只读权限，禁止载入或写入核查资料。',
+        status: 403,
+        code: 'FORBIDDEN',
+        operation: 'upload',
+      });
+      return;
+    }
+    const tid = task.id;
     const capturedSeq = selectionSeqRef.current;
     setTaskError(tid, null);
     try {
@@ -2342,9 +2586,11 @@ export const SwaProvider: React.FC<SwaProviderProps> = ({
       localDisplaySummaryByTask,
       knownKindByTaskId,
       selectTask,
+      cancelPendingTransitions,
       startBlankQuery,
       createNewTask,
       refreshActiveTask,
+      mobileSheetHistory,
       activeUnconfirmedTurn,
       hasUnconfirmedPendingTurn: Boolean(activeUnconfirmedTurn),
       verifyUnconfirmedTurn,
@@ -2422,9 +2668,11 @@ export const SwaProvider: React.FC<SwaProviderProps> = ({
       localDisplaySummaryByTask,
       knownKindByTaskId,
       selectTask,
+      cancelPendingTransitions,
       startBlankQuery,
       createNewTask,
       refreshActiveTask,
+      mobileSheetHistory,
       activeUnconfirmedTurn,
       verifyUnconfirmedTurn,
       abandonUnconfirmedTurnAndUnlock,
