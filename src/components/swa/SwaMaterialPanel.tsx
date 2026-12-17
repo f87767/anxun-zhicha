@@ -1,15 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   BookOpen,
-  Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   ClipboardCheck,
-  Copy,
   Download,
   FilePlus2,
   FileText,
+  FolderOpen,
   History,
   Loader2,
   PanelRightClose,
@@ -30,20 +30,14 @@ import {
 import { evaluateCompareEvidence } from '../../services/swaClient';
 import { useSwa } from '../../store/SwaContext';
 import { NoticeBanner, type NoticeBannerAction } from './NoticeBanner';
+import { EvidenceRefCard } from './EvidenceRefCard';
 import {
   classifyAndGroupWarnings,
   dedupeTaskWarningsAgainstMessages,
 } from '../../utils/noticeSystem';
-import {
-  classifyMissingCause,
-  evaluateRefGrade,
-  type RefGradePresentation,
-} from '../../utils/responsePresenter';
-import {
-  copyTextWithFeedback,
-  formatVerbatimQuoteCopy,
-} from '../../utils/responseCopy';
+import { classifyMissingCause } from '../../utils/responsePresenter';
 import { classifyOperationError, type SwaOperationKind } from '../../utils/errorRecovery';
+import { formatRefLocation, resolveTurnEvidence } from '../../utils/evidenceLocation';
 
 export type MaterialTabKey = 'evidence' | 'draft' | 'attachments' | 'exports';
 
@@ -67,13 +61,6 @@ const ORDERED_DRAFT_FIELDS: Field[] = [
   'origin',
   'notes',
 ];
-
-const REF_GRADE_STYLE: Record<RefGradePresentation['tone'], string> = {
-  success: 'bg-[#ECFDF5] text-[#15803D] border border-[#BBF7D0]',
-  warning: 'bg-[#FFFBEB] text-[#92400E] border border-[#FDE68A]',
-  neutral: 'bg-[#F3F3F1] text-[#52525B] border border-[#E5E5E3]',
-  danger: 'bg-[#FEF2F2] text-[#B91C1C] border border-[#FECACA]',
-};
 
 const MATERIAL_PANEL_OPS = new Set<SwaOperationKind>([
   'save',
@@ -124,6 +111,7 @@ export const SwaMaterialPanel: React.FC<Props> = ({
     focusedRefCode,
     setFocusedRefCode,
     focusedTurnId,
+    setFocusedTurnId,
     dirtyDraft,
     setDirtyDraftField,
     clearDirtyDraft,
@@ -165,33 +153,8 @@ export const SwaMaterialPanel: React.FC<Props> = ({
     parts: { part: string; text: string }[];
   } | null>(null);
   const [loadingPartsId, setLoadingPartsId] = useState<string | null>(null);
-  const [quoteCopyFeedback, setQuoteCopyFeedback] = useState<{
-    key: string;
-    ok: boolean;
-    label: string;
-  } | null>(null);
+  const [otherRefsExpanded, setOtherRefsExpanded] = useState(false);
   const [localSuccessNote, setLocalSuccessNote] = useState<string | null>(null);
-  const copyTimerRef = useRef<ReturnType<typeof globalThis.setTimeout> | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (copyTimerRef.current) globalThis.clearTimeout(copyTimerRef.current);
-    };
-  }, []);
-
-  const handleCopyVerbatimQuote = async (key: string, quote: string) => {
-    const res = await copyTextWithFeedback(formatVerbatimQuoteCopy(quote));
-    if (copyTimerRef.current) globalThis.clearTimeout(copyTimerRef.current);
-    setQuoteCopyFeedback({
-      key,
-      ok: res.ok,
-      label: res.ok ? '已复制原文' : res.error || '复制受限，请手动选中复制',
-    });
-    copyTimerRef.current = globalThis.setTimeout(
-      () => setQuoteCopyFeedback((prev) => (prev?.key === key ? null : prev)),
-      res.ok ? 2000 : 4500,
-    );
-  };
 
   const isSwitching = Boolean(switchingToTaskId);
   const caps = connection.capabilities;
@@ -222,10 +185,25 @@ export const SwaMaterialPanel: React.FC<Props> = ({
     }
   }, [focusedRefCode, activeTab]);
 
-  const latestAssistantMsg = useMemo(() => {
-    if (!activeTask) return null;
-    return [...activeTask.messages].reverse().find((m) => m.role === 'assistant') || null;
-  }, [activeTask]);
+  // Strictly scope displayed evidence to (activeTask.id, focusedTurnId) and separate "任务内其他资料"
+  const turnEvidence = useMemo(
+    () => (activeTask ? resolveTurnEvidence(activeTask, focusedTurnId) : null),
+    [activeTask, focusedTurnId],
+  );
+
+  // Reset collapsible "任务内其他资料" cleanly on task/turn switch or entering pending busy state
+  useEffect(() => {
+    setOtherRefsExpanded(false);
+  }, [activeTask?.id, turnEvidence?.selectedTurnId, turnEvidence?.isPendingNewTurn]);
+
+  const selectedAssistantMsg = useMemo(() => {
+    if (!activeTask || !turnEvidence?.selectedTurnId) return null;
+    return (
+      activeTask.messages.find(
+        (m) => m.role === 'assistant' && m.client_turn_id === turnEvidence.selectedTurnId,
+      ) || null
+    );
+  }, [activeTask, turnEvidence?.selectedTurnId]);
 
   // Issue 08 FIX: Evaluate compare strictly on the selected compare turn's own refs & same-document comparability!
   const compareEval = useMemo(
@@ -300,16 +278,16 @@ export const SwaMaterialPanel: React.FC<Props> = ({
   }, [downloadExport, lastError, panelErrorView, refreshActiveTask]);
 
   const missingEvidenceGuidance = useMemo(() => {
-    if (!activeTask || latestAssistantMsg?.result?.kind !== 'missing') return null;
-    const refsForMsg = (latestAssistantMsg.refs || [])
+    if (!activeTask || selectedAssistantMsg?.result?.kind !== 'missing') return null;
+    const refsForMsg = (selectedAssistantMsg.refs || [])
       .map((code) => activeTask.refs.find((r) => r.ref === code))
       .filter((r): r is NonNullable<typeof r> => Boolean(r));
     return classifyMissingCause(
-      latestAssistantMsg.text || '',
-      latestAssistantMsg.result.warnings || [],
+      selectedAssistantMsg.text || '',
+      selectedAssistantMsg.result.warnings || [],
       refsForMsg,
     );
-  }, [activeTask, latestAssistantMsg]);
+  }, [activeTask, selectedAssistantMsg]);
 
   const hasPartialOrFailedAttachments = Boolean(
     activeTask?.attachments.some((a) => {
@@ -322,6 +300,10 @@ export const SwaMaterialPanel: React.FC<Props> = ({
     return null;
   }
 
+  const currentTurnEvidenceCount = turnEvidence
+    ? turnEvidence.currentItems.length + turnEvidence.missingRefCodes.length
+    : 0;
+
   const tabs: { key: MaterialTabKey; label: string; count?: number; show: boolean }[] = [
     {
       key: 'draft',
@@ -332,7 +314,7 @@ export const SwaMaterialPanel: React.FC<Props> = ({
     {
       key: 'evidence',
       label: isCompareMode ? '版本对比与原文' : '原文依据',
-      count: activeTask.refs.length,
+      count: currentTurnEvidenceCount,
       show: true,
     },
     {
@@ -521,7 +503,22 @@ export const SwaMaterialPanel: React.FC<Props> = ({
                     disabled={savingDraft || activeTask.busy || isSwitching}
                     onClick={() => {
                       const refSummary = activeTransferProvenance.sourceRefs
-                        .map((r) => `《${r.title}》（${r.version}，${r.location}）`)
+                        .map((r) => {
+                          const shortLoc =
+                            r.location_summary ||
+                            formatRefLocation({
+                              ref: '',
+                              title: r.title,
+                              version: r.version,
+                              category: '',
+                              location: r.location,
+                              quote: r.quote,
+                              grade: r.grade,
+                              valid: r.validAtTransfer,
+                              restriction: '',
+                            }).displayLabel;
+                          return `《${r.title}》（${r.version}，${shortLoc}）`;
+                        })
                         .join('；');
                       const originText =
                         `来源查询任务 ${activeTransferProvenance.sourceTaskId.slice(0, 8)}（轮次 ${activeTransferProvenance.sourceTurnId.slice(0, 8)}）：` +
@@ -550,24 +547,42 @@ export const SwaMaterialPanel: React.FC<Props> = ({
                   来源题名、版本与定位（仅只读摘录，未沿用旧 E 编号，新任务须重新核引）：
                 </div>
                 <div className="space-y-1.5">
-                  {activeTransferProvenance.sourceRefs.map((sr, i) => (
-                    <div
-                      key={i}
-                      className="rounded-xl border border-[#E5E5E3] bg-[#FAFAFA] px-3 py-2 space-y-1"
-                    >
-                      <div className="flex items-center justify-between gap-2 flex-wrap text-[13px]">
-                        <span className="font-semibold text-[#18181B]">
-                          {sr.title} · {sr.version}
-                        </span>
-                        <span className="text-[#71717A]">{sr.location}</span>
-                      </div>
-                      {sr.quote && (
-                        <div className="text-[13px] text-[#52525B] whitespace-pre-wrap leading-relaxed">
-                          “{sr.quote}”
+                  {activeTransferProvenance.sourceRefs.map((sr, i) => {
+                    const srShortLoc =
+                      sr.location_summary ||
+                      formatRefLocation({
+                        ref: '',
+                        title: sr.title,
+                        version: sr.version,
+                        category: '',
+                        location: sr.location,
+                        quote: sr.quote,
+                        grade: sr.grade,
+                        valid: sr.validAtTransfer,
+                        restriction: '',
+                      }).displayLabel;
+                    return (
+                      <div
+                        key={i}
+                        className="rounded-xl border border-[#E5E5E3] bg-[#FAFAFA] px-3 py-2 space-y-1"
+                      >
+                        <div className="flex items-center justify-between gap-2 flex-wrap text-[13px]">
+                          <span className="font-semibold text-[#18181B]">
+                            {sr.title} · {sr.version}
+                          </span>
+                          <span className="text-[#71717A]">
+                            {srShortLoc}
+                            {sr.location_count ? `（${sr.location_count} 条定位）` : ''}
+                          </span>
                         </div>
-                      )}
-                    </div>
-                  ))}
+                        {sr.quote && (
+                          <div className="text-[13px] text-[#52525B] whitespace-pre-wrap leading-relaxed line-clamp-4">
+                            “{sr.quote}”
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -596,17 +611,17 @@ export const SwaMaterialPanel: React.FC<Props> = ({
           </section>
         )}
 
-        {/* ==================== TAB 1: 原文与版本比对 ==================== */}
-        {effectiveTab === 'evidence' && (
+        {/* ==================== TAB 1: 原文依据与版本比对 ==================== */}
+        {effectiveTab === 'evidence' && turnEvidence && (
           <div className="space-y-4">
-            {/* Missing Material Explicit Card (Distinguishes real missing cause — NEVER universally claims "缺少法规正文"!) */}
-            {latestAssistantMsg?.result?.kind === 'missing' && missingEvidenceGuidance && (
+            {/* Missing Material Explicit Card (Scoped to selected turn — NEVER hijacked during busy pending turn!) */}
+            {selectedAssistantMsg?.result?.kind === 'missing' && missingEvidenceGuidance && (
               <NoticeBanner
                 testId="evidence-missing-guidance"
                 severity={missingEvidenceGuidance.cause === 'no_permission' ? 'danger' : 'warning'}
                 badgeLabel={missingEvidenceGuidance.badgeLabel}
                 title={missingEvidenceGuidance.title}
-                description={latestAssistantMsg.text || missingEvidenceGuidance.impact}
+                description={selectedAssistantMsg.text || missingEvidenceGuidance.impact}
                 nextStep={missingEvidenceGuidance.nextStep}
               />
             )}
@@ -632,7 +647,7 @@ export const SwaMaterialPanel: React.FC<Props> = ({
                       并排原文与版本比对
                     </h3>
                     <p className="text-[13px] text-[#71717A] mt-0.5">
-                      仅展示本轮核对到的同一文件对应版本位置；未提及条款不代表已比对完成，缺失版本不以他版补齐。
+                      按本轮引用顺序分别展示同一文件的不同版本；未提及条款不代表已比对完成，缺失版本不以他版补齐。
                     </p>
                   </div>
                   {compareEval.compareRefs.some((r) => r.grade !== 'full') && (
@@ -642,179 +657,211 @@ export const SwaMaterialPanel: React.FC<Props> = ({
                   )}
                 </div>
 
-                <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
-                  {compareEval.compareRefs.map((r) => {
-                    const gradeInfo = evaluateRefGrade(r);
-                    const cmpCopyKey = `cmp:${r.ref}`;
-                    const cmpFb = quoteCopyFeedback?.key === cmpCopyKey ? quoteCopyFeedback : null;
-                    return (
-                      <div
-                        key={r.ref}
-                        className={`rounded-xl border p-3.5 space-y-2 min-w-0 ${
-                          !r.valid
-                            ? 'border-[#FECACA] bg-[#FEF2F2]/40'
-                            : focusedRefCode === r.ref
-                              ? 'border-[#DF5A2B] bg-[#FFFBF9]'
-                              : 'border-[#E5E5E3] bg-[#FAFAFA]'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2 flex-wrap">
-                          <span className="px-2 py-0.5 rounded bg-[#18181B] text-white text-[12px] font-semibold">
-                            [{r.ref}] {r.version}
-                          </span>
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <span
-                              className={`px-2 py-0.5 rounded text-[11.5px] font-medium ${
-                                REF_GRADE_STYLE[gradeInfo.tone]
-                              }`}
-                            >
-                              {gradeInfo.label}
-                            </span>
-                            {r.quote.trim() && (
-                              <button
-                                type="button"
-                                onClick={() => void handleCopyVerbatimQuote(cmpCopyKey, r.quote)}
-                                className="h-6.5 px-2 rounded border border-[#E5E5E3] bg-white hover:border-[#18181B] text-[11.5px] text-[#52525B] inline-flex items-center gap-1 cursor-pointer"
-                              >
-                                {cmpFb?.ok ? (
-                                  <Check className="w-3 h-3 text-[#16A34A]" />
-                                ) : (
-                                  <Copy className="w-3 h-3" />
-                                )}
-                                {cmpFb ? cmpFb.label : '复制原文'}
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                        <div className="text-[14px] font-semibold text-[#18181B] break-words">
-                          {r.title}
-                        </div>
-                        <div className="text-[13px] text-[#71717A] break-words">
-                          条款定位：{r.location} ｜ 分类：{r.category}
-                        </div>
-                        <div className="rounded-lg bg-white border border-[#E5E5E3] p-3 text-[14px] text-[#18181B] leading-relaxed whitespace-pre-wrap break-words">
-                          {r.quote || '（该条仅有题录信息，无可用原文引文）'}
-                        </div>
-                        {r.restriction && (
-                          <div className="text-[13px] text-[#92400E] break-words">
-                            {r.restriction}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
+                <div
+                  data-testid="version-compare-grid"
+                  className="grid grid-cols-1 xl:grid-cols-2 gap-3"
+                >
+                  {compareEval.compareRefs.map((r, idx) => (
+                    <EvidenceRefCard
+                      key={`${activeTask.id}::${turnEvidence.selectedTurnId || 'latest'}::cmp::${r.ref}::${idx}`}
+                      scopeKey={`${activeTask.id}::${turnEvidence.selectedTurnId || 'latest'}::cmp::${r.ref}::${idx}`}
+                      refItem={r}
+                      focused={focusedRefCode === r.ref}
+                      taskBusy={activeTask.busy}
+                      compact
+                      testId={`compare-ref-card-${r.ref}`}
+                      onFocus={() => setFocusedRefCode(r.ref)}
+                    />
+                  ))}
                 </div>
               </div>
             )}
 
-            {/* Full Reference Evidence Cards */}
-            <div className="bg-white border border-[#E5E5E3] rounded-2xl p-4 space-y-3">
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <h3 className="text-[15px] font-semibold text-[#18181B] inline-flex items-center gap-1.5">
-                  <BookOpen className="w-4 h-4 text-[#DF5A2B]" />
-                  依据与原件定位（{activeTask.refs.length}）
-                </h3>
-                <span className="text-[12.5px] text-[#71717A]">
-                  展示来源、版本、条款位置、可用原文与有效性限制
-                </span>
+            {/* Section 1: Current Turn Scoped References ("本轮引用") */}
+            <div
+              data-testid="current-turn-evidence-section"
+              className="bg-white border border-[#E5E5E3] rounded-2xl p-4 space-y-3"
+            >
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <h3
+                    data-testid="current-turn-refs-heading"
+                    className="text-[15px] font-semibold text-[#18181B] inline-flex items-center gap-1.5"
+                  >
+                    <BookOpen className="w-4 h-4 text-[#DF5A2B]" />
+                    本轮引用（{currentTurnEvidenceCount}）
+                  </h3>
+
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span
+                      data-testid="evidence-turn-badge"
+                      className={`px-2 py-0.5 rounded-md text-[12px] font-medium ${
+                        turnEvidence.isPendingNewTurn
+                          ? 'bg-[#FFFBEB] text-[#92400E] border border-[#FDE68A]'
+                          : turnEvidence.isHistoricalSelection
+                            ? 'bg-[#FFF4F0] text-[#DF5A2B] border border-[#F5D0C5]'
+                            : 'bg-[#F3F3F1] text-[#52525B]'
+                      }`}
+                    >
+                      {turnEvidence.isPendingNewTurn
+                        ? '新一轮回答核验中'
+                        : turnEvidence.isHistoricalSelection && turnEvidence.selectedTurnOrder
+                          ? `历史轮次 · 第 ${turnEvidence.selectedTurnOrder} 轮`
+                          : turnEvidence.selectedTurnOrder
+                            ? `最近一轮回答（第 ${turnEvidence.selectedTurnOrder} 轮）`
+                            : '当前任务'}
+                    </span>
+
+                    {turnEvidence.isHistoricalSelection && (
+                      <button
+                        type="button"
+                        data-testid="return-latest-turn-btn"
+                        onClick={() => {
+                          setFocusedTurnId(null);
+                          setFocusedRefCode(null);
+                        }}
+                        className="h-7 px-2.5 rounded-lg border border-[#E5E5E3] bg-white hover:border-[#DF5A2B] hover:text-[#DF5A2B] text-[12px] font-medium text-[#52525B] cursor-pointer"
+                      >
+                        切回最近一轮
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {turnEvidence.selectedQuestion && (
+                  <div className="text-[12.5px] text-[#71717A] truncate">
+                    对应问题：{turnEvidence.selectedQuestion}
+                  </div>
+                )}
               </div>
 
-              {activeTask.refs.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-[#D4D4D2] bg-[#FAFAFA] p-6 text-center text-[14px] text-[#71717A]">
-                  当前暂无已绑定的原件引用。查询具体条款或基于本任务已上传资料提问后，核验依据会显示在此处。
+              {turnEvidence.isPendingNewTurn ? (
+                <div
+                  data-testid="pending-turn-evidence-notice"
+                  className="rounded-xl border border-[#FDE68A] bg-[#FFFBEB] p-4 space-y-1.5 text-[13.5px] text-[#92400E]"
+                >
+                  <div className="font-semibold inline-flex items-center gap-2">
+                    <Loader2 className="w-4 h-4 text-[#DF5A2B] animate-spin shrink-0" />
+                    新一轮回答正在核验来源，暂不沿用上一轮引用或旧引文缓存
+                  </div>
+                  <div className="text-[12.5px] text-[#92400E]/90 leading-relaxed">
+                    {activeTask.progress.trim()
+                      ? `当前进度：${activeTask.progress.trim()}。`
+                      : '核验完成后将按本轮实际引用自动更新。'}
+                    {turnEvidence.otherItems.length > 0
+                      ? '历史轮次或任务内其余资料已收起至下方「任务内其他资料」，核验期间禁止复制旧缓存。'
+                      : ''}
+                  </div>
+                </div>
+              ) : turnEvidence.currentItems.length === 0 && turnEvidence.missingRefCodes.length === 0 ? (
+                <div
+                  data-testid="empty-current-turn-evidence"
+                  className="rounded-xl border border-dashed border-[#D4D4D2] bg-[#FAFAFA] p-5 text-center space-y-1 text-[13.5px] text-[#71717A]"
+                >
+                  <div className="font-medium text-[#52525B]">
+                    {turnEvidence.selectedTurnOrder !== null
+                      ? '本轮回答未关联原文依据'
+                      : '当前暂无已绑定的原件引用'}
+                  </div>
+                  <div className="text-[12.5px]">
+                    {turnEvidence.selectedTurnOrder !== null
+                      ? turnEvidence.otherItems.length > 0
+                        ? '本轮不会借用历史轮次或任务内其他资料；如需翻阅历史资料，可展开下方「任务内其他资料」。'
+                        : '未查到对应原文时不会借用其他轮次材料。'
+                      : '查询具体条款或基于本任务已上传资料提问后，核验依据会显示在此处。'}
+                  </div>
                 </div>
               ) : (
-                <div className="space-y-3">
-                  {activeTask.refs.map((r) => {
-                    const gradeInfo = evaluateRefGrade(r);
-                    const focused = focusedRefCode === r.ref;
-                    const refCopyKey = `ref:${r.ref}`;
-                    const refFb = quoteCopyFeedback?.key === refCopyKey ? quoteCopyFeedback : null;
-                    return (
-                      <div
-                        key={r.ref}
-                        ref={(el) => {
-                          refCardElsRef.current[r.ref] = el;
-                        }}
-                        data-testid={`ref-card-${r.ref}`}
-                        onClick={() => setFocusedRefCode(r.ref)}
-                        className={`rounded-xl border p-4 space-y-2.5 transition-colors cursor-pointer min-w-0 ${
-                          !r.valid
-                            ? 'border-[#FECACA] bg-[#FEF2F2]/50'
-                            : focused
-                              ? 'border-[#DF5A2B] bg-[#FFFBF9] ring-1 ring-[#DF5A2B]/30'
-                              : 'border-[#E5E5E3] bg-[#FAFAFA] hover:border-[#18181B]'
-                        }`}
-                      >
-                        <div className="flex items-start justify-between gap-2 flex-wrap">
-                          <div className="space-y-1 min-w-0 flex-1">
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <span className="font-mono text-[12.5px] font-semibold px-1.5 py-0.5 rounded bg-[#18181B] text-white shrink-0">
-                                {r.ref}
-                              </span>
-                              <span
-                                className={`text-[15px] font-semibold break-words ${
-                                  r.valid ? 'text-[#18181B]' : 'text-[#B91C1C] line-through'
-                                }`}
-                              >
-                                {r.title}
-                              </span>
-                              <span className="px-2 py-0.5 rounded bg-white border border-[#E5E5E3] text-[12.5px] text-[#52525B]">
-                                {r.version || '版本待核'}
-                              </span>
-                            </div>
-                            <div className="text-[13px] text-[#71717A] break-words">
-                              条款位置：{r.location} ｜ 类别：{r.category}
-                            </div>
-                          </div>
-                          <div className="flex items-center gap-1.5 flex-wrap shrink-0">
-                            <span
-                              className={`px-2 py-0.5 rounded text-[12px] font-medium ${
-                                REF_GRADE_STYLE[gradeInfo.tone]
-                              }`}
-                            >
-                              {gradeInfo.label}
-                            </span>
-                            {r.quote.trim() && (
-                              <button
-                                type="button"
-                                data-testid={`copy-ref-quote-btn-${r.ref}`}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  void handleCopyVerbatimQuote(refCopyKey, r.quote);
-                                }}
-                                className="h-7 px-2 rounded-lg border border-[#E5E5E3] bg-white hover:border-[#18181B] text-[12px] text-[#52525B] hover:text-[#18181B] inline-flex items-center gap-1 cursor-pointer"
-                              >
-                                {refFb?.ok ? (
-                                  <Check className="w-3 h-3 text-[#16A34A]" />
-                                ) : (
-                                  <Copy className="w-3 h-3" />
-                                )}
-                                {refFb ? refFb.label : '复制原文'}
-                              </button>
-                            )}
-                          </div>
-                        </div>
+                <div data-testid="current-turn-refs-list" className="space-y-3">
+                  {turnEvidence.currentItems.map((item) => (
+                    <EvidenceRefCard
+                      key={item.itemKey}
+                      scopeKey={item.itemKey}
+                      refItem={item.ref}
+                      locationInfo={item.locationInfo}
+                      focused={focusedRefCode === item.ref.ref}
+                      taskBusy={activeTask.busy}
+                      isDuplicateCode={item.isDuplicateCode}
+                      onFocus={() => setFocusedRefCode(item.ref.ref)}
+                      cardRef={(el) => {
+                        refCardElsRef.current[item.ref.ref] = el;
+                      }}
+                    />
+                  ))}
 
-                        <div className="rounded-lg bg-white border border-[#E5E5E3] p-3.5 text-[14.5px] text-[#18181B] leading-relaxed whitespace-pre-wrap break-words">
-                          {r.quote || '（无可用原文内容）'}
-                        </div>
-
-                        {(r.restriction || !r.valid) && (
-                          <div
-                            className={`text-[13px] font-medium break-words ${
-                              !r.valid ? 'text-[#B91C1C]' : 'text-[#92400E]'
-                            }`}
-                          >
-                            {r.restriction || '该引用已失效，禁止继续作为有效原件使用或用于导出。'}
-                          </div>
-                        )}
+                  {turnEvidence.missingRefCodes.length > 0 && (
+                    <div
+                      data-testid="missing-ref-codes-notice"
+                      className="rounded-xl border border-[#FDE68A] bg-[#FFFBEB] px-3.5 py-2.5 text-[13px] text-[#92400E] flex items-start gap-2"
+                    >
+                      <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                      <div className="min-w-0 leading-relaxed">
+                        本轮提及的引用编号{' '}
+                        <span className="font-mono font-semibold">
+                          {turnEvidence.missingRefCodes.map((c) => `[${c}]`).join('、')}
+                        </span>{' '}
+                        暂未在当前任务的原件列表中返回明细，不计作可核对原文，请点击顶部刷新核对最新状态。
                       </div>
-                    );
-                  })}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
+
+            {/* Section 2: Collapsible "任务内其他资料" (Default Collapsed — Never dumped into current turn!) */}
+            {turnEvidence.otherItems.length > 0 && (
+              <div
+                data-testid="other-refs-section"
+                className="bg-white border border-[#E5E5E3] rounded-2xl overflow-hidden"
+              >
+                <button
+                  type="button"
+                  data-testid="toggle-other-refs-btn"
+                  aria-expanded={otherRefsExpanded}
+                  onClick={() => setOtherRefsExpanded((prev) => !prev)}
+                  className="w-full px-4 py-3 flex items-center justify-between gap-2 text-left hover:bg-[#FAFAFA] transition-colors cursor-pointer"
+                >
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="text-[14px] font-semibold text-[#18181B] inline-flex items-center gap-1.5">
+                      <FolderOpen className="w-4 h-4 text-[#71717A] shrink-0" />
+                      <span>任务内其他资料（{turnEvidence.otherItems.length}）</span>
+                    </div>
+                    <div className="text-[12px] text-[#71717A]">
+                      未在本轮直接引用的任务历史资料，默认收起以避免干扰当前核对
+                    </div>
+                  </div>
+                  <span className="text-[12.5px] font-medium text-[#52525B] inline-flex items-center gap-1 shrink-0">
+                    <span>{otherRefsExpanded ? '收起' : '展开'}</span>
+                    {otherRefsExpanded ? (
+                      <ChevronUp className="w-4 h-4" />
+                    ) : (
+                      <ChevronDown className="w-4 h-4" />
+                    )}
+                  </span>
+                </button>
+
+                {otherRefsExpanded && (
+                  <div
+                    data-testid="other-refs-list"
+                    className="px-4 pb-4 pt-2 border-t border-[#EFEFED] bg-[#FAFAFA]/60 space-y-3"
+                  >
+                    {turnEvidence.otherItems.map((item) => (
+                      <EvidenceRefCard
+                        key={item.itemKey}
+                        scopeKey={item.itemKey}
+                        refItem={item.ref}
+                        locationInfo={item.locationInfo}
+                        focused={focusedRefCode === item.ref.ref}
+                        taskBusy={activeTask.busy}
+                        isDuplicateCode={item.isDuplicateCode}
+                        testId={`other-ref-card-${item.ref.ref}`}
+                        onFocus={() => setFocusedRefCode(item.ref.ref)}
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
 
@@ -1288,7 +1335,9 @@ export const SwaMaterialPanel: React.FC<Props> = ({
                   <div>
                     受影响的引用：
                     {affectedRefsForRemoval.length > 0
-                      ? affectedRefsForRemoval.map((r) => `[${r.ref}] ${r.title} (${r.location})`).join('；')
+                      ? affectedRefsForRemoval
+                          .map((r) => `[${r.ref}] ${r.title}（${formatRefLocation(r).displayLabel}）`)
+                          .join('；')
                       : '当前无已生成引用依赖此附件。'}
                   </div>
                   <div className="flex items-center gap-2 pt-0.5">

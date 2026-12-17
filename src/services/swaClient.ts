@@ -699,9 +699,14 @@ export function evaluateCompareEvidence(
   task: Task,
   targetTurnId?: string | null,
 ): CompareEvidenceEvaluation {
+  const lastMsg = task.messages.length > 0 ? task.messages[task.messages.length - 1] : null;
+  const isPendingUnanswered = Boolean(task.busy && lastMsg && lastMsg.role === 'user');
+
   const targetMsg = targetTurnId
     ? task.messages.find((m) => m.role === 'assistant' && m.client_turn_id === targetTurnId) || null
-    : [...task.messages].reverse().find((m) => m.role === 'assistant') || null;
+    : isPendingUnanswered
+      ? null
+      : [...task.messages].reverse().find((m) => m.role === 'assistant') || null;
 
   if (!targetMsg || targetMsg.result?.kind !== 'compare') {
     return {
@@ -712,9 +717,15 @@ export function evaluateCompareEvidence(
     };
   }
 
-  const turnRefs = (targetMsg.refs || [])
-    .map((code) => task.refs.find((r) => r.ref === code))
-    .filter((r): r is Ref => Boolean(r));
+  const seenCompareCodes = new Set<string>();
+  const turnRefs: Ref[] = [];
+  for (const rawCode of targetMsg.refs || []) {
+    const code = (rawCode || '').trim();
+    if (!code || seenCompareCodes.has(code)) continue;
+    seenCompareCodes.add(code);
+    const matched = task.refs.find((r) => r.ref === code);
+    if (matched) turnRefs.push(matched);
+  }
 
   const validRefs = turnRefs.filter((r) => r.valid && r.version.trim().length > 0);
   const distinctVersions = new Set(validRefs.map((r) => r.version.trim()));

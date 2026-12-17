@@ -107,6 +107,8 @@ export interface SwaTransferRefSnapshot {
   title: string;
   version: string;
   location: string;
+  location_summary?: string | null;
+  location_count?: number | null;
   quote: string;
   grade: Ref['grade'];
   validAtTransfer: boolean;
@@ -664,7 +666,22 @@ export const SwaProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [resetAuthToReadOnlyForKey, setComposerTextForKey],
   );
 
+  // Track latest assistant turn & busy transitions per task so new turns automatically update focus
+  // without wiping a user's explicit historical selection during idle polling!
+  const lastKnownTurnSigByTaskRef = useRef<Record<string, string>>({});
+
   const updateDerivedTaskSignals = useCallback((t: Task) => {
+    const latestAssistant = [...t.messages].reverse().find((m) => m.role === 'assistant');
+    const lastMsg = t.messages.length > 0 ? t.messages[t.messages.length - 1] : null;
+    const isPendingNewTurn = Boolean(t.busy && lastMsg && lastMsg.role === 'user');
+    const turnSig = `${latestAssistant?.client_turn_id || 'none'}::${isPendingNewTurn ? 'pending' : 'settled'}`;
+    const prevSig = lastKnownTurnSigByTaskRef.current[t.id];
+    lastKnownTurnSigByTaskRef.current[t.id] = turnSig;
+    if (prevSig !== undefined && prevSig !== turnSig && activeTaskIdRef.current === t.id) {
+      setFocusedTurnId(null);
+      setFocusedRefCode(null);
+    }
+
     if (GENERIC_TASK_NAMES.has(t.name.trim())) {
       const firstUser = t.messages.find((m) => m.role === 'user' && m.text.trim());
       if (firstUser) {

@@ -82,8 +82,10 @@ export interface MessagePresentation {
   copyCompletenessNotice: string | null;
   /** Grouped, deduplicated turn warnings (strictly separated by omission/evidence/auth/business/system/unknown) */
   groupedNotices: GroupedNotice[];
-  /** Refs referenced strictly by THIS turn and present in `task.refs` */
+  /** Refs referenced strictly by THIS turn and present in `task.refs` (deduplicated, original order preserved) */
   matchedRefs: Ref[];
+  /** Ref codes listed on THIS turn that are missing from `task.refs` */
+  missingRefCodes: string[];
   /** Verified `[E1]` codes allowed to render as clickable citation pills inside Markdown */
   verifiedRefCodes: ReadonlySet<string>;
   /** Full verbatim refs eligible for direct quote cards (valid + grade==='full' + title/version/location/quote) */
@@ -120,7 +122,7 @@ export function evaluateRefGrade(ref: Ref): RefGradePresentation {
     return {
       grade: 'unavailable',
       valid: false,
-      label: '已失效 / 不可用',
+      label: '已失效',
       canClaimFullQuote: false,
       tone: 'danger',
     };
@@ -135,7 +137,7 @@ export function evaluateRefGrade(ref: Ref): RefGradePresentation {
     return {
       grade: 'full',
       valid: true,
-      label: '可回读原文',
+      label: '完整条文',
       canClaimFullQuote: true,
       tone: 'success',
     };
@@ -144,7 +146,7 @@ export function evaluateRefGrade(ref: Ref): RefGradePresentation {
     return {
       grade: 'excerpt',
       valid: true,
-      label: '节选材料（非全文）',
+      label: '节选',
       canClaimFullQuote: false,
       tone: 'warning',
     };
@@ -152,7 +154,7 @@ export function evaluateRefGrade(ref: Ref): RefGradePresentation {
   return {
     grade: 'clue',
     valid: true,
-    label: '仅题录 / 线索（无正文）',
+    label: '仅题录',
     canClaimFullQuote: false,
     tone: 'neutral',
   };
@@ -264,10 +266,18 @@ export function buildMessagePresentation(params: {
     !trimmedText &&
     !task.busy;
 
-  // Strictly match refs belonging to THIS message turn
-  const matchedRefs = (msg.refs || [])
-    .map((code) => task.refs.find((r) => r.ref === code))
-    .filter((r): r is Ref => Boolean(r));
+  // Strictly match & deduplicate refs belonging to THIS message turn in original order
+  const seenCodes = new Set<string>();
+  const matchedRefs: Ref[] = [];
+  const missingRefCodes: string[] = [];
+  for (const rawCode of msg.refs || []) {
+    const code = (rawCode || '').trim();
+    if (!code || seenCodes.has(code)) continue;
+    seenCodes.add(code);
+    const found = task.refs.find((r) => r.ref === code);
+    if (found) matchedRefs.push(found);
+    else missingRefCodes.push(code);
+  }
 
   const verifiedRefCodes = new Set<string>(matchedRefs.map((r) => r.ref));
   const fullVerbatimRefs = matchedRefs.filter((r) => evaluateRefGrade(r).canClaimFullQuote);
@@ -378,7 +388,7 @@ export function buildMessagePresentation(params: {
   }
 
   const isQueryTask = task.context.kind === 'query';
-  const canViewBasis = matchedRefs.length > 0;
+  const canViewBasis = matchedRefs.length > 0 || missingRefCodes.length > 0;
   const canTransferToInspection =
     isQueryTask &&
     !isConservativeReadOnly &&
@@ -403,6 +413,7 @@ export function buildMessagePresentation(params: {
     copyCompletenessNotice: completenessBanner?.copyNotice || null,
     groupedNotices,
     matchedRefs,
+    missingRefCodes,
     verifiedRefCodes,
     fullVerbatimRefs,
     hasInvalidRef,

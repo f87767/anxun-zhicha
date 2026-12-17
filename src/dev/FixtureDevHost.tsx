@@ -23,6 +23,7 @@ import { computeBusinessMetrics, DEMO_TODAY } from '../services/metricsEngine';
 import { DEMO_ROLE_PROFILES } from '../data/industryCatalogData';
 import type { DemoRoleKey } from '../types/proDomain';
 import type { DraftItem } from '../types';
+import { formatRefLocation } from '../utils/evidenceLocation';
 
 interface HostProps {
   devSpace: 'swa' | 'v3';
@@ -90,7 +91,7 @@ const FixtureInnerHost: React.FC<HostProps> = ({ devSpace, setDevSpace }) => {
       lawRef: null,
       manualBasisText: activeTask.refs
         .filter((r) => r.valid)
-        .map((r) => `${r.title}（${r.version} · ${r.location}）`)
+        .map((r) => `${r.title}（${r.version} · ${formatRefLocation(r).displayLabel}）`)
         .join('；'),
       confirmerName: '',
       findingSource: `SWA任务转入（${activeTask.id.slice(0, 8)}）`,

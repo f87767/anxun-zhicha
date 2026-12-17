@@ -40,6 +40,7 @@ import {
   formatVerbatimQuoteCopy,
 } from '../../utils/responseCopy';
 import { classifyOperationError } from '../../utils/errorRecovery';
+import { formatRefLocation, resolveTurnEvidence } from '../../utils/evidenceLocation';
 
 export type ConversationLayoutMode = 'home-centered' | 'wide-thread' | 'split-column';
 
@@ -118,6 +119,7 @@ export const SwaConversationPane: React.FC<Props> = ({
     perspective,
     openQueryEvidence,
     setFocusedRefCode,
+    focusedTurnId,
     setFocusedTurnId,
     composerText,
     setComposerText,
@@ -174,10 +176,12 @@ export const SwaConversationPane: React.FC<Props> = ({
   const hasPendingProposals = Boolean(
     activeTask && Object.keys(activeTask.proposals || {}).length > 0,
   );
-  const latestRef = useMemo(
-    () => (activeTask?.refs ? activeTask.refs.find((r) => r.valid) || activeTask.refs[0] : null),
-    [activeTask?.refs],
-  );
+  const latestRef = useMemo(() => {
+    if (!activeTask) return null;
+    const resolved = resolveTurnEvidence(activeTask, focusedTurnId);
+    const firstValid = resolved.currentItems.find((it) => it.ref.valid);
+    return firstValid?.ref || resolved.currentItems[0]?.ref || null;
+  }, [activeTask, focusedTurnId]);
 
   // Auto-collapse one-shot authorization drawer when switching tasks or entering unconfirmed lock
   useEffect(() => {
@@ -397,10 +401,15 @@ export const SwaConversationPane: React.FC<Props> = ({
       textareaRef.current?.focus();
     };
 
+    const basisCount = pres.matchedRefs.length + pres.missingRefCodes.length;
+    const primaryBasisRefCode = pres.matchedRefs[0]?.ref || pres.missingRefCodes[0] || '';
+    const isSelectedTurn = Boolean(focusedTurnId && focusedTurnId === msg.client_turn_id);
+
     return (
       <article
         key={msgKey}
         data-testid={`assistant-msg-${idx}`}
+        data-turn-id={msg.client_turn_id}
         data-result-kind={pres.kind}
         className={`rounded-2xl bg-white min-w-0 max-w-full ${
           isCompactRail
@@ -514,6 +523,7 @@ export const SwaConversationPane: React.FC<Props> = ({
             {pres.fullVerbatimRefs.map((r) => {
               const qCopyKey = `${msgKey}:quote:${r.ref}`;
               const qFb = copyFeedback?.key === qCopyKey ? copyFeedback : null;
+              const qLoc = formatRefLocation(r);
               return (
                 <div
                   key={r.ref}
@@ -525,7 +535,10 @@ export const SwaConversationPane: React.FC<Props> = ({
                       <span className="font-semibold break-words">
                         [{r.ref}] {r.title} · {r.version}
                       </span>
-                      <span className="text-[#52525B] ml-2">{r.location}</span>
+                      <span className="text-[#52525B] ml-2">
+                        {qLoc.displayLabel}
+                        {qLoc.count !== null ? `（${qLoc.count} 条定位）` : ''}
+                      </span>
                     </div>
                     <button
                       type="button"
@@ -780,13 +793,18 @@ export const SwaConversationPane: React.FC<Props> = ({
                   <button
                     type="button"
                     data-testid="view-evidence-btn"
-                    onClick={() => handleInspectBasis(pres.matchedRefs[0].ref, msg.client_turn_id)}
-                    className="h-8 px-3 rounded-lg border border-[#DF5A2B] bg-[#FFF4F0] hover:bg-[#FDE8E0] text-[#DF5A2B] text-[13px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                    data-turn-id={msg.client_turn_id}
+                    onClick={() => handleInspectBasis(primaryBasisRefCode, msg.client_turn_id)}
+                    className={`h-8 px-3 rounded-lg border text-[13px] font-medium inline-flex items-center gap-1.5 cursor-pointer ${
+                      isSelectedTurn
+                        ? 'border-[#DF5A2B] bg-[#DF5A2B] text-white'
+                        : 'border-[#DF5A2B] bg-[#FFF4F0] hover:bg-[#FDE8E0] text-[#DF5A2B]'
+                    }`}
                   >
                     <BookOpen className="w-3.5 h-3.5" />
                     {pres.kind === 'compare' && pres.compareEval?.isValidCompare
-                      ? `查看对照依据（${pres.matchedRefs.length}）`
-                      : `查看依据（${pres.matchedRefs.length}）`}
+                      ? `查看对照依据（${basisCount}）`
+                      : `查看依据（${basisCount}）`}
                   </button>
                   <button
                     type="button"
@@ -896,13 +914,14 @@ export const SwaConversationPane: React.FC<Props> = ({
             </div>
           )}
 
-          {sourceExpanded && pres.matchedRefs.length > 0 && (
+          {sourceExpanded && (pres.matchedRefs.length > 0 || pres.missingRefCodes.length > 0) && (
             <div className="space-y-1.5 pt-1">
-              {pres.matchedRefs.map((r) => {
+              {pres.matchedRefs.map((r, ri) => {
                 const gradeInfo = evaluateRefGrade(r);
+                const rLoc = formatRefLocation(r);
                 return (
                   <button
-                    key={r.ref}
+                    key={`${r.ref}-${ri}`}
                     type="button"
                     onClick={() => handleInspectBasis(r.ref, msg.client_turn_id)}
                     className={`w-full text-left rounded-xl border px-3 py-2 transition-colors cursor-pointer space-y-1 ${
@@ -927,13 +946,24 @@ export const SwaConversationPane: React.FC<Props> = ({
                         {gradeInfo.label}
                       </span>
                     </div>
-                    <div className="text-[12.5px] text-[#71717A] break-words">{r.location}</div>
+                    <div className="text-[12.5px] text-[#71717A] break-words">
+                      {rLoc.displayLabel}
+                      {rLoc.count !== null && r.valid ? `（${rLoc.count} 条定位）` : ''}
+                    </div>
                     {r.restriction && (
                       <div className="text-[12.5px] text-[#92400E] break-words">{r.restriction}</div>
                     )}
                   </button>
                 );
               })}
+              {pres.missingRefCodes.map((code) => (
+                <div
+                  key={`missing-${code}`}
+                  className="rounded-xl border border-[#FDE68A] bg-[#FFFBEB] px-3 py-2 text-[12.5px] text-[#92400E]"
+                >
+                  [{code}] 暂未在任务引用列表中查到明细，请点击「查看依据」核对最新状态。
+                </div>
+              ))}
             </div>
           )}
         </div>
@@ -1173,7 +1203,7 @@ export const SwaConversationPane: React.FC<Props> = ({
           {latestRef && (
             <button
               type="button"
-              onClick={() => handleInspectBasis(latestRef.ref)}
+              onClick={() => handleInspectBasis(latestRef.ref, focusedTurnId ?? undefined)}
               className="px-2.5 py-1 rounded-lg border border-[#E5E5E3] bg-white hover:border-[#DF5A2B] text-[12.5px] text-[#18181B] cursor-pointer"
             >
               核对原文 [{latestRef.ref}]

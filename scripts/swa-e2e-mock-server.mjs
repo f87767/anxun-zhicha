@@ -18,6 +18,19 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
 const DIST_DIR = path.join(REPO_ROOT, 'dist');
 const CASES_16_PATH = path.join(__dirname, 'fixtures', '01_response_cases_16.json');
+const CASES_EVIDENCE_PATH = path.join(__dirname, 'fixtures', '02_evidence_cases_a01_a11.json');
+
+function loadEvidenceCases() {
+  try {
+    if (!fs.existsSync(CASES_EVIDENCE_PATH)) return [];
+    const raw = JSON.parse(fs.readFileSync(CASES_EVIDENCE_PATH, 'utf8'));
+    return Array.isArray(raw?.cases) ? raw.cases : [];
+  } catch {
+    return [];
+  }
+}
+
+const CASES_EVIDENCE = loadEvidenceCases();
 
 function load16Cases() {
   try {
@@ -489,6 +502,32 @@ function loadCaseSnapshot(caseId) {
   return `/work/?task=${encodeURIComponent(task.id)}&entry=${encodeURIComponent(task.context?.kind || 'query')}`;
 }
 
+function loadEvidenceCaseSnapshot(caseId) {
+  const found = CASES_EVIDENCE.find((c) => c.id.toUpperCase() === caseId.toUpperCase());
+  if (!found || !found.state?.task) return null;
+  const task = clone(found.state.task);
+  resetScenario(`evidence:${found.id}`);
+  // Include a second task ALSO having E1 (A09 if loading non-A09, or A01 if loading A09) to test cross-task E1 isolation!
+  const siblingCase =
+    CASES_EVIDENCE.find((c) => c.id !== found.id && c.id === (found.id === 'A01' ? 'A09' : 'A01')) ||
+    null;
+  const siblingTask = siblingCase?.state?.task ? clone(siblingCase.state.task) : null;
+  store.tasks = {
+    [task.id]: task,
+    ...(siblingTask ? { [siblingTask.id]: siblingTask } : {}),
+    ...makeBaseTasks(),
+  };
+  store.taskOrder = [
+    task.id,
+    ...(siblingTask ? [siblingTask.id] : []),
+    'task-a-xinghe',
+    'task-b-antai',
+    'task-q-existing',
+  ];
+  persistLog();
+  return `/work/?task=${encodeURIComponent(task.id)}&entry=${encodeURIComponent(task.context?.kind || 'query')}`;
+}
+
 function makeState(taskId) {
   const tasks = store.taskOrder
     .map((id) => store.tasks[id])
@@ -567,6 +606,21 @@ const server = http.createServer(async (req, res) => {
   const pathname = parsedUrl.pathname;
 
   // ---- Control Endpoints ----
+  if (pathname.startsWith('/__ctrl/evidence/')) {
+    const caseId = decodeURIComponent(pathname.slice('/__ctrl/evidence/'.length));
+    const redirect = loadEvidenceCaseSnapshot(caseId);
+    if (!redirect) {
+      sendJson(res, 404, {
+        error: `Evidence case not found: ${caseId}`,
+        available: CASES_EVIDENCE.map((c) => c.id),
+      });
+      return;
+    }
+    res.writeHead(302, { Location: redirect, 'Cache-Control': 'no-store' });
+    res.end();
+    return;
+  }
+
   if (pathname.startsWith('/__ctrl/case/')) {
     const caseId = decodeURIComponent(pathname.slice('/__ctrl/case/'.length));
     const redirect = loadCaseSnapshot(caseId);

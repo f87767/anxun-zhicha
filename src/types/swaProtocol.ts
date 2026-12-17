@@ -61,6 +61,9 @@ export interface Ref {
   source_id?: string;
   sha256?: string;
   restriction?: string;
+  /** Optional display fields agreed in Task 01 (backward-compatible extension; shared protocol unchanged) */
+  location_summary?: string;
+  location_count?: number;
 }
 
 export interface Attachment {

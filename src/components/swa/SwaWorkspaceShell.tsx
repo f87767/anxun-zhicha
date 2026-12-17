@@ -18,6 +18,7 @@ import { SwaConversationPane, type ConversationLayoutMode } from './SwaConversat
 import { SwaMaterialPanel, type MaterialTabKey } from './SwaMaterialPanel';
 import { NoticeBanner } from './NoticeBanner';
 import { classifyOperationError } from '../../utils/errorRecovery';
+import { formatRefLocation, resolveTurnEvidence } from '../../utils/evidenceLocation';
 
 interface Props {
   entryKind: 'query' | 'inspection';
@@ -104,6 +105,7 @@ export const SwaWorkspaceShell: React.FC<Props> = ({
     queryEvidenceOpen,
     openQueryEvidence,
     closeQueryEvidence,
+    focusedTurnId,
     startBlankQuery,
     createNewTask,
     refreshActiveTask,
@@ -219,18 +221,30 @@ export const SwaWorkspaceShell: React.FC<Props> = ({
         (m) => m.role === 'user' && m.client_turn_id === sourceMsg.client_turn_id,
       );
       const sourceQuestion = matchedUserMsg?.text || sourceTask?.name || '';
-      // Dereference only readable metadata (title/version/location/quote) — NEVER copy old E-codes as active refs!
+      // Dereference only readable metadata (title/version/short location/quote) — NEVER copy old E-codes as active refs!
+      const seenCodes = new Set<string>();
       const sourceRefs = (sourceMsg.refs || [])
+        .map((rawCode) => (rawCode || '').trim())
+        .filter((code) => {
+          if (!code || seenCodes.has(code)) return false;
+          seenCodes.add(code);
+          return true;
+        })
         .map((code) => sourceTask?.refs.find((r) => r.ref === code))
         .filter((r): r is NonNullable<typeof r> => Boolean(r))
-        .map((r) => ({
-          title: r.title,
-          version: r.version,
-          location: r.location,
-          quote: r.quote,
-          grade: r.grade,
-          validAtTransfer: r.valid,
-        }));
+        .map((r) => {
+          const loc = formatRefLocation(r);
+          return {
+            title: r.title,
+            version: r.version,
+            location: r.location,
+            location_summary: loc.summary,
+            location_count: loc.count,
+            quote: r.quote,
+            grade: r.grade,
+            validAtTransfer: r.valid,
+          };
+        });
       const pendingSet = new Set<string>([
         ...(sourceMsg.result?.warnings || []),
         ...(sourceTask?.warnings || []),
@@ -301,6 +315,10 @@ export const SwaWorkspaceShell: React.FC<Props> = ({
   const hasAnyBoundContext = Boolean(
     ctx && (ctx.enterprise_id || ctx.case_id || ctx.item_id || ctx.condition_version),
   );
+  const turnEvidence = activeTask ? resolveTurnEvidence(activeTask, focusedTurnId) : null;
+  const currentTurnRefCount = turnEvidence
+    ? turnEvidence.currentItems.length + turnEvidence.missingRefCodes.length
+    : 0;
   const queryMaterialCount =
     (activeTask?.refs.length || 0) + (activeTask?.attachments.length || 0);
 
@@ -406,7 +424,7 @@ export const SwaWorkspaceShell: React.FC<Props> = ({
           </div>
 
           {/* Right: Meaningful Contextual Controls */}
-          <div className="flex items-center gap-2 flex-wrap shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap min-w-0 max-w-full">
             {/* Query Mode: Open/Close Evidence Panel + Local Blank New Query */}
             {effectiveKind === 'query' && (
               <>
@@ -415,21 +433,23 @@ export const SwaWorkspaceShell: React.FC<Props> = ({
                     type="button"
                     data-testid="collapse-evidence-btn"
                     onClick={closeQueryEvidence}
-                    className="h-8.5 px-3 rounded-lg border border-[#E5E5E3] bg-white hover:bg-[#EFEFED] text-[13px] text-[#18181B] inline-flex items-center gap-1.5 cursor-pointer"
+                    className="h-8 sm:h-8.5 px-2.5 sm:px-3 rounded-lg border border-[#E5E5E3] bg-white hover:bg-[#EFEFED] text-[12.5px] sm:text-[13px] text-[#18181B] inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     <PanelRightClose className="w-3.5 h-3.5 text-[#71717A]" />
                     收起资料
                   </button>
                 ) : (
-                  queryMaterialCount > 0 && (
+                  (currentTurnRefCount > 0 || queryMaterialCount > 0) && (
                     <button
                       type="button"
                       data-testid="open-evidence-btn"
                       onClick={() => openQueryEvidence()}
-                      className="h-8.5 px-3 rounded-lg border border-[#DF5A2B] bg-[#FFF4F0] hover:bg-[#FDE8E0] text-[13px] text-[#DF5A2B] font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                      className="h-8 sm:h-8.5 px-2.5 sm:px-3 rounded-lg border border-[#DF5A2B] bg-[#FFF4F0] hover:bg-[#FDE8E0] text-[12.5px] sm:text-[13px] text-[#DF5A2B] font-medium inline-flex items-center gap-1.5 cursor-pointer"
                     >
                       <BookOpen className="w-3.5 h-3.5" />
-                      打开依据（{queryMaterialCount}）
+                      {currentTurnRefCount > 0
+                        ? `打开依据（${currentTurnRefCount}）`
+                        : `任务资料（${queryMaterialCount}）`}
                     </button>
                   )
                 )}
@@ -438,7 +458,7 @@ export const SwaWorkspaceShell: React.FC<Props> = ({
                   type="button"
                   data-testid="topbar-new-query-btn"
                   onClick={() => requestGuardedAction('新建查询', startBlankQuery)}
-                  className="h-8.5 px-3 rounded-lg border border-[#E5E5E3] bg-white hover:bg-[#EFEFED] text-[13px] text-[#18181B] inline-flex items-center gap-1 cursor-pointer"
+                  className="h-8 sm:h-8.5 px-2.5 sm:px-3 rounded-lg border border-[#E5E5E3] bg-white hover:bg-[#EFEFED] text-[12.5px] sm:text-[13px] text-[#18181B] inline-flex items-center gap-1 cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5 text-[#DF5A2B]" />
                   新建查询
@@ -449,7 +469,7 @@ export const SwaWorkspaceShell: React.FC<Props> = ({
             <button
               type="button"
               onClick={() => void refreshActiveTask(true)}
-              className="h-8.5 px-2.5 rounded-lg border border-[#E5E5E3] bg-white hover:bg-[#EFEFED] text-[#71717A] hover:text-[#18181B] cursor-pointer"
+              className="h-8 sm:h-8.5 px-2 sm:px-2.5 rounded-lg border border-[#E5E5E3] bg-white hover:bg-[#EFEFED] text-[#71717A] hover:text-[#18181B] cursor-pointer"
               title="刷新服务端最新状态"
             >
               <RefreshCw className="w-3.5 h-3.5" />
@@ -501,11 +521,15 @@ export const SwaWorkspaceShell: React.FC<Props> = ({
 
             {/* Narrow Screen Single-Column Switcher (ONLY shown when both panes are active!) */}
             {showMaterialPane && (
-              <div className="inline-flex lg:hidden items-center rounded-xl border border-[#E5E5E3] bg-[#F7F7F5] p-0.5">
+              <div
+                data-testid="narrow-pane-switcher"
+                className="inline-flex lg:hidden items-center rounded-xl border border-[#E5E5E3] bg-[#F7F7F5] p-0.5 max-w-full"
+              >
                 <button
                   type="button"
+                  data-testid="narrow-pane-chat-btn"
                   onClick={() => setNarrowActivePane('chat')}
-                  className={`px-2.5 py-1 rounded-lg text-[13px] font-medium cursor-pointer ${
+                  className={`px-2.5 py-1 rounded-lg text-[12.5px] font-medium cursor-pointer ${
                     narrowActivePane === 'chat'
                       ? 'bg-white text-[#DF5A2B] border border-[#E5E5E3]'
                       : 'text-[#52525B]'
@@ -515,8 +539,9 @@ export const SwaWorkspaceShell: React.FC<Props> = ({
                 </button>
                 <button
                   type="button"
+                  data-testid="narrow-pane-material-btn"
                   onClick={() => setNarrowActivePane('material')}
-                  className={`px-2.5 py-1 rounded-lg text-[13px] font-medium cursor-pointer ${
+                  className={`px-2.5 py-1 rounded-lg text-[12.5px] font-medium cursor-pointer ${
                     narrowActivePane === 'material'
                       ? 'bg-white text-[#DF5A2B] border border-[#E5E5E3]'
                       : 'text-[#52525B]'
