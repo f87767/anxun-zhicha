@@ -15,6 +15,14 @@ const starters=[
   ['risk','分析现场风险','3 号冲床防护联锁指示异常，现场还要核实什么？',ShieldCheck],
   ['report','起草核查报告','请根据已提供的材料编写一份核查报告，列出证据和待核清单。',FileText],
 ] as const
+const contextual=[
+  ['risk','梳理待核问题','请区分目前已知事实与风险假设，列出还需要核实的关键证据。',ShieldCheck],
+  ['report','整理行动清单','按当前事项梳理待核内容、建议分工和下一步，未确认的信息请注明。',FileText],
+] as const
+const article=[
+  ['law','解读当前条款','请根据当前条文，说明适用对象、具体要求和需要保留的记录。',Scale],
+  ['law','转为核查问题','将当前条款整理成现场核查问题，分别列出需要查看的资料。',BookOpen],
+] as const
 function fresh(context=''):Session{return {id:crypto.randomUUID(),turns:[],files:[],mode:'general',context}}
 function choose(query:string,current:Mode):Mode {
   if (/生成.*报告|起草.*报告|编写.*报告/.test(query)) return 'report'
@@ -30,8 +38,11 @@ export default function Assistant(p:Options){
   const seen=useRef<number|undefined>(undefined),lock=useRef(false),all=useRef(list)
   all.current=list
   const update=(s:Session,change:Partial<Session>)=>setList(xs=>xs.map(x=>x.id===s.id?{...x,...change}:x))
-  const context=p.side?p.context:(active.context||p.context)
+  const context=active.context||p.context
   const scope=active.files.length?(last?.context||'仅核对本次授权资料'):(context||company+'（样例）')
+  const choices=active.files.length?starters.filter(([m])=>m==='report'):
+    /\b[A-Z]\d{2}(?:-\d{2})?\.\d+/.test(context)?article:
+    p.side||/H-\d+|R-\d+|未授权/.test(context)?contextual:starters
   const lawEnabled=p.mods.includes('Q')
   const canUse=(key:string)=>key==='law'?lawEnabled:key!=='risk'||p.mods.some(x=>x==='H'||x==='R')
   function activate(s:Session) {
@@ -153,9 +164,9 @@ export default function Assistant(p:Options){
     <div className="axai-scope" title={scope}><span>当前关联</span><p>{scope}</p></div>
     <div className="axai-stream" ref={stream} aria-live="polite">
       {!last&&!busy&&<section className="axai-welcome">
-        <Sparkles/><h2>{active.files.length?'想核对这些资料的哪些内容？':'今天想核对什么？'}</h2>
-        <p>{active.files.length?'仅使用本次授权的企业资料，撤回后会清除相关问答。':'从一条规定、一份资料或一个现场问题开始。'}</p>
-        <div>{starters.filter(([k])=>canUse(k)&&(!active.files.length||k==='report')).map(([m,title,text,I])=>
+        <Sparkles/><h2>{active.files.length?'想核对这些资料的哪些内容？':p.side?'围绕当前事项提问':'今天想核对什么？'}</h2>
+        <p>{active.files.length?'仅使用本次授权的企业资料，撤回后会清除相关问答。':p.side?'可编辑下方问题，也可以选用以下提问。':'从一条规定、一份资料或一个现场问题开始。'}</p>
+        <div>{choices.filter(([k])=>canUse(k)).map(([m,title,text,I])=>
           <button key={m} onClick={()=>{setQ(text);update(active,{mode:m});composer.current?.focus()}}><b><I/>{title}</b>{text}</button>)}</div>
       </section>}
       {active.turns.map(t=><article key={t.id}>

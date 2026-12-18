@@ -18,7 +18,7 @@
 .axai-history button{text-align:left;overflow-wrap:anywhere}
 .axai-stream{flex:1;min-height:0;overflow-y:auto;overflow-wrap:anywhere;overscroll-behavior:contain;padding:16px max(18px,calc((100% - 825px)/2))}
 .axai-welcome{max-width:720px;margin:clamp(6px,4vh,58px) auto;text-align:center}
-.axai-welcome>svg{width:32px;height:32px;color:var(--a)}
+.axai-welcome>svg{display:block;margin:0 auto;width:32px;height:32px;color:var(--a)}
 .axai-welcome h2{font-size:24px;margin:5px 0}
 .axai-welcome p{color:var(--muted)}
 .axai-welcome>div{display:grid;grid-template-columns:1fr 1fr;margin:24px auto;gap:12px}
@@ -58,7 +58,9 @@
 .axai-lit{background:#fff2cf;border-left:3px solid #db9b45;padding:12px;line-height:1.9}
 .axai-side header{padding:14px 12px}
 .axai-side header button{padding:6px;border:0}
-.axai-side .axai-welcome>div{grid-template-columns:1fr}
+.axai-side .axai-welcome{margin:12px auto}
+.axai-side .axai-welcome>div{grid-template-columns:1fr;margin:16px auto}
+.axai-side .axai-welcome button{padding:12px}
 .axai-side .axai-welcome h2{font-size:20px}
 .axai-side .axai-scope p{white-space:normal;max-height:84px;overflow:auto}
 @media(max-width:720px){.axai{height:calc(100dvh - 100px);min-height:440px}.axai header{padding:8px}.axai header b{font-size:14px}.axai header button,.axai button{padding:6px 4px;font-size:12px}.axai .axai-welcome>div{grid-template-columns:1fr}.axai .axai-welcome button{padding:10px}.axai-compose{padding:7px}.axai .axai-send{padding:7px 10px}}
