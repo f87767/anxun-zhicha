@@ -1,6 +1,7 @@
 // Domain types for the two read-only screens. These do not define wire endpoints.
 export type Scope = 'temporary' | 'external_readonly'
 export interface Access {
+  controlAnalysis: boolean
   scope: Scope
   notice: string
   maxFiles: number
@@ -12,6 +13,7 @@ export interface Access {
 export type ReadState = 'unread' | 'original_only' | 'partial' | 'text' | 'table' | 'empty' | 'failed' | 'over_limit'
 export interface Item {
   file_id: string
+  sha256?: string
   bytes: number
   revision: string
   name: string
@@ -40,6 +42,7 @@ export interface Ref {
   snapshot_id: string
 }
 export interface Snapshot extends Ref {
+  controlAnalysis: boolean
   scope: Scope
   entity: string
   expires?: number
@@ -50,6 +53,9 @@ export interface Snapshot extends Ref {
   options?: Options
 }
 export interface Source {
+  anchor?: string
+  before?: string
+  after?: string
   label: string
   text: string
   table?: string

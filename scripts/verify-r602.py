@@ -8,8 +8,9 @@ out = Path(sys.argv[2]).resolve()
 shots = out/'screens'
 shots.mkdir(parents=True,exist_ok=True)
 samples = root/'handoff'/'samples'
-base = 'http://127.0.0.1:5175/?demo=enterprise'
-lab = 'http://127.0.0.1:18112/r6/v1'
+front = 'http://127.0.0.1:%d/' % int(os.getenv('R602_PORT','5175'))
+base = front+'?demo=enterprise'
+lab = 'http://127.0.0.1:%d/r6/v1' % int(os.getenv('R602_API_PORT','18112'))
 records, errors, responses = [], [], []
 seven = sorted((samples/'inventory').iterdir(), key=lambda f: ('副本' in f.name, f.name))
 batch = sorted((root/'batch36').iterdir())
@@ -21,7 +22,7 @@ with sync_playwright() as pw:
         p.set_default_timeout(5500)
         p.on('dialog',lambda d:d.accept())
         p.on('pageerror',lambda e: errors.append(str(e)))
-        p.on('request',lambda r: errors.append('unexpected request') if r.url.startswith(('http:','https:')) and not r.url.startswith(('http://127.0.0.1:5175/',lab+'/')) else None)
+        p.on('request',lambda r: errors.append('unexpected request') if r.url.startswith(('http:','https:')) and not r.url.startswith((front,lab+'/')) else None)
         p.on('response',lambda r: responses.append((r.request.method,r.url.split('/')[-1],r.status)) if r.url.startswith(lab+'/') else None)
         return p
     def btn(name,scope=None):

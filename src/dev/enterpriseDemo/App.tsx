@@ -612,7 +612,7 @@ export default function App() {
   const content = localMode ? (
     LocalCheck && (serviceInventory || serviceReview) ? (
       <Suspense fallback={<p role="status">正在核验本地服务…</p>}>
-        <LocalCheck key={view} scope={serviceReview ? 'external_readonly' : 'temporary'} />
+        <LocalCheck key={view} scope={serviceReview ? 'external_readonly' : 'temporary'} products={s.mods} />
       </Suspense>
     ) : <section className="panel pad"><h2>当前入口不可用</h2>
       <p>请核对开发环境、组件开关与产品权限。未读取任何任务。</p></section>

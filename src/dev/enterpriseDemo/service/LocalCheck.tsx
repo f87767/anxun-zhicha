@@ -5,6 +5,8 @@ import * as api from './adapter'
 import { batches, ServiceError, type Access, type Batch, type Conditions, type Item,
   type Plan, type Preview, type Receipt, type Row, type Scope, type Snapshot, type Source } from './contract'
 import Review from './Review'
+import ControlCheck from './ControlCheck'
+import { boundFile, enabledProducts, type Citation } from './control'
 import './local.css'
 
 const labels = {
@@ -23,7 +25,7 @@ const newId = () => crypto.randomUUID()
 window.addEventListener('storage',e=>{ if (!e.key || e.key===suiteKey) api.forgetAll() })
 window.addEventListener('pagehide',api.forgetAll)
 
-export default function LocalCheck({scope}:{scope:Scope}) {
+export default function LocalCheck({scope,products}:{scope:Scope; products:readonly string[]}) {
   const external=scope==='external_readonly'
   const [caps,access]=useState<Access>()
   const [snapshot,show]=useState<Snapshot>()
@@ -129,7 +131,7 @@ export default function LocalCheck({scope}:{scope:Scope}) {
       try {
         const latest=await api.inventory(scope,ctrl.signal)
         if (!ctrl.signal.aborted) {
-          if (latest.snapshot_id!==snapshot.snapshot_id) {
+          if (latest.snapshot_id!==snapshot.snapshot_id || latest.controlAnalysis!==snapshot.controlAnalysis) {
             clear(); apply(latest); fail('服务端授权范围已更新，请重新核对。')
           }
           if (!document.hidden) mask(false)
@@ -159,7 +161,7 @@ export default function LocalCheck({scope}:{scope:Scope}) {
   function begin() {
     edit(undefined)
     void perform('正在建立独立临时任务',async signal=>{
-      const s=await api.create(scope,signal)
+      const s=await api.create(scope,signal,caps?.controlAnalysis ? products : [])
       if(!signal.aborted)apply(s)
     })
   }
@@ -230,11 +232,11 @@ export default function LocalCheck({scope}:{scope:Scope}) {
       if(!signal.aborted)setPreview(v)
     },true)
   }
-  function preview(f:Item,table?:string,start=0,row?:Row) {
+  function preview(f:Item,table?:string,start=0,row?:Row,cite?:Citation) {
     if (!snapshot)return
     const previous=receipt
     void perform('核验可见版本并读取来源',async signal=>{
-      const source=await api.source(snapshot,f,signal,table,start,row)
+      const source=await api.source(snapshot,f,signal,table,start,row,cite)
       if(!signal.aborted){open({file:f,source});result(previous)}
     },true)
   }
@@ -297,6 +299,11 @@ export default function LocalCheck({scope}:{scope:Scope}) {
       </details>}
     </section>
     {summary && snapshot && <>
+      {__R603_DEV__ && !external && !!summary.selected && !selected.length &&
+        caps?.controlAnalysis && snapshot.controlAnalysis && enabledProducts(products).length>0 &&
+        <ControlCheck key={snapshot.task_id+'-'+snapshot.snapshot_id} snapshot={snapshot}
+          disabled={!!busy} revoke={handle}
+          locate={cite=>preview(boundFile(snapshot,cite),cite.table_id,cite.index,undefined,cite)} />}
       <section className="panel pad rc-stack">
         <div className="between"><h2>当前授权资料</h2>
           {snapshot.entity && <span className="tag blue">{snapshot.entity}</span>}</div>
@@ -337,10 +344,20 @@ export default function LocalCheck({scope}:{scope:Scope}) {
           <div className="between"><h2>授权来源</h2><button aria-label="关闭来源" onClick={()=>open(undefined)}><X size={20}/></button></div>
           <h3>{detail.file.name}</h3>
           <p className="muted">版本 {detail.file.revision}</p>
+          {detail.source.anchor && <div className="between">
+            <span className="tag blue">引用原文</span>
+            <button className="link" disabled={!!busy} onClick={()=>withdraw(detail.file)}>
+              <Trash2 size={14}/>撤回此件
+            </button>
+          </div>}
           <div className="row">{detail.file.tables.map(t=>
             <button className="link" key={t.id} onClick={()=>preview(detail.file,t.id)}>回看表格 {t.label}</button>)}</div>
           <b>{detail.source.label}</b>
-          <pre>{detail.source.text}</pre>
+          {detail.source.anchor ? <div className="ca-context">
+            {detail.source.before && <p>{detail.source.before}</p>}
+            <pre data-testid="analysis-anchor">{detail.source.anchor}</pre>
+            {detail.source.after && <p>{detail.source.after}</p>}
+          </div> : <pre>{detail.source.text}</pre>}
           {!!detail.source.next && <button className="btn" onClick={()=>preview(detail.file,detail.source.table,detail.source.next)}>后续原行</button>}
         </aside>
       </div>}

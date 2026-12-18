@@ -1,9 +1,10 @@
 import { ServiceError, validateReceipt, type Scope, type Access, type Batch,
   type Snapshot, type Source, type Item, type Plan, type Row, type Receipt, type Preview } from './contract'
+import { anchorSource, checkedReport, enabledProducts, type Citation, type Decision } from './control'
 
 // Fixed origin from the local lab contract. Never derive an upload target from a URL,
 // browser storage, or an API response. This module is excluded from both builds.
-const base = 'http://127.0.0.1:18112/r6/v1'
+const base = __R603_DEV__ ? 'http://127.0.0.1:18116/r6/v1' : 'http://127.0.0.1:18112/r6/v1'
 type Dict = Record<string, unknown>
 function requireOk(condition: unknown): asserts condition {
   if (!condition) throw new ServiceError('服务回执缺失或与当前授权范围不一致，已停止展示。')
@@ -23,7 +24,7 @@ function order(v: unknown): unknown {
   return v
 }
 
-type Task = { id: string; scope: Scope; token: string; expires: number; plan?: {id:string; fingerprint:string} }
+type Task = { id: string; scope: Scope; token: string; expires: number; controlAnalysis:boolean; plan?: {id:string; fingerprint:string} }
 // Only a handle is retained during navigation in this document. No local storage,
 // deep links, downloadable originals or cached receipts.
 const current = new Map<Scope,Task>()
@@ -43,7 +44,7 @@ async function call(signal:AbortSignal, path:string, method='GET', body?:FormDat
   if (batchKey) headers['Idempotency-Key']=batchKey
   const multipart = body instanceof FormData
   if (body && !multipart) headers['Content-Type']='application/json'
-  const timeout = AbortSignal.timeout(30000)
+  const timeout = AbortSignal.timeout(path==='/analysis' && method==='POST' ? 240000 : 30000)
   try {
     const response = await fetch(base + (task ? '/tasks/' + task.id : '') + path, {
       headers, method, body: multipart ? body : body && JSON.stringify(body),
@@ -75,7 +76,7 @@ async function call(signal:AbortSignal, path:string, method='GET', body?:FormDat
     return data
   } catch (error) {
     if (signal.aborted || error instanceof ServiceError) throw error
-    throw new ServiceError(timeout.aborted?'服务响应超时，已停止本次核对。':'本地服务未连接。请确认本机 R6-02 服务已启动，再重新连接。',true)
+    throw new ServiceError(timeout.aborted?'服务响应超时，已停止本次核对。':'本地服务未连接。请确认本机实验服务已启动，再重新连接。',true)
   }
 }
 
@@ -91,6 +92,7 @@ export async function connect(scope:Scope, signal:AbortSignal):Promise<Access> {
   const maxTaskFiles=Math.min(count(limits.files_per_task),scope==='temporary'?Infinity:count(limits.ledger_files))
   requireOk(maxFiles && maxFileBytes && maxTaskFiles && maxTaskBytes)
   return {scope,notice:str(data.notice),maxFiles,maxFileBytes,maxTaskBytes,maxTaskFiles,
+    controlAnalysis:__R603_DEV__ && scope==='temporary' && f.control_analysis===true,
     retain: '任务最长保留 ' + count(limits.ttl_seconds)/60 + ' 分钟'}
 }
 
@@ -100,12 +102,15 @@ function taskFor(scope: Scope, s?: Snapshot) {
   return t
 }
 
-export async function create(scope: Scope, signal:AbortSignal) {
-  const data=await call(signal,'/tasks','POST',{scope})
+export async function create(scope: Scope, signal:AbortSignal, modules:readonly string[]=[]) {
+  const products=enabledProducts(modules)
+  const request=__R603_DEV__ && scope==='temporary' ? {scope,products} : {scope}
+  const data=await call(signal,'/tasks','POST',request)
   const expires=Date.parse(str(data.expires_at))
   requireOk(data.scope===scope && expires>Date.now() && id(data.snapshot_id))
   signal.throwIfAborted()
-  current.set(scope,{scope,id:id(data.task_id),token:str(data.access_token),expires})
+  const controlAnalysis=__R603_DEV__ && scope==='temporary' && !!products.length && data.control_analysis===true
+  current.set(scope,{scope,id:id(data.task_id),token:str(data.access_token),expires,controlAnalysis})
   return inventory(scope,signal)
 }
 
@@ -119,6 +124,7 @@ function normalize(data:Dict, scope:Scope):Snapshot {
     const read=str(f.read_state)
     requireOk(['unread','original_only','partial','text','table','empty','failed','over_limit'].includes(read))
     return {file_id:id(f.file_id), bytes:count(f.bytes), revision:id(f.revision), name:str(f.name), read_state:read as Item['read_state'],
+      sha256:typeof f.sha256==='string' ? f.sha256 : undefined,
       review_state:str(f.review_state),flags:texts(f.flags),duplicate_of:f.duplicate_of===null?null:id(f.duplicate_of),
       evidence:str(f.evidence),reason:str(f.message),usable:read==='table' && f.statistics_eligible===true,
       tables:views.map(t=>({id:str(t.table_id),label:str(t.locator)}))}
@@ -146,6 +152,7 @@ function normalize(data:Dict, scope:Scope):Snapshot {
   requireOk(suggestions.every(v=>v.basis.every(k=>ids.has(k))))
   return {
     task_id:id(data.task_id),snapshot_id:id(data.snapshot_id),scope,entity:entities.join('、'),
+    controlAnalysis:__R603_DEV__ && data.control_analysis===true && taskFor(scope).controlAnalysis,
     expires:Date.parse(str(data.expires_at)),confirmed:data.confirmed_plan_id?id(data.confirmed_plan_id):undefined,
     files,options,suggestions,
     summary:{ selected,readable:count(summary.readable),distinct_readable:count(summary.distinct_readable),
@@ -184,7 +191,7 @@ export async function close(s:Snapshot,signal:AbortSignal) {
   forget(s.scope)
 }
 
-export async function source(s:Snapshot, f:Item, signal:AbortSignal, table?:string, start=0, row?:Row):Promise<Source> {
+export async function source(s:Snapshot, f:Item, signal:AbortSignal, table?:string, start=0, row?:Row, cite?:Citation):Promise<Source> {
   const qs=new URLSearchParams({revision:f.revision})
   if (table) {
     requireOk(f.tables.some(t=>t.id===table))
@@ -194,6 +201,7 @@ export async function source(s:Snapshot, f:Item, signal:AbortSignal, table?:stri
   const data=await call(signal,'/files/'+f.file_id+'?'+qs,'GET',undefined,taskFor(s.scope,s),s.snapshot_id)
   const item=obj(data.source)
   requireOk(item.file_id===f.file_id && item.revision===f.revision && item.name===f.name)
+  if (cite) return anchorSource(cite,item)
   const parts=list(item.parts).map(obj).map(p=>str(p.location)+'　'+str(p.text))
   if (table) {
     requireOk(item.table_id===table)
@@ -205,6 +213,28 @@ export async function source(s:Snapshot, f:Item, signal:AbortSignal, table?:stri
       next:!row && entries.length===10?count(entries[9].index)+1:undefined}
   }
   return {label:f.name,text:parts.join('\n\n') || (item.metadata ? JSON.stringify(item.metadata,null,2) : str(item.message))}
+}
+
+type AnalysisRequest = {question:string} | {candidate_id:string; decision:Decision}
+
+export async function analysis(s:Snapshot, signal:AbortSignal, request?:AnalysisRequest) {
+  const t=taskFor(s.scope,s)
+  requireOk(__R603_DEV__ && s.scope==='temporary' && s.controlAnalysis && t.controlAnalysis)
+  const decision=request && 'candidate_id' in request
+  const path=decision ? '/analysis/decision' : '/analysis'
+  const data=await call(signal,path,request?'POST':'GET',request,t,s.snapshot_id)
+  const report=checkedReport(s,data)
+  if (request) {
+    requireOk(report)
+    if ('candidate_id' in request) {
+      requireOk(report.candidates.some(c=>c.id===request.candidate_id && c.state===request.decision))
+    } else {
+      requireOk(report.question.trim()===request.question.trim())
+    }
+    const current=await inventory(s.scope,signal)
+    requireOk(current.snapshot_id===s.snapshot_id && current.controlAnalysis)
+  }
+  return report
 }
 
 function rulesOf({tables,task_id,snapshot_id,scope,...rules}:Plan) {
