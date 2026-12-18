@@ -329,9 +329,39 @@ const FixtureInnerHost: React.FC<InnerHostProps> = ({
   );
 };
 
+// Chromium can queue a reload of the old history URL before popstate's
+// replaceState reaches the browser. Remember only the simulated scope for
+// this tab and this history entry, never a task or an enterprise demo URL.
+function guardFixtureReload(url: URL, preset?: S01FixturePresetId) {
+  const key = 'anxun.fixture.history';
+  const entry = (window as Window & { navigation?: { currentEntry?: { key: string } } }).navigation?.currentEntry?.key;
+  if (!entry || url.searchParams.has('demo')) return;
+  try {
+    if (preset) {
+      if (url.searchParams.get('fixture_preset') !== preset) {
+        sessionStorage.setItem(key, JSON.stringify({ entry, preset }));
+      } else {
+        sessionStorage.removeItem(key);
+      }
+      return;
+    }
+    const nav = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined;
+    if (nav?.type !== 'reload') return;
+    const saved = JSON.parse(sessionStorage.getItem(key) || 'null');
+    if (saved?.entry !== entry || !S01_FIXTURE_PRESETS.some(p => p.id === saved.preset)) return;
+    if (url.searchParams.get('fixture_preset') === saved.preset) return;
+    url.searchParams.set('fixture_preset', saved.preset);
+    url.searchParams.delete('task');
+    window.history.replaceState(null, '', url);
+  } catch {
+    // Browsers without session storage retain the normal URL-only behaviour.
+  }
+}
+
 function readInitialFixturePreset(): S01FixturePresetId {
   try {
     if (typeof window === 'undefined') return 'legacy';
+    if (__R603_CLOSE_DEV__) guardFixtureReload(new URL(window.location.href));
     const raw = new URLSearchParams(window.location.search).get('fixture_preset');
     if (raw && S01_FIXTURE_PRESETS.some((p) => p.id === raw)) {
       return raw as S01FixturePresetId;
@@ -351,6 +381,7 @@ const FixtureDevHost: React.FC<HostProps> = (props) => {
     const sync = () => {
       const u = new URL(window.location.href);
       if (u.searchParams.has('demo') || (presetId === 'legacy' && !u.searchParams.has('fixture_preset'))) return;
+      if (__R603_CLOSE_DEV__) guardFixtureReload(u, presetId);
       u.searchParams.set('fixture_preset', presetId);
       window.history.replaceState(window.history.state, '', u);
     };
