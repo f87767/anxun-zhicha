@@ -24,6 +24,9 @@ import { machines, today } from './model'
 import type { Props, Hazard, Flow, View } from './model'
 import './hazards.css'
 import { PhotoPicker } from './PhotoPicker'
+const ProfessionalLinks = __WORKBENCH__
+  ? React.lazy(() => import('./Professional').then(m => ({ default: m.ProfessionalLinks })))
+  : null
 
 const colors: Record<Flow, string> = {
   待核查: 'blue',
@@ -207,7 +210,9 @@ function Detail({
   const assignedBy = h.logs.find((l) => l.action === '派发整改')
   const designated = h.reviewer || assignedBy?.note.split(' · 复查人 ')[1] || ''
   const old = p.hazards.find((i) => i.id === h.recurId)
-  const r = p.mods.includes('R') && p.risks.find((i) => i.id === h.riskId)
+  const r = p.mods.includes('R')
+    ? p.risks.find((i) => i.id === h.riskId && i.device === h.device && i.area === h.area)
+    : undefined
   const matches = p.hazards.filter(
     (i) =>
       i.id !== h.id &&
@@ -286,7 +291,8 @@ function Detail({
       : checking
         ? {
             photoId: photo || undefined,
-            riskId: nega ? undefined : risk || undefined,
+            riskId: nega ? undefined : !p.mods.includes('R') ? h.riskId :
+              p.risks.find(i => i.id === risk && i.area === h.area && i.device === h.device)?.id,
             docId: doc || undefined,
             recurId: nega ? undefined : recur || undefined,
           }
@@ -322,6 +328,7 @@ function Detail({
           ))}
         </div>
       )}
+      {ProfessionalLinks && <React.Suspense fallback={null}><ProfessionalLinks p={p} r={r} h={h}/></React.Suspense>}
       <div className="hz-meta">
         <span>
           <MapPin size={15} />
@@ -454,7 +461,7 @@ function Detail({
               关联已有风险
               <select value={risk} onChange={(e) => setRisk(e.target.value)}>
                 <option value="">不关联</option>
-                {p.risks.map((i) => (
+                {p.risks.filter(i => i.area === h.area && i.device === h.device).map((i) => (
                   <option key={i.id} value={i.id}>
                     {i.id} · {i.title}
                   </option>

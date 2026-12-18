@@ -15,6 +15,9 @@ import {
 import type { Props, Risk } from './model'
 import { machines, today } from './model'
 import './risks.css'
+const ProfessionalLinks = __WORKBENCH__
+  ? React.lazy(() => import('./Professional').then(m => ({ default: m.ProfessionalLinks })))
+  : null
 
 const levels: Risk['level'][] = ['重大', '较大', '一般', '低', '待评估']
 const checks: Risk['check'][] = ['异常', '待复评', '待验证', '有效']
@@ -66,7 +69,9 @@ function RiskDrawer({
   const [device, setDevice] = useState('')
   const review = r && r.level !== '待评估'
   const source = p.docs.find((x) => x.id === (r ? r.docId : newDoc))
-  const linked = r && p.mods.includes('H') ? p.hazards.filter((x) => x.riskId === r.id) : []
+  const linked = r && p.mods.includes('H')
+    ? p.hazards.filter(x => x.riskId === r.id && x.area === r.area && x.device === r.device && x.status !== '已排除')
+    : []
   const action =
     mode === 'new'
       ? '登记风险情景'
@@ -224,6 +229,7 @@ function RiskDrawer({
         )}
         {mode === 'detail' && r ? (
           <React.Fragment>
+            {ProfessionalLinks && <React.Suspense fallback={null}><ProfessionalLinks p={p} r={r}/></React.Suspense>}
             <div className="rk-sequence">
               <div>
                 <small>作业对象</small>
@@ -578,6 +584,10 @@ function RiskPage(p: Props) {
           <h1>{title}</h1>
           <p className="muted">{subtitle}</p>
         </div>
+        {__WORKBENCH__ && key === 'risk' && <div className="row">
+          <button className="btn" data-testid="risk-map" onClick={() => p.go('pro', 'map')}>风险地图</button>
+          <button className="btn" onClick={() => p.go('identify')}>风险辨识</button>
+        </div>}
         {key === 'control' || key === 'recheck' ? (
           <button className="btn" onClick={() => p.go('risk')}>
             返回风险清单

@@ -75,7 +75,9 @@ const CONTROL_STATUS_STYLE: Record<
   not_applicable: { label: '不适用', cls: 'bg-[#F3F3F1] text-[#71717A]', border: 'border-[#E5E5E3]' },
 };
 
-export const ProSceneWorkbenchPanel: React.FC = () => {
+// A study embedded in the enterprise desk receives its exact scene and tool
+// from the parent. Keep the standalone workspace navigation out of that view.
+export const ProSceneWorkbenchPanel: React.FC<{ embeddedStudy?: boolean }> = ({ embeddedStudy }) => {
   const {
     demoRole,
     activeSceneId,
@@ -154,7 +156,7 @@ export const ProSceneWorkbenchPanel: React.FC = () => {
 
   // Re-hydrate working editors from persisted analysis records whenever scene or persisted records change
   useEffect(() => {
-    const available = showAllTools ? scene.allApplicableTools : scene.recommendedTools;
+    const available = showAllTools || embeddedStudy ? scene.allApplicableTools : scene.recommendedTools;
     if (!available.includes(activeToolKey)) {
       setActiveToolKey(scene.recommendedTools[0]);
     }
@@ -447,7 +449,7 @@ export const ProSceneWorkbenchPanel: React.FC = () => {
   return (
     <div className="space-y-4">
       {/* Slimmed 2-Line Unified Context Header (Section 5.4 & 5.6: puts analysis tools high in the viewport!) */}
-      <div className="bg-white border border-[#E5E5E3] rounded-2xl px-4 py-3.5 space-y-2.5">
+      {!embeddedStudy && <div className="bg-white border border-[#E5E5E3] rounded-2xl px-4 py-3.5 space-y-2.5">
         {/* Line 1: Return breadcrumb + Scene Switcher + Condition Version + Primary Shortcuts */}
         <div className="flex items-center justify-between gap-2.5 flex-wrap">
           <div className="flex items-center gap-2 min-w-0 flex-wrap">
@@ -625,11 +627,11 @@ export const ProSceneWorkbenchPanel: React.FC = () => {
             <span className="text-[12px] font-medium">旧版分析已标示待复核，重新保存将生成新版本</span>
           </div>
         )}
-      </div>
+      </div>}
 
       {/* Main 4-Tab Workspace */}
       <div className="bg-white border border-[#E5E5E3] rounded-2xl overflow-hidden">
-        <div className="border-b border-[#E5E5E3] px-4 flex items-center justify-between gap-3 flex-wrap bg-[#FAFAFA]">
+        {!embeddedStudy && <div className="border-b border-[#E5E5E3] px-4 flex items-center justify-between gap-3 flex-wrap bg-[#FAFAFA]">
           <div className="flex items-center gap-1 overflow-x-auto">
             {(
               [
@@ -662,7 +664,7 @@ export const ProSceneWorkbenchPanel: React.FC = () => {
             审核与证据状态
             {showSupportDetails ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
           </button>
-        </div>
+        </div>}
 
         {showSupportDetails && (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-2.5 p-4 border-b border-[#E5E5E3] bg-[#FAFAFA] text-[12.5px]">
@@ -692,7 +694,7 @@ export const ProSceneWorkbenchPanel: React.FC = () => {
               {/* Tool Selector Bar + Persistence Status Badge */}
               <div className="flex items-center justify-between gap-2.5 flex-wrap pb-3 border-b border-[#E5E5E3]">
                 <div className="flex items-center gap-1.5 flex-wrap">
-                  {visibleToolKeys.map((tk) => {
+                  {embeddedStudy ? <strong>{TOOL_META[activeToolKey].title} · {TOOL_META[activeToolKey].subtitle}</strong> : visibleToolKeys.map((tk) => {
                     const meta = TOOL_META[tk];
                     const active = activeToolKey === tk;
                     const saved = latestByTool(tk);
@@ -724,7 +726,7 @@ export const ProSceneWorkbenchPanel: React.FC = () => {
                       </button>
                     );
                   })}
-                  {scene.allApplicableTools.length > scene.recommendedTools.length && (
+                  {!embeddedStudy && scene.allApplicableTools.length > scene.recommendedTools.length && (
                     <button
                       type="button"
                       onClick={() => setShowAllTools((v) => !v)}
@@ -760,7 +762,7 @@ export const ProSceneWorkbenchPanel: React.FC = () => {
                 <div className="space-y-4">
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <div className="text-[13px] text-[#52525B]">
-                      点击任意屏障节点记录现场核验状态与证据；保存后同步更新企业隐患地图「关键控制状态」图层。
+                      {embeddedStudy ? '选择屏障，记录此行业案例的核验状态和证据。' : '点击屏障记录核验状态与证据，保存后同步更新企业隐患地图的关键控制状态图层。'}
                     </div>
                     <div className="flex items-center gap-2">
                       <button
@@ -1487,20 +1489,20 @@ export const ProSceneWorkbenchPanel: React.FC = () => {
                       >
                         <Save className="w-3.5 h-3.5" /> 保存方案采纳记录
                       </button>
-                      <button
+                      {!embeddedStudy && <button
                         type="button"
                         onClick={() => handleSaveControlAdoption(true)}
                         className="h-9 px-4 rounded-xl bg-[#DF5A2B] hover:bg-[#C94B20] text-white text-[13px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
                       >
                         <FilePlus2 className="w-3.5 h-3.5" /> 采纳并转登记整改事项
-                      </button>
+                      </button>}
                     </div>
                   </div>
                 </div>
               )}
 
               {/* Empty state if selected tool isn't pre-populated for a scene */}
-              {((activeToolKey === 'bowtie' && !scene.bowtie) ||
+              {!embeddedStudy && ((activeToolKey === 'bowtie' && !scene.bowtie) ||
                 (activeToolKey === 'jsa' && jsaDraftSteps.length === 0) ||
                 (activeToolKey === 'hazop' && hazopDraftRows.length === 0) ||
                 (activeToolKey === 'fmea' && fmeaDraftRows.length === 0) ||
