@@ -15,7 +15,7 @@ export default function Original({hit,close}:{hit:Hit;close:()=>void}) {
     const modal = dialog.current
     modal?.showModal()
     let obj = ''
-    request('/'+hit.code+'/original',ac.signal).then(r=>r.blob()).then(b=>{
+    request('/'+hit.code+'/original'+(hit.book_revision?'?revision='+encodeURIComponent(hit.book_revision):''),ac.signal).then(r=>r.blob()).then(b=>{
       if (!ac.signal.aborted) setUrl(obj=URL.createObjectURL(b))
     }).catch(()=>{if(!ac.signal.aborted)setFailed(true)})
     return ()=>{ ac.abort(); if(obj)URL.revokeObjectURL(obj); modal?.close() }

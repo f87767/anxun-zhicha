@@ -313,10 +313,9 @@ function Settings({
   )
 }
 function Objects(p: Props & { link?: ConnectionState }) {
-  const ix = Math.max(
-    0,
-    machines.findIndex((_, i) => p.focus === 'JG-0' + (i + 1)),
-  )
+  const ix = p.focus ? machines.findIndex((_, i) => p.focus === 'JG-0' + (i + 1)) : 0
+  if(ix<0)return <div className="page"><section className="panel pad ax-gap"><h1>找不到对应设备</h1>
+    <p>请核对设备编号与访问权限。</p><button className="btn" onClick={()=>p.go('objects')}>返回设备档案</button></section></div>
   const select = (i: number) => p.go('objects', 'JG-0' + (i + 1))
   const [area, device] = machines[ix],
     same = (x: Risk | Hazard) => x.device === device && x.area === area
@@ -552,7 +551,7 @@ export default function App() {
   })
   const p: Props = {
     ...s,
-    hazards: s.mods.includes('H') ? s.hazards : [],
+    hazards: s.mods.includes('H') ? s.hazards.map(seed.reviewedHazard) : [],
     risks: s.mods.includes('R') ? s.risks : [],
     view,
     focus,

@@ -14,6 +14,22 @@
 .qp-steps .done svg{background:#ddf1eb;border-radius:50%;padding:2px;stroke-width:3}
 .qp-title{color:#58707d;font-size:13px;margin-top:3px}
 .qp-steps .current{font-weight:500;color:#057466}
+.qp-preview{margin-top:14px;overflow-wrap:anywhere}
+.qp-preview strong{display:flex;align-items:center;gap:7px;color:var(--a);font-size:13px;font-weight:600}
+.qp-preview p{margin:6px 0 0;line-height:1.78;white-space:pre-wrap;font-size:15px;color:#18181b}
+.qp-controls{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:12px}
+.axai .qp-controls button{border:1px solid var(--border);padding:5px 12px}
+.axai .qp-controls .qp-skip{color:var(--a);background:#eef7f4;border-color:transparent}
+.axai .qp-controls .qp-skip:hover{background:#e2f3ee}
+@media(prefers-reduced-motion:no-preference){
+  .qp-preview p::after{content:"";display:inline-block;width:2px;height:1em;margin-left:3px;vertical-align:-.12em;background:var(--a);animation:qp-blink 1s ease-in-out infinite}
+}
+@keyframes qp-blink{50%{opacity:.2}}
+@media(max-width:520px),(max-height:720px){
+  .qp-running{padding:12px 14px}
+  .qp-running .qp-steps li{padding-bottom:8px}
+  .qp-preview p{font-size:14px}
+}
 .qp-history{font-size:13px;margin:0 0 11px;color:#415f70}
 .qp-history summary{cursor:pointer;width:fit-content;color:#52707c;list-style:none}
 .qp-history summary:hover{color:#08766e}

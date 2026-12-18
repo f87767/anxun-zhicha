@@ -202,6 +202,39 @@ const seeds: Seed[] = [
   ['12-18', 0, '3 号冲床防护联锁指示异常', '机械设备', '待核查'],
 ]
 const hid = (i: number) => 'H-' + String(i).padStart(3, '0')
+type Review = NonNullable<Hazard['riskReview']>
+const confirmed=(riskId:string,reason:string)=>({riskId,riskReview:{state:'confirmed',reason} as Review})
+const candidate=(candidateId:string,reason:string)=>({riskId:undefined,riskReview:{state:'candidate',candidateId,reason} as Review})
+const missing=(reason:string)=>({riskId:undefined,riskReview:{state:'missing',reason} as Review})
+// Explicit sample review. Only an evidenced control or a human decision can link a record.
+const reviews: Record<string,{riskId?:string;riskReview:Review}>={
+  'H-001':confirmed('R-001','联锁指示异常对应冲压防护联锁控制，实际动作仍需复测。'),
+  'H-002':missing('交接签字缺失未说明漏检项目，请核对点检单与当班作业。'),
+  'H-003':missing('通道占用未说明是否影响隔离措施，请核对通道位置与用途。'),
+  'H-004':candidate('R-004','观察窗破损可能影响工件防飞出屏障，需核对防护等级与位置。'),
+  'H-005':missing('缺设备编号，需追溯点检对象和具体检查项。'),
+  'H-006':candidate('R-005','回路标识可能影响检修隔离，需核查作业回路与停电票。'),
+  'H-007':candidate('R-003','标线影响通行路线辨识，需核实是否位于人车交叉口。'),
+  'H-008':candidate('R-004','门把手松动可能影响防护门闭合，需核实闭锁和防护功能。'),
+  'H-009':confirmed('R-001','与 H-001 同类联锁指示异常，涉及冲压防护。'),
+  'H-010':candidate('R-003','与 H-007 同类标线磨损，需确认路段与人车分流要求。'),
+  'H-011':missing('漏签未表明检修或带电暴露，需查巡查内容。'),
+  'H-012':confirmed('R-002','炉前挡板固定件属于防高温介质飞溅的隔离措施。'),
+  'H-013':missing('交接记录漏填项不明，需补查原表和当班工序。'),
+  'H-014':missing('料框占道未涉及装夹或工件飞出防护，请核查通行风险。'),
+  'H-015':candidate('R-005','柜门锁扣可能影响电气隔离，需核对可接触部位及检修状态。'),
+  'H-016':missing('车辆检查遗漏内容不明，请确认路线、车辆和搬运检查项。'),
+  'H-017':confirmed('R-001','联锁指示复发并更换指示组件，需回查对应防护复测记录。'),
+  'H-018':candidate('R-005','回路标识再次脱落，需核实是否影响检修隔离。'),
+  'H-019':confirmed('R-002','与 H-012 同类炉前挡板固定异常，涉及防飞溅隔离。'),
+  'H-020':missing('地面油污未涉及装夹或防护屏障，需核查泄漏来源和滑倒风险。'),
+  'H-021':confirmed('R-003','交叉口反光镜被遮挡影响人车相互观察，未涉及货架物料坠落。'),
+  'H-022':{riskReview:{state:'excluded',reason:'铭牌与更新后的台账已核对一致，核查排除。'}},
+  'H-023':candidate('R-001','交接复测签字缺失，需核对复测项目是否为冲压联锁。'),
+  'H-024':missing('柜前放置物料未说明检修工况，需确认作业空间与通行条件。'),
+  'H-025':candidate('R-004','防护门限位标识破损，需检查限位动作及防飞出功能。'),
+  'H-026':confirmed('R-001','联锁指示异常直接涉及冲压防护联锁。关联为样例，现场隐患尚待人工核查。'),
+}
 const offset = (date: string, n: number) =>
   new Date(Date.parse(date) + 86400000 * n).toISOString().slice(0, 10)
 export const hazards: Hazard[] = seeds
@@ -265,13 +298,21 @@ export const hazards: Hazard[] = seeds
       due,
       reviewer: assigned ? '王慧' : undefined,
       docId: material[m],
-      riskId: 'R-00' + (m + 1),
+      ...reviews[hid(i)],
       desc,
       logs,
       recurId: old ? hid(old) : undefined,
     }
   })
   .reverse()
+// Old browsers saved an automatic riskId on every seed. Reinterpret only
+// unchanged seed bindings. Never replace a subsequent human review.
+export function reviewedHazard(h:Hazard):Hazard{
+  if(h.riskReview||!h.riskId)return h
+  const seed=hazards.find(x=>x.id===h.id&&x.created===h.created&&x.title===h.title&&x.device===h.device&&x.area===h.area&&x.desc===h.desc)
+  if(!seed||h.logs.slice(seed.logs.length).some(x=>/确认隐患|核查排除/.test(x.action)))return h
+  return {...h,riskId:seed.riskId,riskReview:seed.riskReview}
+}
 export const formal = (h: Hazard) => !['待核查', '已排除'].includes(h.status)
 export const overdue = (h: Hazard) =>
   Boolean(h.due) && h.due < today && ['待整改', '待复查'].includes(h.status)

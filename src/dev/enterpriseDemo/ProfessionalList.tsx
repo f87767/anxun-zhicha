@@ -1,6 +1,6 @@
 import { ArrowLeft, BookOpen, ChevronRight, ClipboardList, Factory, ListChecks, MapPinned, Search, ShieldCheck, X } from 'lucide-react'
 import { machines, type Props, type Risk, type Hazard } from './model'
-import { ask, deviceId, profile, related, riskTone, proFocus } from './professionalData'
+import { ask, deviceId, profile, related, relationHint, riskTone, proFocus } from './professionalData'
 import './professionalList.css'
 
 const groups = {
@@ -10,7 +10,7 @@ const groups = {
   activity:{label:'作业活动',type:'作业活动',icon:ListChecks},
 }
 type Tab=keyof typeof groups
-type State='已有样例'|'待分析'|'已排除'
+type State='已有样例'|'待分析'|'已排除'|'待确认'
 type Row={
   tab:Tab; id:string; title:string; area:string; device:string; owner:string
   description:string; info:string; tone?:string; extra:string; state:State; focus:string
@@ -43,8 +43,8 @@ function objectRows(p:Props){
     rows.push({
       tab:'hazard',id:h.id,title:h.title,area:h.area,device:h.device,owner:h.owner,
       description:h.category+' · '+h.created,info:h.status,tone:h.status.startsWith('待')?'orange':'grey',
-      extra:p.mods.includes('R')?r?.id||'未关联':h.owner,
-      state:h.status==='已排除'?'已排除':matched?'已有样例':'待分析',
+      extra:p.mods.includes('R')?r?.id||(h.riskReview?.candidateId?'候选 '+h.riskReview.candidateId:'未关联'):h.owner,
+      state:h.status==='已排除'?'已排除':matched?'已有样例':p.mods.includes('R')&&h.riskReview?.state==='candidate'?'待确认':'待分析',
       focus:matched?proFocus('bowtie',r,h):proFocus('record',undefined,h),
     })
   }
@@ -118,7 +118,7 @@ export function ProfessionalList({p,filter,change}:ListProps){
             <option value="">全部设备</option>{names.map(v=><option key={v}>{v}</option>)}
           </select>
           <select aria-label="按分析状态筛选" value={state} onChange={e=>change({...filter,state:e.target.value})}>
-            <option value="">全部分析状态</option><option>已有样例</option><option>待分析</option><option>已排除</option>
+            <option value="">全部分析状态</option><option>已有样例</option><option>待确认</option><option>待分析</option><option>已排除</option>
           </select>
         </div>
       </div>
@@ -175,7 +175,7 @@ export function ProfessionalRecord({p,h,r}:{p:Props;h?:Hazard;r?:Risk}){
     <section className="panel pad pr-box">
       <h2>{h?'隐患核查':'风险评价'} · {h?.status||r?.level}</h2>
       <p>{h?.desc||r?.control}</p>
-      <p className="muted">{h?.status==='已排除'?'本条已排除，不纳入风险关联分析。':h?'当前没有适用的关联分析，请先核对隐患与风险的关系。':'当前风险尚无匹配的专业分析记录。'}</p>
+      <p className="muted">{h?relationHint(h,p.risks):'当前风险尚无匹配的专业分析记录。'}</p>
       <div className="row">
         {h?.status!=='已排除'&&<button className="btn primary" data-testid="pro-start-analysis" onClick={()=>ask(item,r)}>开始分析</button>}
         {(p as Props&{inventory?:boolean}).inventory&&<button className="btn" onClick={()=>p.go('inventory')}>补充资料</button>}

@@ -23,14 +23,14 @@ type Evidence = {
 
 function sameRef(a: Ref, b: Ref) {
   return a.code===b.code && a.kind===b.kind && a.id===b.id && a.title===b.title &&
-    a.version===b.version && a.state===b.state && a.location===b.location && a.text===b.text &&
+    a.book_revision===b.book_revision && a.version===b.version && a.state===b.state && a.location===b.location && a.text===b.text &&
     a.source?.file_id===b.source?.file_id && a.source?.revision===b.source?.revision &&
     a.source?.sha256===b.source?.sha256 && a.source?.table_id===b.source?.table_id &&
     a.source?.index===b.source?.index
 }
 
 async function readEvidence({turn, grant, code}: Props, signal: AbortSignal): Promise<Evidence> {
-  const {turns} = await request(grant, '/assistant', 'GET', undefined, signal) as {turns:Turn[]}
+  const {turns} = await request(grant, '/assistant?turn='+encodeURIComponent(turn.id), 'GET', undefined, signal) as {turns:Turn[]}
   const fresh = turns.find(t=>t.id===turn.id)
   const ref = fresh?.refs.find(r=>r.code===code)
   if (!fresh || !ref || !ref.text || fresh.refs.length!==turn.refs.length ||
@@ -46,7 +46,7 @@ async function readEvidence({turn, grant, code}: Props, signal: AbortSignal): Pr
   const res = await library('/'+encodeURIComponent(bookCode),signal)
   const {book,parts}: {book:Book;parts:Section[]} = await res.json()
   const part = parts.find(s=>s.id===ref.id)
-  if (!part || book.code!==bookCode || book.title!==ref.title || book.version!==ref.version ||
+  if (!part || book.code!==bookCode || book.title!==ref.title || book.book_revision!==ref.book_revision || book.version!==ref.version ||
       book.state!==ref.state || part.location!==ref.location || !part.text.startsWith(ref.text)) {
     throw Error('归档版本、位置或原文已变化，请重新查询。')
   }

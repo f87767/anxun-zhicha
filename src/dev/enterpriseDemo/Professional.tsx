@@ -1,7 +1,7 @@
 import React,{useState} from 'react'
 import { ArrowLeft,ArrowUpRight,BookOpen,Check,ChevronDown,ClipboardList,Factory,GitFork,Grid3X3,MapPinned,ShieldCheck,Sparkles,TriangleAlert } from 'lucide-react'
 import type { Props,Hazard,Risk } from './model'
-import { ask,deviceId,profile,proFocus,related,riskTone,same,type Profile } from './professionalData'
+import { ask,deviceId,profile,proFocus,related,relationHint,riskTone,same,type Profile } from './professionalData'
 import { EquipmentAnalysis, ProfessionalList, ProfessionalRecord, type ProFilter } from './ProfessionalList'
 import './professional.css'
 
@@ -21,6 +21,9 @@ function Proof({p,r,h,a}:Scene){
     {doc?<><button className="link" onClick={()=>p.openDoc(doc.id)}>{doc.code} · {doc.version} · {doc.name} · {doc.status}<ArrowUpRight size={15}/></button>
       <blockquote>{doc.body}</blockquote></>:<p>缺少现行企业依据，需补充适用制度。</p>}
     {h&&<button className="pr-note" onClick={()=>p.openHazard(h.id)}><b>{h.id} · {h.status}</b>　{h.desc}</button>}
+    {h&&related(r,h)&&<p className="muted" data-testid="pro-review-basis">
+      {h.riskReview?.manual?'人工核查关联':h.riskReview?'样例关联依据':'历史核查关联'}　{h.riskReview?.reason||'请查阅本条隐患核查记录。'}
+    </p>}
   </div>
 }
 
@@ -52,7 +55,7 @@ export function ProfessionalLinks({p,h,r:linkedRisk}:{p:Props;h?:Hazard;r?:Risk}
       <div className="row"><LinkLaw p={p} a={a}/><button className="link" onClick={()=>p.go('pro',proFocus('cause',r,h))}>5 Why 与鱼骨图</button>
       {r.docId&&p.docs.some(d=>d.id===r.docId)&&<button className="link" onClick={()=>p.openDoc(r.docId!)}>查看制度与资料</button>}</div>
       </div></details></>}
-    {!a&&<span className="muted">尚无匹配的专业分析记录，可请助手梳理待核证据。</span>}
+    {!a&&<span className="muted">{h?relationHint(h,p.risks):'尚无匹配的专业分析记录，可请助手梳理待核证据。'}</span>}
   </section>
 }
 
@@ -125,28 +128,29 @@ function Jsa(s:Scene){
     {name:'异常处置与交班',action:'记录异常、处理情况与交接结果',people:'检修人员、班组长',factor:'异常原因未查明',event:'处置期间重复暴露',result:a.secondary,
     existing:a.response+'（待核）',proposal:'补齐工单、复核记录与交接确认',verify:'复核人与复测结果是否可回查',start:3,after:1}
   ]
-  const key=['ax-jsa',r.id,r.version].join('.')
+  const key='ax-jsa-v2.'+jsaScope(p,r,s.h,a)
   const [steps,setSteps]=useState<Step[]>(()=>{
     try{
-      const saved=JSON.parse(sessionStorage.getItem(key)||'null')
+      const saved=JSON.parse(sessionStorage.getItem(key+'.working')||sessionStorage.getItem(key)||'null')
       if(saved?.title===r.title&&saved?.device===r.device&&Array.isArray(saved?.edits)&&saved.edits.length===base.length)
         return base.map((b,i)=>({...b,proposal:typeof saved.edits[i]==='string'?saved.edits[i]:b.proposal}))
     }catch{/* A new draft is always available. */}
     return base
   })
   const [index,choose]=useState(0)
-  const [dirty,change]=useState(false)
+  const [dirty,change]=useState(()=>{try{return !!sessionStorage.getItem(key+'.working')}catch{return false}})
   const t=steps[index]
   function save(){
     try{
       sessionStorage.setItem(key,JSON.stringify({device:r.device,title:r.title,edits:steps.map(b=>b.proposal)}))
+      sessionStorage.removeItem(key+'.working')
       change(false)
       p.toast('已保存本标签页的 JSA 建议草稿，未改变台账')
     }catch{p.toast('浏览器暂时无法保存，草稿保留在当前页面')}
   }
   return <>
     <section className="panel pad pr-box">
-      <div className="between"><h2>{a.job} · JSA / JHA</h2>
+      <div className="between"><h2>{a.job} · JSA / JHA · {r.id} V{r.version} · 样例试算</h2>
         <span className="muted">按步骤展开核查 · LS 试算，后果严重度暂取 4</span></div>
       <div className="pr-table" data-testid="pro-steps">
         <div className="pr-step"><span>作业步骤</span><span>危险因素</span><span>可能事件</span><span>潜在后果</span><span>初始 → 剩余</span><span>责任人</span></div>
@@ -160,11 +164,20 @@ function Jsa(s:Scene){
         <p><b>作业内容</b>　{t.action} · {t.people}</p>
         <p><b>现有控制</b>　{t.existing}</p>
         <p><b>核查重点</b>　{t.verify}</p>
-        <label className="field">建议控制措施 · 草稿<textarea value={t.proposal} onChange={e=>{setSteps(steps.map((b,i)=>i===index?{...b,proposal:e.target.value}:b));change(true)}}/></label>
+        <label className="field">建议控制措施 · 草稿<textarea value={t.proposal} onChange={e=>{
+          const next=steps.map((b,i)=>i===index?{...b,proposal:e.target.value}:b)
+          setSteps(next);change(true)
+          try{sessionStorage.setItem(key+'.working',JSON.stringify({device:r.device,title:r.title,edits:next.map(b=>b.proposal)}))}
+          catch{p.toast('当前浏览器无法暂存，切换对象前请先保存')}
+        }}/></label>
         <div className="row"><button className="btn primary small" disabled={!dirty||steps.some(b=>!b.proposal.trim())} onClick={save}><Check size={14}/>保存分析草稿</button><small>{dirty?'当前修改尚未保存':'草稿按风险版本保留在当前标签页'}</small></div>
       </div><div className="pr-facts"><Proof {...s}/><button className="link" onClick={()=>p.openRisk(r.id)}>查看关联隐患与风险详情 <ArrowUpRight size={14}/></button></div>
     </section>
   </>
+}
+function jsaScope(p:Props,r:Risk,h:Hazard|undefined,a:Profile){
+  const doc=p.docs.find(x=>x.id===r.docId)
+  return JSON.stringify(['晋安精工 · 一厂',r.id,r.version,r.area,r.device,r.title,r.control,a.job,h?.id,h?.title,r.docId,doc?.version])
 }
 function grade(score:number):Risk['level']{return score>=20?'重大':score>=10?'较大':score>=5?'一般':'低'}
 function Matrix({r}:Scene){
@@ -281,7 +294,7 @@ export default function Professional(p:Props){
     </div>
     {tool==='map'&&p.mods.includes('R')?<MapView p={p}/>:tool==='industry'?<React.Suspense fallback={<p>正在载入行业方法…</p>}><Industry/></React.Suspense>:invalid?
       <section className="panel pad"><h2>请选择适用的业务场景</h2><p>当前对象没有匹配的分析记录。可在行业方法库中查看独立案例。</p></section>:
-      <React.Fragment key={p.focus}>
+      <React.Fragment key={p.focus+jsaScope(p,r,h,a)}>
         {tool==='bowtie'?<Bowtie {...{p,r,h,a}}/>:tool==='jsa'?<Jsa {...{p,r,h,a}}/>:tool==='matrix'?<Matrix {...{p,r,h,a}}/>:tool==='cause'?<Causes {...{p,r,h,a}}/>:<p>未找到该项分析，请重新选择。</p>}
       </React.Fragment>}
   </div>

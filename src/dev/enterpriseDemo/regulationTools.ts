@@ -1,5 +1,6 @@
+import {workbenchApi} from './workbenchApi'
 export interface Book {
-  code: string; title: string; version: string; issuer: string; issue: string
+  book_revision?: string; code: string; title: string; version: string; issuer: string; issue: string
   sector: string; state: string; start: string; end: string; format: string
   kind: string; role: string; region: string; first: string; restriction: string
 }
@@ -10,13 +11,16 @@ export type Hit = Book & Section
 export type Stored = Pick<Hit,'title'|'id'|'article'|'version'|'location'>
 export type Related = { group:string; id:string; title:string; word:string }
 
-export async function request(path:string, signal?:AbortSignal) {
-  const response = await fetch('http://127.0.0.1:18120/r6/v1/library' + path, {
+export async function request(path:string, signal?:AbortSignal, method:'GET'|'POST'='GET') {
+  const response = await fetch(workbenchApi + '/library' + path, {method,
     credentials:'omit', referrerPolicy:'no-referrer', cache:'no-store', redirect:'error',
     headers:{'X-R6-Lab':'1'},
     signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(24000)]) : AbortSignal.timeout(24000)
   })
-  if (!response.ok) throw Error('暂时无法读取指定资料')
+  if (!response.ok) {
+    const error=await response.json().catch(()=>({}))
+    throw Error((error.message||'暂时无法读取指定资料')+(error.retained?'，仍在使用上次校验通过的资料。':''))
+  }
   return response
 }
 

@@ -1,10 +1,11 @@
+import {workbenchApi} from '../workbenchApi'
 import { ServiceError, validateReceipt, type Scope, type Access, type Batch,
   type Snapshot, type Source, type Item, type Plan, type Row, type Receipt, type Preview } from './contract'
 import { anchorSource, checkedReport, enabledProducts, type Citation, type Decision } from './control'
 
 // Fixed origin from the local lab contract. Never derive an upload target from a URL,
-// browser storage, or an API response. This module is excluded from both builds.
-const base = typeof __WORKBENCH__ !== 'undefined' && __WORKBENCH__ ? 'http://127.0.0.1:18120/r6/v1' : __R603_CLOSE_DEV__ ? 'http://127.0.0.1:18118/r6/v1' :
+// browser storage, or an API response. This module is excluded from live and legacy fixture builds.
+const base = typeof __WORKBENCH__ !== 'undefined' && __WORKBENCH__ ? workbenchApi : __R603_CLOSE_DEV__ ? 'http://127.0.0.1:18118/r6/v1' :
   __R603_DEV__ ? 'http://127.0.0.1:18116/r6/v1' : 'http://127.0.0.1:18112/r6/v1'
 type Dict = Record<string, unknown>
 function requireOk(condition: unknown): asserts condition {

@@ -49,6 +49,7 @@ export default function Regulations(p:Props) {
   const pending = useRef<AbortController|null>(null)
   const fromBusiness = p.view==='query' && !!p.focus && !/^[A-Z]\d{2}(?:-\d{2})?\.(?:s?\d+)(?:-\d+)?$/.test(p.focus)
   const id = fromBusiness || (p.view==='query' && mode==='检索结果') ? (found[0]?.id || '') : p.focus || featured
+  const initial = !p.focus && id===featured && mode==='法规目录'
   const code = id.split('.')[0]
   const book = doc?.book.code===code ? doc.book : undefined
   const parts = book && doc ? doc.parts : []
@@ -62,6 +63,15 @@ export default function Regulations(p:Props) {
   const visible = books.filter(x=>!sector||x.sector===sector)
   const listing = mode==='检索结果'?found:mode==='我的收藏'?stars:mode==='浏览历史'?history:visible
 
+  useEffect(()=>{
+    const reset=()=>{
+      pending.current?.abort()
+      setBooks([]);setDoc(undefined);setFound([]);setCompare([]);setOriginal(false);setMode('法规目录')
+      reload(n=>n+1)
+    }
+    window.addEventListener('ax-library-updated',reset)
+    return ()=>window.removeEventListener('ax-library-updated',reset)
+  },[])
   useEffect(()=>{
     const ac=new AbortController()
     setIssue('')
@@ -79,9 +89,9 @@ export default function Regulations(p:Props) {
       request('/'+code,ac.signal).then(r=>r.json()).then(data=>{
         if(!ac.signal.aborted)setDoc(data)
       }).catch(()=>{if(!ac.signal.aborted){setDoc(undefined);setIssue('该文件暂时无法读取。')}})
-    } else setIssue('未找到对应的归档文件。请从左侧重新选择。')
+    } else if(!initial)setIssue('未找到对应的归档文件。请从左侧重新选择。')
     return ()=>ac.abort()
-  },[code,books])
+  },[code,books,initial])
 
   useEffect(()=>{
     if(fromBusiness)void run(p.focus,'',false)
@@ -142,7 +152,8 @@ export default function Regulations(p:Props) {
     if(notes.trim())lines.push('核查笔记', notes)
     exportRtf(lines.join('\n\n'))
   }
-  const atIssue = issue || (book && !hit ? '未找到该条款，请重新选择。':'')
+  const pick=initial&&books.length>0&&(!books.some(row=>row.code===code)||(book&&!hit))
+  const atIssue = issue || (!initial && book && !hit ? '未找到该条款，请重新选择。':'')
   const searchMode=mode==='检索结果'
   const showDoc=!searchMode || (!searching && found.length>0)
   const qText=term.trim().split(/\s+/).pop() || ''
@@ -204,6 +215,7 @@ export default function Regulations(p:Props) {
       </div>
       {atIssue ? <div className="panel pad"><p role="alert">{atIssue}</p><button className="link" onClick={()=>reload(x=>x+1)}>重新读取</button></div>
         : searching ? <LibraryProgress text="正在检索归档资料和原文位置"/> : !showDoc ? <div className="panel reg-empty">{searchIssue||'没有符合当前条件的结果。'}</div>
+        : pick ? <div className="panel pad"><h2>选择资料查看正文</h2><p>当前可检索 {books.length} 项，请在目录中选取资料或输入关键词。</p><button className="btn" onClick={()=>setCatalog(true)}>查看资料总目录</button></div>
         : !hit ? <div className="panel pad" role="status">正在读取法规正文…</div> :
         <section className="panel reg-reader">
           <div className="reg-head">

@@ -30,9 +30,9 @@ export default defineConfig(({ command, mode, isPreview }) => {
   const appMode = env.VITE_APP_MODE || (mode === 'live' ? 'live' : 'fixture')
   const basePath = env.VITE_BASE_PATH || (appMode === 'live' ? '/work/' : '/')
   const isLiveDevServe = command === 'serve' && appMode === 'live'
-  const unified = command === 'serve' && mode === 'enterprise' && !isPreview && appMode === 'fixture'
+  const unified = mode === 'enterprise' && appMode === 'fixture'
   const controls = unified || mode === 'r603' || mode === 'r603close'
-  const localCheck = command === 'serve' && !isPreview && (mode === 'r602' || controls) && appMode === 'fixture'
+  const localCheck = unified || command === 'serve' && !isPreview && (mode === 'r602' || controls) && appMode === 'fixture'
 
   return {
     base: basePath,
@@ -61,7 +61,7 @@ export default defineConfig(({ command, mode, isPreview }) => {
     },
     preview: {
       host: LIVE_DEV_HOST,
-      port: 4173,
+      port: unified ? 5180 : 4173,
       strictPort: true,
     },
   }

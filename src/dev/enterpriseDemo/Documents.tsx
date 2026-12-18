@@ -66,7 +66,7 @@ export async function clearDocFiles() {
     () => false,
   )
 }
-async function readOriginal(id: string): Promise<File | undefined> {
+export async function readOriginal(id: string): Promise<File | undefined> {
   return (
     memory.get(id) ??
     (await archive<File | undefined>('readonly', (s) => s.get(id)).catch(() => undefined))
@@ -801,7 +801,17 @@ export function DocDrawer(p: DrawerProps) {
           ))}
         </dl>
         {d.uploaded ? (
-          <Original key={d.id} d={d} />
+          <>
+            {__WORKBENCH__ && d.kind==='ent' && !!p.mods.length && <div className="axd-note">
+              <button className="btn small" onClick={()=>{
+                p.close()
+                window.dispatchEvent(new CustomEvent('ax-ask',{detail:{side:true,query:'',
+                  selection:{id:d.id,version:d.version||'',filename:d.filename||d.name}}}))
+              }}>本次问答使用</button>
+              <span>在助手中确认版本与授权范围后才会读取，撤回不删除企业原件。</span>
+            </div>}
+            <Original key={d.id} d={d} />
+          </>
         ) : (
           <p className="axd-note">
             <Info size={16} />

@@ -89,3 +89,7 @@ body:has(.ax-catalog[open]) {overflow:hidden}
   .ax-catalog .arc-doc-nav {flex-wrap:wrap; gap:7px}
   .ax-catalog .arc-doc-nav span {order:3; width:100%}
 }
+.ax-catalog .arc-refresh{margin:0;padding:8px 20px;font-size:13px;line-height:1.5;background:#eef6f4;color:#195646}
+.ax-catalog .arc-head .link{margin-left:auto;font-size:13px;padding:6px 10px}
+.ax-catalog .arc-head h2{flex-shrink:0}
+@media(max-width:450px){.ax-catalog .arc-head{gap:4px;padding:10px}.ax-catalog .arc-head h2{font-size:16px}}

@@ -1,17 +1,45 @@
+import {workbenchApi} from './workbenchApi'
 import { company, type Props } from './model'
 
 export type Mode = 'law' | 'risk' | 'docs' | 'report' | 'general'
-export type Material = { file_id:string; revision:string; name:string; read_state:string; message:string }
-export type Ref = { code:string; kind:'sample'|'file'|'law'; title:string; text:string; id?:string;
+export type ModelId = 'local' | 'ark-flash' | 'ark-pro'
+export const modelLabels:Record<ModelId,string>={local:'本地 Lite','ark-flash':'云端 Lite','ark-pro':'云端 Pro'}
+export type AssistantModel = {id:ModelId; label:string; available:boolean; reason?:string}
+export type Material = { version?:string; file_id:string; revision:string; name:string; read_state:string; message:string }
+export type Ref = { book_revision?:string; code:string; kind:'sample'|'file'|'law'; title:string; text:string; id?:string;
   version?:string; state?:string; location:string; source?: Material & {table_id?:string;index?:number;sha256:string} }
 export type Progress = {
-  id:string; stage:'search'|'waiting'|'writing'|'verifying'|'done'; law:boolean
+  id:string; stage:'planning'|'selecting'|'search'|'waiting'|'starting'|'thinking'|'writing'|'verifying'|'done'; law:boolean
+  backend?:'local'|'cloud'; model_label?:string
+  tool?:'search_archive'|'count_catalog'|'list_uploads'|'inspect_citations'|'read_workspace'
+  kind?:'answer'|'catalog'|'files'|'citations'|'selection'
+  inventory_count?:number; candidate_count?:number; thinking_requested?:boolean; reasoning_tokens?:number|null
+  preview?:string
   count:number; law_count:number; law_title:string; article:string; elapsed_ms:number
 }
-export type Turn = { id:string; question:string; answer:string; context:string; refs:Ref[]; created:number; mode:Mode; progress?:Progress; search_scope?:{total:number; searchable:number; groups:number; matches:number; label:string; catalog?:boolean} }
+export type Turn = { model_requests?:number; id:string; question:string; answer:string; context:string; refs:Ref[]; created:number; mode:Mode; progress?:Progress; search_scope?:{total:number; searchable:number; groups:number; matches:number; label:string; catalog?:boolean; codes?:string[]; revision?:string} }
 export type Grant = {task_id:string; snapshot_id:string; access_token:string; expires_at:string}
-const api='http://127.0.0.1:18120/r6/v1/tasks'
+const api=workbenchApi+'/tasks'
 export class GrantError extends Error {}
+export async function loadAssistantModels(signal:AbortSignal):Promise<AssistantModel[]> {
+  const response=await fetch(workbenchApi+'/assistant/models',{
+    headers:{'X-R6-Lab':'1'},credentials:'omit',redirect:'error',cache:'no-store',
+    signal:AbortSignal.any([signal,AbortSignal.timeout(8000)])
+  })
+  if(!response.ok)throw Error('模型列表暂时不可用')
+  const data=await response.json()
+  if(!Array.isArray(data.models))throw Error('无法读取模型列表')
+  const models:AssistantModel[]=[]
+  for(const id of ['local','ark-flash','ark-pro'] as const){
+    const item=data.models.find((x:unknown)=>x&&typeof x==='object'&&'id' in x&&x.id===id)
+    if(typeof item?.label==='string'&&item.label.trim()&&typeof item.available==='boolean'){
+      models.push({id,label:modelLabels[id],available:item.available,reason:typeof item.reason==='string'?item.reason:undefined})
+    }
+  }
+  if(!models.some(m=>m.id==='local'))throw Error('缺少本地模型信息')
+  return models
+}
+
 export async function request(g:Grant|undefined, path:string, method:string, body?:object, signal?:AbortSignal) {
   const form=body instanceof FormData
   const headers:Record<string,string>={'X-R6-Lab':'1'}
@@ -21,11 +49,12 @@ export async function request(g:Grant|undefined, path:string, method:string, bod
   let r:Response
   try {
     r=await fetch(api+(g?'/'+g.task_id:'')+path,{method,headers,body:form?body:body?JSON.stringify(body):undefined,
-      credentials:'omit',redirect:'error',cache:'no-store',signal:signal??AbortSignal.timeout(245000)})
+      credentials:'omit',redirect:'error',cache:'no-store',keepalive:method==='DELETE'&&path==='',signal:signal??AbortSignal.timeout(245000)})
   } catch (e) {
     if(e instanceof DOMException && e.name==='TimeoutError') throw Error('请求超时，请稍后重试。')
     throw Error('暂时无法连接助手，请检查服务后重试。') }
   const result=await r.json()
+  if(result.error==='stale_reference') throw Error('该轮引用的资料版本已经改变，请重新提问并核对原文。')
   if(result.error==='stopped') throw Error('已停止本次处理，可修改问题或重试。')
   if ([403,409,410].includes(r.status) && result.error!=='busy') throw new GrantError('授权范围已改变，请重新开始会话。')
   if(!r.ok) throw Error(result.message||'本次未完成，请稍后重试。')

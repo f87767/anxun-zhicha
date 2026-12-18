@@ -1,4 +1,5 @@
 import React, { useState } from 'react'
+import { related } from './professionalData'
 import {
   ArrowRight,
   Check,
@@ -70,7 +71,7 @@ function RiskDrawer({
   const review = r && r.level !== '待评估'
   const source = p.docs.find((x) => x.id === (r ? r.docId : newDoc))
   const linked = r && p.mods.includes('H')
-    ? p.hazards.filter(x => x.riskId === r.id && x.area === r.area && x.device === r.device && x.status !== '已排除')
+    ? p.hazards.filter(x => related(r,x))
     : []
   const action =
     mode === 'new'

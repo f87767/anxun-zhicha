@@ -75,8 +75,33 @@
 .u-side .axai-evidence{flex:0 0 47%;border-radius:0}
 @media(max-width:1050px){.u-full .axai-evidence{position:absolute;inset:0;z-index:5}}
 @media(max-width:840px){.u-side .axai-evidence{position:absolute;inset:0;z-index:5}}
-.axai-working{max-width:760px;margin:0 auto 20px}
-.axai-working>button,.axai-compose p[role=alert] button{border:1px solid var(--border);margin:6px 0 0 6px;border-radius:8px;padding:5px 12px}
+.axai-working{margin:0 0 20px}
+.axai-compose p[role=alert] button{border:1px solid var(--border);margin:6px 0 0 6px;border-radius:8px;padding:5px 12px}
 .axai-side header>div{flex-wrap:wrap;justify-content:flex-end}
 .axai-side header>b{flex-shrink:0}
 .u-side .axai-board{height:100%}
+.axai-consent{background:#f0f7f4;border:1px solid #beddd7;padding:10px 14px;border-radius:10px;margin:0 0 7px;font-size:13px;overflow-wrap:anywhere}
+.axai-consent p{margin:4px 0}
+.axai-consent button{color:#126b5f;font-weight:600;border:1px solid #badcd6}
+.axai-working{padding-bottom:6px}
+.axai-history button small{display:block;color:var(--a);margin-bottom:2px}
+.axai-input{container-type:inline-size}
+.axai-toolbar{flex-wrap:wrap}
+.axai-toolbar button,.axai-toolbar>select{flex:none;white-space:nowrap}
+.axai-model{position:relative;display:flex;align-items:center;max-width:100%;color:#344c58}
+.axai-model svg{position:absolute;left:10px;pointer-events:none}
+.axai-input .axai-model select{padding-left:32px;max-width:min(315px,100%);text-overflow:ellipsis;cursor:pointer}
+.axai-model.cloud{color:var(--a)}
+.axai-input .axai-model.cloud select{border-color:#b8dad3;background:#edf8f6}
+.axai-model-error{display:flex;align-items:center;flex-wrap:wrap;gap:4px;color:#81532d;font-size:13px}
+.axai-model-error button{color:var(--a)}
+.axai-model-dialog{width:min(420px,92vw);max-height:88dvh;margin:auto;border:1px solid var(--border);padding:22px;border-radius:15px;background:#fff;color:#263b46;box-shadow:0 18px 56px #0c242a25}
+.axai-model-dialog::backdrop{background:#10232552}
+.axai-model-dialog h2{display:flex;align-items:center;gap:8px;color:var(--a);font-size:17px}
+.axai-model-dialog p{margin-top:12px;line-height:1.75;font-size:14px}
+.axai-model-dialog>div{display:flex;align-items:center;justify-content:flex-end;gap:12px;margin-top:20px}
+.axai-model-dialog .axai-send{margin-left:0}
+@container (max-width: 600px){
+  .axai-toolbar .axai-model{flex-basis:100%}
+  .axai-toolbar .axai-model select{max-width:100%;width:100%}
+}

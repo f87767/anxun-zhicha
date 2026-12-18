@@ -1,8 +1,11 @@
+import PhoneView from './PhoneView'
 import { useEffect, useState, lazy, Suspense } from 'react'
 import { ArrowRight, ArrowUpRight, Building2, ChartNoAxesCombined, ChevronDown, ChevronRight, ClipboardCheck, FileStack, FolderOpen, LayoutDashboard, LibraryBig, ListChecks, MessagesSquare, Network, Scale, Send, ShieldAlert, Sparkles, X } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { company,machines,today,type Props,type View } from './model'
 import { formal } from './data'
+import { related } from './professionalData'
+import { validSample } from './sampleDraft'
 const Assistant=__WORKBENCH__ ? lazy(()=>import('./Assistant')) : null
 type Nav=[string,LucideIcon,View,Array<[View,string]>?]
 const nav:Nav[]=[
@@ -26,15 +29,19 @@ export function UnifiedNav(p:Props&{allowed:(v:View)=>boolean;counts:Partial<Rec
 }
 function contextOf(p:Props){
   const ids=p.view==='pro'?p.focus.split('~'):[p.focus]
-  const h=['ledger','plan','assign','fix','verify','pro'].includes(p.view)?p.hazards.find(x=>ids.includes(x.id)):undefined
-  const requested=['risk','rate','control','recheck','pro'].includes(p.view)?p.risks.find(x=>ids.includes(x.id)):undefined
-  const linked=h&&p.risks.find(x=>x.id===h.riskId&&x.device===h.device&&x.area===h.area)
+  if(p.view==='objects'||(p.view==='pro'&&ids[0]==='equipment')){
+    const id=p.view==='objects'?p.focus||'JG-01':ids[1]
+    const m=machines.find((_,i)=>id==='JG-0'+(i+1))
+    return m&&!ids[2]&&(p as Props&{equipment?:boolean}).equipment!==false?[company+'（样例）',id,...m].join(' · '):'设备待核实，请重新选择。'
+  }
+  const h=['ledger','plan','assign','fix','verify','pro'].includes(p.view)?p.hazards.find(x=>x.id===(p.view==='pro'?ids[2]:p.focus)):undefined
+  const requested=['risk','rate','control','recheck','pro'].includes(p.view)?p.risks.find(x=>x.id===(p.view==='pro'?ids[1]:p.focus)):undefined
+  const linked=h&&p.risks.find(x=>related(x,h))
   if(p.view==='pro'&&((ids[2]&&(!h||(ids[1]&&requested!==linked)))||(ids[1]&&!requested)))return '关联对象待核实，请重新选择。'
   const r=requested||(p.view==='pro'&&ids[0]==='record'?undefined:linked)
-  const m=p.view==='objects' ? machines.find((_,i)=>p.focus==='JG-0'+(i+1)||(!p.focus&&!i)) : undefined
   if(p.view==='inventory'||p.focus==='external') return '临时授权资料核对。未授权助手访问当前文件，请仅提供核查思路。'
   if(p.view==='identify') return '事前风险辨识。企业样本为独立对象，未授权读取作业文件。'
-  return [company+'（样例）',m?.join(' '),h&&[h.id,h.device,h.title,h.desc,h.status].join(' '),r&&[r.id,r.device,r.title,r.level,r.control,r.check].join(' '),
+  return [company+'（样例）',h&&[h.id,h.device,h.title,h.desc,h.status].join(' '),r&&[r.id,r.device,r.title,r.level,r.control,r.check].join(' '),
     p.view==='pro'&&!h&&!r?'专业分析，未指定具体对象':null,
     (p.view==='law'||p.view==='query')&&p.focus?'法规定位 '+p.focus:null].filter(Boolean).join(' · ')
 }
@@ -46,6 +53,7 @@ export function TitleActions(p:Props){
   return <div className="row u-actions">
     {!temporary&&<span className="ax-desktop row u-org"><Building2 size={15}/>{company}<span className="tag">样例</span></span>}
     {temporary&&<span className="ax-desktop muted">{p.view==='identify'?'独立企业样本':'按当前任务授权'}</span>}
+    <PhoneView/>
     <button className="btn small" onClick={()=>p.go('drafts')}><FileStack size={15}/>业务草稿</button>
     {!!p.mods.length&&p.view!=='assistant'&&<button className="btn u-ai small" data-testid="u-ask" onClick={()=>ask('',true,contextOf(p))}><Sparkles size={15}/>AI助手</button>}
     <span className="ax-avatar ax-desktop">周</span>
@@ -83,7 +91,7 @@ export function MaterialActions(p:Props&{external?:boolean;organization?:boolean
   <div className="row">{!p.external&&<button className="btn" onClick={()=>p.go('directory')}>资料清册</button>}{p.mods.includes('H')&&(p as Props&{scope:boolean}).scope&&<button className="btn" onClick={()=>p.external?p.go('analysis'):p.go('analysis','external')}>{p.external?'本企业分析':'外部台账核对'}</button>}</div></div>
 }
 
-type Draft={kind:'hazard'|'risk';title:string;body:string;source:string;sourceId?:string;device?:string;area?:string;id:string}
+type Draft={kind:'hazard'|'risk';title:string;body:string;source:string;sourceId?:string;device?:string;area?:string;id:string;identity?:string}
 type Ask={side?:boolean;query:string;context?:string;send?:boolean;nonce:number}
 export function BusinessOverlays(p:Props){
   const [drafts,save]=useState<Draft[]>([]), [edit,change]=useState<Draft>(), [open,show]=useState(false), [launch,set]=useState<Ask>()
@@ -99,6 +107,7 @@ export function BusinessOverlays(p:Props){
     }
     const onDraft=(e:Event)=>{
       const draft=(e as CustomEvent<Draft>).detail
+      if(!validSample(draft,p.focus)||(draft.identity&&p.view!=='identify')){p.toast('草稿来源与当前辨识对象不符，请重新打开对应步骤');return}
       if(!allowed(draft)){p.toast('当前岗位没有创建此类草稿的权限');return}
       show(false)
       change({...draft,id:crypto.randomUUID()})
@@ -113,7 +122,10 @@ export function BusinessOverlays(p:Props){
     window.addEventListener('ax-ask',onAsk);window.addEventListener('ax-draft',onDraft);window.addEventListener('ax-reset',reset);window.addEventListener('keydown',esc,true)
     return ()=>{window.removeEventListener('ax-ask',onAsk);window.removeEventListener('ax-draft',onDraft);window.removeEventListener('ax-reset',reset);window.removeEventListener('keydown',esc,true)}
   })
-  useEffect(()=>{show(false);change(undefined)},[p.view,p.focus,p.mods.join('')])
+  useEffect(()=>{
+    if(edit?.identity)p.toast('对象已切换，草稿弹窗已关闭。未保存的弹窗修改未写入业务草稿。')
+    show(false);change(undefined)
+  },[p.view,p.focus,p.mods.join('')])
   return <>
     {!!p.mods.length&&Assistant&&<div hidden={!open&&!full} className={full?'u-full':'u-side'+(open?' u-side-open':'')}>
       <Suspense fallback={<p>正在打开助手…</p>}><Assistant key={p.mods.join('')} {...p} side={!full} launch={launch} context={contextOf(p)} close={()=>full?p.go('home'):show(false)}/></Suspense>
@@ -126,10 +138,12 @@ export function BusinessOverlays(p:Props){
         <button className="link" onClick={()=>save(list=>list.filter(x=>x.id!==d.id))}>删除</button></div></section>)}
     </div>}
     {edit&&allowed(edit)&&<div className="overlay u-draft-edit"><section className="panel pad ax-gap" role="dialog" aria-label="业务草稿"><div className="between"><h2>{edit.kind==='risk'?'风险辨识':'隐患核查'}草稿</h2><button className="btn" onClick={()=>change(undefined)}><X size={15}/>关闭</button></div>
-        <label>标题<input value={edit.title} onChange={e=>change({...edit,title:e.target.value})}/></label>
+        <label>标题<input readOnly={!!edit.identity} value={edit.title} onChange={e=>change({...edit,title:e.target.value})}/></label>
         <label>待核内容<textarea rows={7} value={edit.body} onChange={e=>change({...edit,body:e.target.value})}/></label>
-        <p className="muted">依据　{edit.source}</p><p>保留在当前标签页，不直接登记或变更管控等级。</p>
-        <div className="row"><button disabled={!edit.title.trim()||!edit.body.trim()} className="btn primary" onClick={()=>{save(list=>[edit,...list.filter(x=>x.id!==edit.id)]);change(undefined);p.toast('草稿已保存，待人工核对');p.go('drafts')}}>保存草稿</button>
+        <p className="muted">依据　{edit.source}</p><p>保留在当前标签页，不直接登记或变更管控等级。{edit.identity&&'请保留正文前两行来源标识，切换对象前先保存。'}</p>
+        <div className="row"><button disabled={!edit.title.trim()||!edit.body.trim()} className="btn primary" onClick={()=>{
+          if(!validSample(edit,p.view==='identify'?p.focus:undefined)){p.toast('正文与草稿来源不一致，请核对企业、方法和步骤后再保存');return}
+          save(list=>[edit,...list.filter(x=>x.id!==edit.id)]);change(undefined);p.toast('草稿已保存，待人工核对');p.go('drafts')}}>保存草稿</button>
         {edit.sourceId&&<button className="btn" onClick={()=>{p.go(edit.sourceId!.startsWith('sample-')?'identify':'law',edit.sourceId);change(undefined)}}>返回来源</button>}</div></section></div>}
   </>
 }

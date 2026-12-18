@@ -61,7 +61,18 @@ export const deviceId = (obj:Pick<Risk,'area'|'device'>) => {
   const index=machines.findIndex(([area,device])=>area===obj.area&&device===obj.device)
   return index<0 ? '' : 'JG-0'+(index+1)
 }
-export function related(r:Risk,h:Hazard) { return h.riskId===r.id && same(h,r) && h.status!=='已排除' }
+export function related(r:Risk,h:Hazard) {
+  return h.riskId===r.id && same(h,r) && h.status!=='已排除' &&
+    (h.riskReview?h.riskReview.state==='confirmed':h.status!=='待核查')
+}
+export function relationHint(h:Hazard,risks:Risk[]){
+  if(h.status==='已排除')return '核查已排除，不纳入风险关联分析。'
+  const review=h.riskReview
+  const candidate=risks.find(r=>r.id===review?.candidateId&&same(r,h))
+  if(review?.state==='candidate'&&candidate)return '候选待确认 · '+candidate.id+' '+candidate.title+'。'+review.reason
+  if(review?.state==='missing')return '无明确关联 · '+review.reason
+  return '缺少适用的风险关联或分析，请核对设备、工序、现场事实和对应控制措施。'
+}
 export const riskTone = (level:Risk['level']) => ({重大:'red',较大:'orange',一般:'yellow',低:'blue',待评估:'grey'}[level])
 export const proFocus = (tool:string,r?:Risk,h?:Hazard) => [tool,r?.id||'',h?.id||''].join('~')
 export function ask(obj:Hazard|Risk,r?:Risk){

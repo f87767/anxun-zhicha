@@ -1,4 +1,5 @@
 import React, { useState } from 'react'
+import { related } from './professionalData'
 import {
   ArrowUpRight,
   BookOpen,
@@ -97,7 +98,7 @@ function ReviewPanel({
   const [editing, setEditing] = useState(!history.length)
   const [error, setError] = useState('')
   const doc = p.docs.find((d) => d.id === h.docId)
-  const risk = p.mods.includes('R') && p.risks.find((r) => r.id === h.riskId)
+  const risk = p.mods.includes('R') && p.risks.find((r) => related(r,h))
   const chain = [h]
   for (let id = h.recurId; id; ) {
     const older = p.hazards.find((o) => o.id === id && formal(o))

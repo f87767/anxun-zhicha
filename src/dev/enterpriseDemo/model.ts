@@ -22,7 +22,7 @@ export type View =
   | 'query'
   | 'assistant'
 export type Flow = '待核查' | '待派发' | '待整改' | '待复查' | '已销号' | '已排除'
-export type Log = { date: string; action: string; note: string; attachmentId?: string; basisId?: string }
+export type Log = { date: string; action: string; note: string; attachmentId?: string; basisId?: string; fixPhotoId?: string }
 export type Hazard = {
   id: string
   title: string
@@ -36,6 +36,7 @@ export type Hazard = {
   reviewer?: string
   docId?: string
   riskId?: string
+  riskReview?: {state:'confirmed'|'candidate'|'missing'|'excluded';reason:string;candidateId?:string;manual?:boolean}
   desc: string
   logs: Log[]
   caseId?: string

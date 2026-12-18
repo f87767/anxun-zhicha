@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react'
+import { related } from './professionalData'
 import {
   Plus,
   Search,
@@ -202,6 +203,9 @@ function Detail({
   const [reviewer, setReviewer] = useState('')
   const [doc, setDoc] = useState(h.docId || '')
   const [photo, setPhoto] = useState(h.photoId || '')
+  const [fixPhoto, setFixPhoto] = useState('')
+  const [readingPhoto, setReadingPhoto] = useState(false)
+  const feedback = h.logs.filter(l=>l.action === '提交复查')
   const [risk, setRisk] = useState(h.riskId || '')
   const [recur, setRecur] = useState(h.recurId || '')
   const [err, setErr] = useState('')
@@ -211,7 +215,7 @@ function Detail({
   const designated = h.reviewer || assignedBy?.note.split(' · 复查人 ')[1] || ''
   const old = p.hazards.find((i) => i.id === h.recurId)
   const r = p.mods.includes('R')
-    ? p.risks.find((i) => i.id === h.riskId && i.device === h.device && i.area === h.area)
+    ? p.risks.find((i) => related(i,h))
     : undefined
   const matches = p.hazards.filter(
     (i) =>
@@ -221,13 +225,16 @@ function Detail({
       i.status === '已销号' &&
       (i.logs.find((l) => l.action === '复查销号')?.date || i.created) <= h.created,
   )
-  const related = p.hazards.filter((i) => i.caseId && i.caseId === h.caseId && i.id !== h.id)
+  const siblings = p.hazards.filter((i) => i.caseId && i.caseId === h.caseId && i.id !== h.id)
   const phase = states.indexOf(h.status)
   const review = h.status === '待复查'
   const checking = h.status === '待核查'
   const assigning = h.status === '待派发'
   const fixing = h.status === '待整改'
   const update = (nega = false) => {
+    if (readingPhoto) return setErr('请等待照片保存完成。')
+    if (fixing && fixPhoto && (fixPhoto===h.photoId || !p.docs.some(d=>d.id===fixPhoto && d.kind==='mine')))
+      return setErr('请重新选择本次整改后的照片。')
     const actor = (operator.trim() || (fixing ? h.owner : '')).trim()
     if (!actor || actor === '待分配') return setErr('请填写本次经办人。')
     if (review && designated && actor !== designated)
@@ -277,6 +284,7 @@ function Detail({
       date: today,
       action,
       attachmentId: evidence?.id,
+      fixPhotoId: fixing && fixPhoto ? fixPhoto : undefined,
       basisId: checking ? selectedDoc?.id : undefined,
       note:
         actor +
@@ -291,6 +299,8 @@ function Detail({
       : checking
         ? {
             photoId: photo || undefined,
+            riskReview: nega ? {state:'excluded',reason:note.trim(),manual:true} : !p.mods.includes('R') ? h.riskReview :
+              {state:risk?'confirmed':'missing',reason:note.trim(),manual:true},
             riskId: nega ? undefined : !p.mods.includes('R') ? h.riskId :
               p.risks.find(i => i.id === risk && i.area === h.area && i.device === h.device)?.id,
             docId: doc || undefined,
@@ -373,7 +383,7 @@ function Detail({
         {h.caseId && (
           <div className="row">
             <span>检查单 {h.caseId}</span>
-            {related.map((i) => (
+            {siblings.map((i) => (
               <button key={i.id} className="link" onClick={() => open(i.id)}>
                 {i.id} · {i.status}
               </button>
@@ -381,7 +391,10 @@ function Detail({
           </div>
         )}
       </div>
-      {!checking && h.photoId && <SitePhoto p={p} value={h.photoId} />}
+      {h.photoId && <SitePhoto p={p} label="登记照片" value={h.photoId} />}
+      {feedback.map((log,i)=>log.fixPhotoId && <SitePhoto key={i} p={p} value={log.fixPhotoId}
+        label={'整改后照片 · 第 '+(i+1)+' 次提交'}/>)}
+      {review && !feedback.at(-1)?.fixPhotoId && <p className="muted">本次反馈未附整改后照片。</p>}
       {ongoing(h) && (
         <div className="hz-action">
           <h3>
@@ -455,7 +468,9 @@ function Detail({
               </label>
             )}
           </div>
-          {checking && <SitePhoto p={p} value={photo} change={setPhoto} />}
+          {checking && !h.photoId && <SitePhoto p={p} value={photo} change={setPhoto} busy={setReadingPhoto} />}
+          {fixing && <SitePhoto p={p} value={fixPhoto} label="整改后照片" busy={setReadingPhoto}
+            exclude={[h.photoId,...feedback.map(l=>l.fixPhotoId)]} change={setFixPhoto} />}
           {checking && p.mods.includes('R') && (
             <label className="field">
               关联已有风险
@@ -519,7 +534,7 @@ function Detail({
                 {review ? '退回整改' : '排除并留痕'}
               </button>
             )}
-            <button className="btn primary" onClick={() => update()}>
+            <button className="btn primary" disabled={readingPhoto} onClick={() => update()}>
               {checking ? '确认隐患' : assigning ? '确认派发' : fixing ? '申请复查' : '通过并销号'}
               <ArrowRight size={15} />
             </button>
@@ -539,6 +554,9 @@ function Detail({
                 <span className="muted">{l.date}</span>
               </div>
               <p>{l.note}</p>
+              {l.fixPhotoId && <button className="link" onClick={()=>p.openDoc(l.fixPhotoId!)}>
+                查看本次整改后照片 · {p.docs.find(d=>d.id===l.fixPhotoId)?.name || '原件待核'}
+              </button>}
               {p.docs
                 .filter((d) => d.id === l.attachmentId || d.id === l.basisId)
                 .map((d) => (
@@ -552,18 +570,21 @@ function Detail({
     </Sheet>
   )
 }
-function SitePhoto({ p, value, change }: { p: Props; value: string; change?: (id: string) => void }) {
+function SitePhoto({ p, value, change, label='现场照片', exclude=[], busy }: {
+  p: Props; value: string; change?: (id: string) => void; label?: string
+  exclude?: (string|undefined)[]; busy?: (pending:boolean)=>void
+}) {
   const list = p.docs.filter(
-    (d) => d.kind === 'mine' && d.uploaded && /\.(png|jpe?g|webp)$/i.test(d.filename || ''),
+    (d) => !exclude.includes(d.id) && d.kind === 'mine' && d.uploaded && /\.(png|jpe?g|webp)$/i.test(d.filename || ''),
   )
   const current = list.find((d) => d.id === value)
-  if (!change && !current) return <p className="muted">未找到原照片，请核对本机文件。</p>
+  if (!change && !current) return <p className="muted">{label}未找到，请核对本机文件。</p>
   return (
     <div className="hz-photo">
       <div className="hz-between">
         <strong className="row">
           <Camera size={15} />
-          现场照片 <span className="muted">仅本机参考</span>
+          {label} <span className="muted">仅本机参考</span>
         </strong>
         {current && (
           <button type="button" className="link" onClick={() => p.openDoc(current.id)}>
@@ -572,9 +593,9 @@ function SitePhoto({ p, value, change }: { p: Props; value: string; change?: (id
           </button>
         )}
       </div>
-      {change && <PhotoPicker p={p} choose={change} />}
+      {change && <PhotoPicker p={p} choose={change} label={label} busy={busy} />}
       {change && list.length > 0 ? (
-        <select aria-label="现场照片" value={value} onChange={(e) => change(e.target.value)}>
+        <select aria-label={label} value={value} onChange={(e) => change(e.target.value)}>
           <option value="">从我的文件中选择（选填）</option>
           {list.map((d) => (
             <option value={d.id} key={d.id}>
@@ -630,11 +651,13 @@ function Intake({
   const [items, setItems] = useState<Item[]>([{ ...blank(area),
     photoId: p.focus.startsWith('photo:') ? p.focus.slice(6) : '' }])
   const [none, setNone] = useState(false)
+  const [reading, setReading] = useState(0)
   const [conclusion, setConclusion] = useState('')
   const replace = (i: number, part: Partial<Item>) =>
-    setItems(items.map((x, j) => (i === j ? { ...x, ...part } : x)))
+    setItems(prev=>prev.map((x, j) => (i === j ? { ...x, ...part } : x)))
   const save = (e: React.FormEvent) => {
     e.preventDefault()
+    if (reading) return p.toast('请等待照片保存完成。')
     if (
       !inspector.trim() ||
       !area.trim() ||
@@ -749,6 +772,7 @@ function Intake({
               type="checkbox"
               style={{ width: 'auto' }}
               checked={none}
+              disabled={reading>0}
               onChange={(e) => setNone(e.target.checked)}
             />
             本次检查未发现异常
@@ -773,7 +797,7 @@ function Intake({
                     <button
                       type="button"
                       className="link"
-                      onClick={() => setItems(items.filter((_, j) => i !== j))}
+                      disabled={reading>0} onClick={() => setItems(items.filter((_, j) => i !== j))}
                     >
                       <Trash2 size={14} /> 移除
                     </button>
@@ -808,7 +832,8 @@ function Intake({
                     </select>
                   </label>
                 </div>
-                <SitePhoto p={p} value={x.photoId} change={(photoId) => replace(i, { photoId })} />
+                <SitePhoto p={p} value={x.photoId} change={(photoId) => replace(i, { photoId })}
+                  busy={on=>setReading(count=>count+(on?1:-1))} />
                 <label className="field">
                   {x.photoId ? '现场记录 · 人工补录' : '现场记录'}
                   <textarea
@@ -847,7 +872,7 @@ function Intake({
           <button type="button" className="btn" onClick={close}>
             取消
           </button>
-          <button className="btn primary" type="submit">
+          <button className="btn primary" type="submit" disabled={reading>0}>
             {none ? '保存检查记录' : '提交核查 · ' + items.length + ' 项'}
           </button>
         </div>

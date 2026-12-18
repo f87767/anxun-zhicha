@@ -6,7 +6,7 @@ import { request, type Book, type Hit, type Section } from './regulationTools'
 import './archiveCatalog.css'
 
 type Entry = Book & {archived:boolean; searchable:boolean; canonical_id:string}
-type Catalog = {total:number; archived:number; searchable:number; groups:number; searchable_groups:number; entries:Entry[]}
+type Catalog = {revision:string; total:number; archived:number; searchable:number; groups:number; searchable_groups:number; entries:Entry[]}
 type DocumentData = {book:Book; parts:Section[]}
 const labels = ['全部登记','已归档','可检索','题录与目录','缺件'] as const
 type Range = typeof labels[number]
@@ -44,7 +44,7 @@ function ReadDocument({entry,back}:{entry:Entry;back:()=>void}) {
     const ac = new AbortController()
     fail(false)
     request('/'+encodeURIComponent(entry.code),ac.signal).then(r=>r.json()).then((d:DocumentData)=>{
-      if (d.book.code!==entry.code || d.book.version!==entry.version || !d.parts.length) throw Error()
+      if (d.book.book_revision!==entry.book_revision || d.book.code!==entry.code || d.book.version!==entry.version || !d.parts.length) throw Error()
       if (!ac.signal.aborted) setDoc(d)
     }).catch(()=>{if (!ac.signal.aborted) fail(true)})
     return ()=>ac.abort()
@@ -137,7 +137,23 @@ function Directory({catalog}:{catalog:Catalog}) {
   </>
 }
 
-export default function ArchiveCatalog({close}:{close:()=>void}) {
+export default function ArchiveCatalog({close,codes,revision}:{close:()=>void;codes?:string[];revision?:string}) {
+  const [checking,check]=useState(false)
+  const [message,inform]=useState('')
+  async function refresh(){
+    check(true)
+    inform('正在校验归档原件、正文和定位…')
+    try{
+      const out=await (await request('/refresh',undefined,'POST')).json()
+      inform((out.changed?'已更新':'已核对')+' · '+out.total+' 项登记，'+out.searchable+' 项可检索')
+      if(out.changed||out.revision!==catalog?.revision){
+        load(undefined)
+        retry(n=>n+1)
+        window.dispatchEvent(new Event('ax-library-updated'))
+      }
+    }catch(e){inform(e instanceof Error?e.message:'更新失败，请稍后重试。')}
+    finally{check(false)}
+  }
   const dialog = useRef<HTMLDialogElement>(null)
   const [catalog,load] = useState<Catalog>()
   const [error,fail] = useState(false)
@@ -152,17 +168,25 @@ export default function ArchiveCatalog({close}:{close:()=>void}) {
     fail(false)
     request('?catalog=1',ac.signal).then(r=>r.json()).then((c:Catalog)=>{
       if (!Array.isArray(c.entries)||c.entries.length!==c.total) throw Error()
-      if (!ac.signal.aborted) load(c)
+      if (ac.signal.aborted)return
+      if(codes){
+        const allowed=new Set(codes)
+        const entries=c.entries.filter(e=>allowed.has(e.code))
+        load({...c,entries,total:entries.length,searchable:entries.filter(e=>e.searchable).length,archived:entries.filter(e=>e.archived).length})
+      }else load(c)
     }).catch(()=>{if(!ac.signal.aborted)fail(true)})
     return ()=>ac.abort()
-  },[version])
+  },[version,codes])
   return createPortal(<dialog ref={dialog} className="ax-catalog" aria-label="资料总目录"
     onCancel={e=>{if (e.target===e.currentTarget){e.preventDefault();close()}}}>
     <div className="arc-head">
-      <h2><LibraryBig size={20}/>资料总目录</h2>
+      <h2><LibraryBig size={20}/>{codes?'本轮目录结果':'资料总目录'}</h2>
+      {!codes&&<button type="button" disabled={checking} className="link" onClick={()=>void refresh()}>{checking?'校验中…':'校验并刷新资料'}</button>}
       <button type="button" aria-label="关闭资料目录" title="关闭资料目录" onClick={close}><X size={18}/></button>
     </div>
-    {error ? <div className="arc-state" role="alert">资料目录暂时无法读取。<button className="link" onClick={()=>retry(n=>n+1)}>重新读取</button></div>
+    {message&&<p className="arc-refresh" role="status">{message}</p>}
+    {revision&&catalog&&revision!==catalog.revision?<p className="arc-state" role="alert">目录版本已经更新。请重新查询，历史统计保持原样。</p>
+    : error ? <div className="arc-state" role="alert">资料目录暂时无法读取。<button className="link" onClick={()=>retry(n=>n+1)}>重新读取</button></div>
     : catalog ? <Directory catalog={catalog}/> : <p className="arc-state" role="status">正在读取资料目录…</p>}
   </dialog>,document.body)
 }
