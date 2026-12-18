@@ -68,7 +68,7 @@ export default function Home(p: Props & { inventory?: boolean }) {
     {
       label: __WORKBENCH__?'法规与案例库':'法规与标准',
       count: __WORKBENCH__?books?.length??'—':law.length,
-      detail: __WORKBENCH__?(books?'法规、标准与案例 · 归档版本':books===null?'目录暂不可用':'正在读取目录'):
+      detail: __WORKBENCH__?(books?'可查文本 · 含不同来源及格式':books===null?'目录暂不可用':'正在读取目录'):
         '本机上传 ' +
         law.filter((d) => d.uploaded).length +
         ' 份 · ' +

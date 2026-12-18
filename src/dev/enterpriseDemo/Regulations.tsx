@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowRight, BookOpen, Bookmark, Check, ChevronLeft, ChevronRight, Download, ExternalLink,
-  Files, History, MessageCircle, Plus, Search, Sparkles, X } from 'lucide-react'
+  Files, History, MessageCircle, Plus, Search, Sparkles } from 'lucide-react'
+import {LibraryProgress} from './QueryProgress'
+import ArchiveCatalog from './ArchiveCatalog'
+import Original from './RegulationOriginal'
 import type { Props } from './model'
-import { download, exportRtf, label, recent, reference, request, store,
+import { exportRtf, label, recent, reference, request, store,
   type Book, type Hit, type Related, type Section, type Stored } from './regulationTools'
 import './regulations.css'
 
@@ -15,41 +18,12 @@ function highlight(s:string, term:string) {
   return s.split(term).map((chunk,i)=><span key={i}>{i>0 && <mark>{term}</mark>}{chunk}</span>)
 }
 
-function Original({hit,close}:{hit:Hit;close:()=>void}) {
-  const [url,setUrl] = useState('')
-  const [failed,setFailed] = useState(false)
-  const dialog = useRef<HTMLDialogElement>(null)
-  const page = hit.location.match(/PDF\s*(\d+)/)?.[1] || '1'
-  const pdf = hit.format==='PDF'
-  const file = hit.title + '-' + hit.version + '.' + hit.format.toLowerCase()
-  useEffect(()=>{
-    const ac = new AbortController()
-    const modal = dialog.current
-    modal?.showModal()
-    let obj = ''
-    request('/'+hit.code+'/original',ac.signal).then(r=>r.blob()).then(b=>{
-      if (!ac.signal.aborted) setUrl(obj=URL.createObjectURL(b))
-    }).catch(()=>{if(!ac.signal.aborted)setFailed(true)})
-    return ()=>{ ac.abort(); if(obj)URL.revokeObjectURL(obj); modal?.close() }
-  },[hit.code])
-  return <dialog className="reg-source" ref={dialog} onCancel={e=>{e.preventDefault();close()}}>
-    <div className="between"><div><h2>{hit.title}</h2><p className="muted">{hit.version} · {hit.location}</p></div>
-      <div className="row">
-        {url && <button className="btn" onClick={()=>download(url,file)}><Download size={15}/>下载原件</button>}
-        <button className="btn" onClick={close}><X size={16}/>关闭</button>
-      </div>
-    </div>
-    {failed ? <p role="alert">原件未找到或校验未通过，暂时无法查看。</p> : !url ? <p>正在核对归档原件…</p> :
-      pdf ? <iframe src={url+'#page='+page+'&zoom=88'} title="法规原件"/> :
-      <p>此归档原件为 {hit.format} 文件，请下载后在本机查阅。正文副本及定位可在法规页查看。</p>}
-  </dialog>
-}
-
 function ask(query:string,context='',send=false){
   window.dispatchEvent(new CustomEvent('ax-ask',{detail:{query,context,send,side:true}}))
 }
 
 export default function Regulations(p:Props) {
+  const [catalog,setCatalog]=useState(false)
   const [books,setBooks] = useState<Book[]>([])
   const [doc,setDoc] = useState<{book:Book; parts:Section[]}>()
   const [related,setRelated] = useState<Related[]>([])
@@ -175,8 +149,9 @@ export default function Regulations(p:Props) {
   const bookmarkName=mode==='我的收藏'||mode==='浏览历史'
   return <div className="page regulations">
     <div className="pagehead">
-      <div><h1>法律法规</h1><p>{books.length ? '已收录 '+books.length+' 份法规、标准及案例' : '法规、标准及案例'} · 按归档版本查阅，现行效力待核</p></div>
+      <div><h1>法律法规</h1><p>{books.length ? '可检索文本 '+books.length+' 项（含不同来源及格式）' : '法规、标准及案例'} · 按归档版本查阅，现行效力待核</p></div>
       <div className="reg-toggle">
+        <button onClick={()=>setCatalog(true)}>全部资料</button>
         <button aria-pressed={!ai} onClick={()=>{setAi(false);setKeyword(term)}}><Search size={15}/>法规检索</button>
         <button aria-pressed={ai} onClick={()=>{setAi(true);setKeyword('')}}><Sparkles size={15}/>智能问答</button>
       </div>
@@ -228,7 +203,7 @@ export default function Regulations(p:Props) {
         </div>
       </div>
       {atIssue ? <div className="panel pad"><p role="alert">{atIssue}</p><button className="link" onClick={()=>reload(x=>x+1)}>重新读取</button></div>
-        : !showDoc ? <div className="panel reg-empty">{searching?'正在检索…':searchIssue||'没有符合当前条件的结果。'}</div>
+        : searching ? <LibraryProgress text="正在检索归档资料和原文位置"/> : !showDoc ? <div className="panel reg-empty">{searchIssue||'没有符合当前条件的结果。'}</div>
         : !hit ? <div className="panel pad" role="status">正在读取法规正文…</div> :
         <section className="panel reg-reader">
           <div className="reg-head">
@@ -243,6 +218,7 @@ export default function Regulations(p:Props) {
                 <Bookmark size={15} fill={favorite?'currentColor':'none'}/>{favorite?'已收藏':'收藏本条'}</button>
             </div>
             <h2>{hit.title}</h2>
+            {hit.role!=='正文' && <p className="muted">{hit.role} · {hit.restriction||'用于参考，请核对资料性质与适用范围'}</p>}
             <p className="muted">{[hit.version,hit.issuer,hit.issue && '发布 '+hit.issue,hit.start && '施行 '+hit.start,hit.end && '截止 '+hit.end].filter(Boolean).join(' · ')}</p>
             <div className="row reg-actions">
               <button className="btn small primary" onClick={()=>ask('请结合'+label(hit)+'，列出核查重点和需要补充的证据。',hit.id+' · '+reference(hit)+'\n'+hit.text.slice(0,1000))}><Sparkles size={15}/>问 AI 助手</button>
@@ -312,5 +288,6 @@ export default function Regulations(p:Props) {
           {original && <Original hit={hit} close={()=>setOriginal(false)}/>}
         </section>}
     </div>
+    {catalog&&<ArchiveCatalog close={()=>setCatalog(false)}/>}
   </div>
 }

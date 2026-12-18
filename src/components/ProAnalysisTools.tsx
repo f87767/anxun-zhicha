@@ -78,9 +78,45 @@ const CONTROL_STATUS_STYLE: Record<
 // A study embedded in the enterprise desk receives its exact scene and tool
 // from the parent. Keep the standalone workspace navigation out of that view.
 export const ProSceneWorkbenchPanel: React.FC<{ embeddedStudy?: boolean }> = ({ embeddedStudy }) => {
+  const { activeSceneId, setActiveSceneId, setActiveToolKey, setReturnToMapAfterDrilldown } = useApp();
+  const scene = DEEP_SCENE_WORKBENCHES.find((item) => item.id === activeSceneId);
+  if (scene) {
+    return <SelectedScene key={scene.id} scene={scene} embeddedStudy={embeddedStudy} />;
+  }
+  return (
+    <section className="bg-white border border-[#E5E5E3] rounded-2xl p-5 space-y-3" data-testid="pro-scene-list">
+      <h2 className="text-lg font-semibold">分析对象清单</h2>
+      <p className="text-sm text-[#52525B]">
+        {activeSceneId ? '未找到该对象的分析结果，请核对对象编号或选择独立示范案例。' : '选择行业示范场景，查看该对象的分析工具。'}
+      </p>
+      {DEEP_SCENE_WORKBENCHES.map((item) => (
+        <button
+          key={item.id}
+          type="button"
+          className="w-full flex items-center justify-between gap-3 text-left p-3 rounded-xl border border-[#E5E5E3] hover:bg-[#FAFAFA]"
+          onClick={() => {
+            setReturnToMapAfterDrilldown(false);
+            setActiveSceneId(item.id);
+            setActiveToolKey(item.recommendedTools[0] || item.allApplicableTools[0]);
+          }}
+        >
+          <span>
+            <strong className="block">{item.enterpriseName} · {item.objectPath}</strong>
+            <span className="text-sm text-[#52525B]">{item.operatingCondition}</span>
+          </span>
+          <span className="shrink-0 text-sm">查看样例 →</span>
+        </button>
+      ))}
+    </section>
+  );
+};
+
+const SelectedScene: React.FC<{
+  scene: (typeof DEEP_SCENE_WORKBENCHES)[number];
+  embeddedStudy?: boolean;
+}> = ({ scene, embeddedStudy }) => {
   const {
     demoRole,
-    activeSceneId,
     setActiveSceneId,
     activeToolKey,
     setActiveToolKey,
@@ -105,8 +141,6 @@ export const ProSceneWorkbenchPanel: React.FC<{ embeddedStudy?: boolean }> = ({ 
     showToast,
   } = useApp();
 
-  const scene =
-    DEEP_SCENE_WORKBENCHES.find((s) => s.id === activeSceneId) || DEEP_SCENE_WORKBENCHES[0];
   const roleProfile =
     DEMO_ROLE_PROFILES.find((r) => r.key === demoRole) || DEMO_ROLE_PROFILES[2];
   const condRecord = conditionVersions[scene.id];
@@ -118,8 +152,8 @@ export const ProSceneWorkbenchPanel: React.FC<{ embeddedStudy?: boolean }> = ({ 
     [analysisRecords, scene.id],
   );
   const sceneArtifacts = useMemo(
-    () => artifacts.filter((a) => a.sceneId === scene.id || a.enterpriseId === scene.enterpriseId),
-    [artifacts, scene.id, scene.enterpriseId],
+    () => artifacts.filter((a) => a.sceneId === scene.id),
+    [artifacts, scene.id],
   );
 
   const latestByTool = (tk: ProToolKey) =>
@@ -465,6 +499,12 @@ export const ProSceneWorkbenchPanel: React.FC<{ embeddedStudy?: boolean }> = ({ 
                 <ArrowLeft className="w-3.5 h-3.5" /> 返回企业隐患地图
               </button>
             )}
+            <button type="button" className="text-sm font-medium" onClick={() => {
+              setActiveSceneId('');
+              setReturnToMapAfterDrilldown(false);
+            }}>
+              返回分析清单
+            </button>
             <span className="px-2 py-0.5 rounded bg-[#F3F3F1] text-[#52525B] text-[12px] font-medium">
               行业示范场景
             </span>
@@ -1681,7 +1721,7 @@ export const ProSceneWorkbenchPanel: React.FC<{ embeddedStudy?: boolean }> = ({ 
               <div className="space-y-2.5">
                 <h3 className="text-[15px] font-semibold text-[#18181B] inline-flex items-center gap-1.5">
                   <Download className="w-4 h-4 text-[#DF5A2B]" />
-                  本企业可下载产物文件（共 {sceneArtifacts.length} 份）
+                  当前场景可下载产物文件（共 {sceneArtifacts.length} 份）
                 </h3>
                 {sceneArtifacts.length === 0 ? (
                   <div className="rounded-xl border border-dashed border-[#D4D4D2] bg-[#FAFAFA] p-5 text-center text-[13px] text-[#71717A]">

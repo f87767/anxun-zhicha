@@ -25,12 +25,12 @@ export function UnifiedNav(p:Props&{allowed:(v:View)=>boolean;counts:Partial<Rec
     </div>})}</>
 }
 function contextOf(p:Props){
-  const ids=p.view==='pro'?(p.focus?p.focus.split('~'):['bowtie','R-001',p.mods.includes('H')?'H-026':'']):[p.focus]
+  const ids=p.view==='pro'?p.focus.split('~'):[p.focus]
   const h=['ledger','plan','assign','fix','verify','pro'].includes(p.view)?p.hazards.find(x=>ids.includes(x.id)):undefined
   const requested=['risk','rate','control','recheck','pro'].includes(p.view)?p.risks.find(x=>ids.includes(x.id)):undefined
   const linked=h&&p.risks.find(x=>x.id===h.riskId&&x.device===h.device&&x.area===h.area)
-  if(p.view==='pro'&&((ids[2]&&(!h||requested!==linked))||(ids[1]&&!requested)))return '关联对象待核实，请重新选择。'
-  const r=requested||linked
+  if(p.view==='pro'&&((ids[2]&&(!h||(ids[1]&&requested!==linked)))||(ids[1]&&!requested)))return '关联对象待核实，请重新选择。'
+  const r=requested||(p.view==='pro'&&ids[0]==='record'?undefined:linked)
   const m=p.view==='objects' ? machines.find((_,i)=>p.focus==='JG-0'+(i+1)||(!p.focus&&!i)) : undefined
   if(p.view==='inventory'||p.focus==='external') return '临时授权资料核对。未授权助手访问当前文件，请仅提供核查思路。'
   if(p.view==='identify') return '事前风险辨识。企业样本为独立对象，未授权读取作业文件。'
@@ -104,7 +104,12 @@ export function BusinessOverlays(p:Props){
       change({...draft,id:crypto.randomUUID()})
     }
     const reset=()=>{show(false);set(undefined);change(undefined);save([])}
-    const esc=(e:KeyboardEvent)=>{if(e.key==='Escape'&&(open||edit)){e.preventDefault();if(edit)change(undefined);else show(false)}}
+    const esc=(e:KeyboardEvent)=>{
+      if(e.key!=='Escape'||document.querySelector('dialog[open]'))return
+      const collapse=document.querySelector<HTMLButtonElement>('.u-side-open .axai-evidence .aev-head button,.u-full .axai-evidence .aev-head button')
+      if(!edit&&collapse){e.preventDefault();collapse.click();return}
+      if(open||edit){e.preventDefault();if(edit)change(undefined);else show(false)}
+    }
     window.addEventListener('ax-ask',onAsk);window.addEventListener('ax-draft',onDraft);window.addEventListener('ax-reset',reset);window.addEventListener('keydown',esc,true)
     return ()=>{window.removeEventListener('ax-ask',onAsk);window.removeEventListener('ax-draft',onDraft);window.removeEventListener('ax-reset',reset);window.removeEventListener('keydown',esc,true)}
   })

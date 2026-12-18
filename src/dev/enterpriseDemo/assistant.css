@@ -64,3 +64,19 @@
 .axai-side .axai-welcome h2{font-size:20px}
 .axai-side .axai-scope p{white-space:normal;max-height:84px;overflow:auto}
 @media(max-width:720px){.axai{height:calc(100dvh - 100px);min-height:440px}.axai header{padding:8px}.axai header b{font-size:14px}.axai header button,.axai button{padding:6px 4px;font-size:12px}.axai .axai-welcome>div{grid-template-columns:1fr}.axai .axai-welcome button{padding:10px}.axai-compose{padding:7px}.axai .axai-send{padding:7px 10px}}
+.axai-board{position:relative;display:flex;align-items:stretch;gap:12px;min-width:0}
+.axai-board>.axai{flex:1}
+.axai-evidence{position:relative;flex:0 0 clamp(355px,34%,466px);min-width:0;overflow:hidden;border-radius:15px;background:#fff;border:1px solid var(--border)}
+.axai-evidence>.aev{position:absolute;inset:0}
+.axai .axai-inspect,.axai-refs button[aria-pressed=true]{color:#08695e;background:#e6f4ef;font-weight:600}
+.axai-refs button[aria-pressed=true]{border-radius:4px}
+.u-side-open:has(.with-source){width:min(920px,100vw)}
+.u-side .axai-board{gap:0}
+.u-side .axai-evidence{flex:0 0 47%;border-radius:0}
+@media(max-width:1050px){.u-full .axai-evidence{position:absolute;inset:0;z-index:5}}
+@media(max-width:840px){.u-side .axai-evidence{position:absolute;inset:0;z-index:5}}
+.axai-working{max-width:760px;margin:0 auto 20px}
+.axai-working>button,.axai-compose p[role=alert] button{border:1px solid var(--border);margin:6px 0 0 6px;border-radius:8px;padding:5px 12px}
+.axai-side header>div{flex-wrap:wrap;justify-content:flex-end}
+.axai-side header>b{flex-shrink:0}
+.u-side .axai-board{height:100%}

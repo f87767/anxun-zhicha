@@ -407,7 +407,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [demoRole, setDemoRole] = useState<DemoRoleKey>('safety_officer');
   const [queryViewMode, setQueryViewMode] = useState<'ask' | 'catalog'>('ask');
   const [workbenchViewMode, setWorkbenchViewMode] = useState<'cases' | 'pro_scene'>('cases');
-  const [activeSceneId, setActiveSceneId] = useState<string>('scene-huasheng-dust');
+  const [activeSceneId, setActiveSceneId] = useState<string>('');
   const [activeToolKey, setActiveToolKey] = useState<ProToolKey>('bowtie');
   const [ledgerViewMode, setLedgerViewMode] = useState<'list' | 'map' | 'programs'>('list');
   const [activeProgramId, setActiveProgramId] = useState<string | null>(
@@ -1939,7 +1939,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setDemoRole('safety_officer');
     setQueryViewMode('ask');
     setWorkbenchViewMode('cases');
-    setActiveSceneId('scene-huasheng-dust');
+    setActiveSceneId('');
     setActiveToolKey('bowtie');
     setLedgerViewMode('list');
     setActiveProgramId(fresh.enterprisePrograms[0]?.id || null);

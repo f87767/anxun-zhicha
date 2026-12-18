@@ -2,6 +2,7 @@ import React,{useState} from 'react'
 import { ArrowLeft,ArrowUpRight,BookOpen,Check,ChevronDown,ClipboardList,Factory,GitFork,Grid3X3,MapPinned,ShieldCheck,Sparkles,TriangleAlert } from 'lucide-react'
 import type { Props,Hazard,Risk } from './model'
 import { ask,deviceId,profile,proFocus,related,riskTone,same,type Profile } from './professionalData'
+import { EquipmentAnalysis, ProfessionalList, ProfessionalRecord, type ProFilter } from './ProfessionalList'
 import './professional.css'
 
 const Industry = React.lazy(()=>import('./ProfessionalStudy'))
@@ -23,7 +24,8 @@ function Proof({p,r,h,a}:Scene){
   </div>
 }
 
-export function ProfessionalLinks({p,h,r}:{p:Props;h?:Hazard;r?:Risk}){
+export function ProfessionalLinks({p,h,r:linkedRisk}:{p:Props;h?:Hazard;r?:Risk}){
+  const r=linkedRisk&&(!h||related(linkedRisk,h))?linkedRisk:undefined
   const obj=h||r
   if(!obj)return null
   const a=profile(r),device=deviceId(obj)
@@ -32,6 +34,7 @@ export function ProfessionalLinks({p,h,r}:{p:Props;h?:Hazard;r?:Risk}){
   return <section className="pr-links">
     <div className="between"><b>专业分析</b><button className="link" type="button" data-testid="pro-ask" onClick={()=>ask(obj,r)}><Sparkles size={15}/>AI 安全助手</button></div>
     <div className="row">
+      {!a&&<button type="button" className="btn small" data-testid="pro-record" onClick={()=>p.go('pro',proFocus('record',h?undefined:r,h))}>查看分析对象</button>}
       {r&&a&&<><button type="button" className="btn small primary" data-testid="pro-bowtie" onClick={()=>p.go('pro',proFocus('bowtie',r,h))}><GitFork size={14}/>蝴蝶图</button>
       <button type="button" className="btn small" data-testid="pro-jsa" onClick={()=>p.go('pro',proFocus('jsa',r,h))}><ClipboardList size={14}/>JSA 作业分析</button>
       <button type="button" className="btn small" data-testid="pro-matrix" onClick={()=>p.go('pro',proFocus('matrix',r,h))}><Grid3X3 size={14}/>风险矩阵</button></>}
@@ -244,19 +247,28 @@ function MapView({p}:{p:Props}){
   </>
 }
 export default function Professional(p:Props){
-  const [tool='bowtie',rid,hid]=p.focus?p.focus.split('~'):['bowtie','R-001',p.mods.includes('H')?'H-026':'']
+  const [tool,rid,hid]=p.focus.split('~')
+  const [filter,change]=useState<ProFilter>(()=>({tab:tool==='equipment'?'equipment':p.mods.includes('R')&&!hid?'risk':'hazard',text:'',area:'',device:'',state:''}))
+  const external=tool==='industry'||tool==='map'
+  if(!external&&!rid&&!hid)return <ProfessionalList p={p} filter={filter} change={change}/>
+  if(tool==='equipment'&&!hid)return <EquipmentAnalysis p={p} id={rid}/>
   const r=p.risks.find(x=>x.id===rid)
   const a=profile(r)
-  const h=hid?p.hazards.find(x=>x.id===hid&&r&&related(r,x)):undefined
+  const item=hid?p.hazards.find(x=>x.id===hid):undefined
+  const h=item&&r&&related(r,item)?item:undefined
+  if(!external&&(tool==='record'||!a)){
+    if(item&&!rid)return <ProfessionalRecord p={p} h={item}/>
+    if(r&&(!hid||h))return <ProfessionalRecord p={p} r={r} h={h}/>
+  }
   const invalid=!r||!a||!!hid&&!h
-  const external=tool==='industry'||tool==='map'
   const scopes=p.risks.filter(profile)
   const title=tool==='industry'?'行业专业方法':tool==='map'?'风险地图':invalid?'专业分析':r.device+' · '+a.job
   return <div className="page pr-page">
     <div className="pagehead">
       <div><h1>{title}</h1><p>{external||invalid?'按对象选择分析方法 · 业务样例':r.area+'　/　'+r.id+' · '+r.title+(h?'　/　'+h.id+' · '+h.title:'')+'　·　样例'}</p></div>
       <div className="row">
-        {!external&&!invalid&&<>{h&&<button className="btn small" onClick={()=>p.openHazard(h.id)}><ArrowLeft size={14}/>隐患详情</button>}
+        <button className="btn small" onClick={()=>p.go('pro')}><ArrowLeft size={14}/>返回分析清单</button>
+        {!external&&!invalid&&<>{h&&<button className="btn small" onClick={()=>p.openHazard(h.id)}>隐患详情</button>}
           <button className="btn small" onClick={()=>p.openRisk(r.id)}>风险详情</button>
           <button className="btn small primary" onClick={()=>ask(h||r,r)}><Sparkles size={15}/>AI 安全助手</button></>}
         {!!scopes.length&&<select aria-label="选择分析情景" value={external||invalid?'':r.id} onChange={e=>p.go('pro',proFocus('bowtie',scopes.find(x=>x.id===e.target.value)))}>

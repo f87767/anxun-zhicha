@@ -1,0 +1,24 @@
+.qp-running,.qp-library{background:linear-gradient(110deg,#f0f9f7,#fbfdfd);border:1px solid #cee7e1;border-radius:13px;padding:17px 20px;overflow-wrap:anywhere;color:#334f60;font-size:14px}
+.qp-library{align-self:start;min-height:120px}
+.qp-heading,.qp-line,.qp-history summary{display:flex;align-items:center;gap:8px;line-height:1.55}
+.qp-heading{font-weight:650;color:#076d60;font-size:15px}
+.qp-heading svg,.qp-line svg,.qp-steps svg,.qp-history svg{width:17px;height:17px;flex:none}
+.qp-time,.qp-history summary span{font-weight:400;font-size:12px;color:#637985;font-variant-numeric:tabular-nums}
+.qp-time{margin-left:auto;white-space:nowrap}
+.qp-line{margin-top:12px}
+.qp-steps{padding:0;margin:13px 0 0;list-style:none}
+.qp-steps li{position:relative;display:flex;align-items:flex-start;gap:10px;padding-bottom:15px;line-height:1.58}
+.qp-steps li:last-child{padding-bottom:0}
+.qp-steps li:not(:last-child):after{content:"";position:absolute;left:8px;top:23px;bottom:1px;border-left:1px solid #badbd4}
+.qp-steps svg{margin-top:2px;color:#08766e}
+.qp-steps .done svg{background:#ddf1eb;border-radius:50%;padding:2px;stroke-width:3}
+.qp-title{color:#58707d;font-size:13px;margin-top:3px}
+.qp-steps .current{font-weight:500;color:#057466}
+.qp-history{font-size:13px;margin:0 0 11px;color:#415f70}
+.qp-history summary{cursor:pointer;width:fit-content;color:#52707c;list-style:none}
+.qp-history summary:hover{color:#08766e}
+.qp-history summary::-webkit-details-marker{display:none}
+.qp-history[open] summary svg{transform:rotate(90deg)}
+.qp-history[open]{background:#f5f9fa;border-radius:10px;padding:10px 13px}
+@media(prefers-reduced-motion:no-preference){.qp-steps .current svg,.qp-line svg{animation:qp-spin 1s linear infinite}}
+@keyframes qp-spin{to{transform:rotate(360deg)}}

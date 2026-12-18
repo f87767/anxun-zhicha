@@ -14,8 +14,8 @@ const methods: Array<[ProToolKey,string,string]> = [
 ]
 
 function Tools(){
-  const [index,select]=useState(0)
-  const [tool,,id]=methods[index]
+  const [index,select]=useState(-1)
+  const [tool,,id]=methods[index]||[]
   const scene=DEEP_SCENE_WORKBENCHES.find(x=>x.id===id && x.allApplicableTools.includes(tool))
   const {activeSceneId,activeToolKey,setActiveSceneId,setActiveToolKey,toast}=useApp()
   useLayoutEffect(()=>{
@@ -24,7 +24,7 @@ function Tools(){
   return <div className="pr-box pr-industry">
     <div className="row">{methods.map(([key,label],i)=>
       <button key={key} type="button" className={i===index?'btn primary small':'btn small'} aria-pressed={i===index} onClick={()=>select(i)}>{label}</button>)}</div>
-    {scene?<div className="pr-facts">
+    {index===-1?<p className="muted">请选择行业方法，查看对应的独立示范案例。</p>:scene?<div className="pr-facts">
         <h2>{scene.enterpriseName} · {scene.objectPath}</h2>
         <p>{scene.operatingCondition}</p>
         <p className="muted">独立行业案例 · 分析与产物保存在对应案例中，不写入一厂台账。</p>

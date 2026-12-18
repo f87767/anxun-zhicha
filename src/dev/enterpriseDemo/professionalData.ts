@@ -57,7 +57,7 @@ export function same(a:Risk|Hazard,b:Risk|Hazard) {
 export function profile(r?: Risk) {
   return r && seed.some(s=>s.id === r.id && same(s,r) && s.title === r.title) ? sample[r.id] : undefined
 }
-export const deviceId = (obj:Hazard|Risk) => {
+export const deviceId = (obj:Pick<Risk,'area'|'device'>) => {
   const index=machines.findIndex(([area,device])=>area===obj.area&&device===obj.device)
   return index<0 ? '' : 'JG-0'+(index+1)
 }

@@ -536,7 +536,7 @@ export default function App() {
   useEffect(() => {
     const read = () => show(route(s))
     const esc = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented || document.querySelector('.u-side-open,.u-draft-edit')) return
+      if (e.key !== 'Escape' || e.defaultPrevented || document.querySelector('.u-side-open,.u-draft-edit,dialog[open]')) return
       if (doc) setDoc('')
       else if (tips) showTips(false)
       else if (menu) showMenu(false)

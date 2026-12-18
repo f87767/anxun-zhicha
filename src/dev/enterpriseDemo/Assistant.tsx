@@ -1,13 +1,16 @@
 import {useEffect,useRef,useState} from 'react'
-import {ArrowUpRight,BookOpen,FileText,History,LoaderCircle,MessagesSquare,Paperclip,PenLine,Plus,Scale,Send,ShieldCheck,Sparkles,Trash2,X} from 'lucide-react'
+import {BookOpen,FileText,History,LoaderCircle,MessagesSquare,Paperclip,PenLine,Plus,Scale,Send,ShieldCheck,Sparkles,Trash2,X} from 'lucide-react'
 import {SafeMarkdownView} from '../../components/swa/SafeMarkdownView'
 import {company,machines,type Props} from './model'
-import {GrantError,filename,makeTask,original,related,request,saveDoc,type Grant,type Material,type Mode,type Ref,type Turn} from './assistantSession'
+import {GrantError,filename,makeTask,related,request,saveDoc,type Grant,type Material,type Mode,type Turn} from './assistantSession'
+import AssistantEvidence from './AssistantEvidence'
+import ArchiveCatalog from './ArchiveCatalog'
+import {Processing,ProcessRecord,type PendingQuestion} from './QueryProgress'
 import './assistant.css'
 
 type Options=Props&{side:boolean;context:string;launch?:{query:string;nonce:number;context?:string;send?:boolean};close:()=>void}
 type Session={id:string;grant?:Grant;turns:Turn[];files:Material[];mode:Mode;context:string}
-type Modal={ref:Ref;rows:{loc:string;text:string}[]}|{turn:Turn;edited:string}
+type Modal={sourceId:string;code:string;trigger:HTMLElement|null}|{turn:Turn;edited:string}
 const modes:Record<Mode,string>={general:'综合问答',law:'法规问答',docs:'企业资料',risk:'风险与隐患',report:'编写报告'}
 const starters=[
   ['law','查条款','安全生产法第四十一条对隐患排查治理有什么要求？',Scale],
@@ -26,14 +29,18 @@ const article=[
 function fresh(context=''):Session{return {id:crypto.randomUUID(),turns:[],files:[],mode:'general',context}}
 function choose(query:string,current:Mode):Mode {
   if (/生成.*报告|起草.*报告|编写.*报告/.test(query)) return 'report'
-  if (/法规|法律|安全生产法|条例|第.{1,9}条/.test(query)) return 'law'
+  if (/法规|法律|安全生产法|条例|标准|规章|规程|《[^》]+》|第.{1,9}条/.test(query)) return 'law'
   return current
 }
 export default function Assistant(p:Options){
   const [list,setList]=useState<Session[]>(()=>[fresh(p.context)])
-  const [q,setQ]=useState(''),[busy,setBusy]=useState(''),[error,setError]=useState('')
+  const [q,setQ]=useState(''),[busy,setBusy]=useState<string|PendingQuestion>(''),[error,setError]=useState('')
   const [history,toggle]=useState(false),[modal,show]=useState<Modal>()
   const active=list[0], last=active.turns.at(-1)
+  const [catalog,setCatalog]=useState(false)
+  const selected=modal&&'sourceId'in modal?modal:undefined
+  const sourceTurn=selected&&active.turns.find(t=>t.id===selected.sourceId)
+  const reading=!!(sourceTurn&&active.grant)
   const upload=useRef<HTMLInputElement>(null),composer=useRef<HTMLTextAreaElement>(null),stream=useRef<HTMLDivElement>(null)
   const seen=useRef<number|undefined>(undefined),lock=useRef(false),all=useRef(list)
   all.current=list
@@ -41,7 +48,7 @@ export default function Assistant(p:Options){
   const context=active.context||p.context
   const scope=active.files.length?(last?.context||'仅核对本次授权资料'):(context||company+'（样例）')
   const choices=active.files.length?starters.filter(([m])=>m==='report'):
-    /\b[A-Z]\d{2}(?:-\d{2})?\.\d+/.test(context)?article:
+    /\b[A-Z]\d{2}(?:-\d{2})?\.s?\d+/.test(context)?article:
     p.side||/H-\d+|R-\d+|未授权/.test(context)?contextual:starters
   const lawEnabled=p.mods.includes('Q')
   const canUse=(key:string)=>key==='law'?lawEnabled:key!=='risk'||p.mods.some(x=>x==='H'||x==='R')
@@ -54,13 +61,14 @@ export default function Assistant(p:Options){
     setList(xs=>xs.length>1?xs.filter(x=>x.id!==s.id):[fresh(p.context)])
     show(undefined);setError('');setQ('')
   }
-  async function action(s:Session,name:string,fn:(g:Grant)=>Promise<void>) {
+  async function action(s:Session,name:string|PendingQuestion,fn:(g:Grant)=>Promise<void>) {
     if(lock.current)return
     lock.current=true
     setBusy(name);setError('')
     try {
       const g=s.grant||await makeTask()
       update(s,{grant:g})
+      if(typeof name!=='string')setBusy({...name,grant:g})
       await fn(g)
     }catch(e){
       if(e instanceof GrantError) {update(s,{grant:undefined,turns:[],files:[],context:''});show(undefined)}
@@ -75,9 +83,11 @@ export default function Assistant(p:Options){
     setQ('');toggle(false)
     const ctx=s.files.length?'':c
     update(s,{mode,context:ctx})
-    void action(s,question,async g=>{
+    show(undefined)
+    const pending={id:crypto.randomUUID(),started:Date.now(),question,law:mode==='law'}
+    void action(s,pending,async g=>{
       try{
-        const {turn}=await request(g,'/assistant','POST',{question,context:ctx.slice(0,1200),mode,
+        const {turn}=await request(g,'/assistant','POST',{progress_id:pending.id,question,context:ctx.slice(0,1200),mode,
           docs:s.files.length||mode==='law'||ctx.includes('未授权')?[]:related(p,question,ctx)})
         update(s,{turns:[...s.turns,turn]})
       }catch(e){setQ(question);throw e}
@@ -89,6 +99,7 @@ export default function Assistant(p:Options){
     const s=active.turns.length&&!active.files.length?fresh():active
     if(s!==active)activate(s)
     if(s.turns.length&&!window.confirm('资料范围改变后将清除本会话原有答复，是否继续？'))return
+    show(undefined)
     const body=new FormData()
     files.forEach(f=>body.append('files',f,f.name))
     void action(s,'正在读取资料',async g=>{
@@ -134,13 +145,27 @@ export default function Assistant(p:Options){
   },[])
   useEffect(()=>{
     const el=stream.current
-    if(el)el.scrollTop=el.scrollHeight
-  },[last?.id,busy,active.id,p.side])
-  function viewRef(r:Ref){
-    void action(active,'核对来源',async g=>{
-      await request(g,'/assistant','GET')
-      show({ref:r,rows:await original(g,r)})
+    if(el&&!reading)el.scrollTop=el.scrollHeight
+  },[last?.id,typeof busy==='string'?busy:busy.id,active.id,p.side])
+  function withAnchor(trigger:HTMLElement|null,next:Modal|undefined) {
+    const area=stream.current,top=trigger?.getBoundingClientRect().top
+    show(next)
+    if(!trigger||!area||top===undefined||!area.contains(trigger))return
+    requestAnimationFrame(()=>{
+      if(!trigger.isConnected)return
+      area.scrollTop+=trigger.getBoundingClientRect().top-top
+      if(!next)trigger.focus({preventScroll:true})
     })
+  }
+  function viewRef(t:Turn,code:string){
+    if(!t.refs.some(r=>r.code===code))return
+    const trigger=document.activeElement instanceof HTMLElement?document.activeElement:null
+    withAnchor(trigger,{sourceId:t.id,code,trigger})
+  }
+  async function stop(pending:PendingQuestion) {
+    if(!pending.grant)return
+    try{await request(pending.grant,'/assistant?stop=1','POST',{progress_id:pending.id})}
+    catch{setError('停止请求未确认，请检查连接。')}
   }
   function draft(turn:Turn,kind:'hazard'|'risk'){
     const law=turn.refs.find(r=>r.kind==='law'&&turn.answer.includes('['+r.code+']'))
@@ -151,11 +176,13 @@ export default function Assistant(p:Options){
       device:device?.[1],area:device?.[0]}}))
   }
   const controls=<>
+    {lawEnabled&&<button onClick={()=>setCatalog(true)}><BookOpen/>全部资料</button>}
     <button disabled={!!busy} onClick={()=>activate(fresh(p.context))}><Plus/>新建对话</button>
     <button disabled={!!busy} onClick={()=>toggle(x=>!x)}><History/>历史会话</button>
     {p.side&&<button aria-label="关闭助手" onClick={p.close}><X/></button>}
   </>
-  return <div className={'axai'+(p.side?' axai-side':'')} data-testid="ai-workspace">
+  return <div className={'axai-board'+(reading?' with-source':'')}>
+  <div className={'axai'+(p.side?' axai-side':'')} data-testid="ai-workspace">
     <header><b><Sparkles/>AI安全助手</b><div>{controls}</div></header>
     {history&&<div className="axai-history"><b>本次工作会话</b>
       <p>仅当前标签页可用，刷新或授权到期后清空。</p>
@@ -171,22 +198,30 @@ export default function Assistant(p:Options){
       </section>}
       {active.turns.map(t=><article key={t.id}>
         <div className="axai-user">{t.question}</div>
-        <b><Sparkles/>{modes[t.mode]} <small>· {new Date(t.created).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})}</small></b>
+        <b><Sparkles/>{t.search_scope?.catalog?'资料目录':modes[t.mode]} <small>· {new Date(t.created).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})}</small></b>
+        {t.progress&&!t.search_scope?.catalog&&<ProcessRecord data={t.progress}/>}
         <SafeMarkdownView content={t.answer} compact={p.side} verifiedRefCodes={new Set(t.refs.map(x=>x.code))}
-          onClickCitation={code=>{const r=t.refs.find(x=>x.code===code);if(r)viewRef(r)}}/>
+          onClickCitation={code=>viewRef(t,code)}/>
         {!!t.refs.length&&<details className="axai-refs" open={t.refs.length<=3}><summary>本轮查阅依据 · {t.refs.length} 处</summary>
-          {t.refs.map(r=><button key={r.code} disabled={!!busy} onClick={()=>viewRef(r)}>
-            <span>{r.code}</span>{r.title} · {r.location}{r.kind==='sample'?'（样例）':''}<ArrowUpRight/></button>)}</details>}
+          {t.refs.map(r=><button key={r.code} aria-pressed={sourceTurn===t&&selected?.code===r.code} onClick={()=>viewRef(t,r.code)}>
+            <span>{r.code}</span>{r.title} · {r.location}{r.kind==='sample'?'（样例）':''}</button>)}</details>}
         <div className="axai-actions">
+          {!!t.refs.length&&<button className="axai-inspect" aria-expanded={sourceTurn===t} onClick={()=>viewRef(t,(t.refs.find(r=>t.answer.includes('['+r.code+']'))||t.refs[0]).code)}><BookOpen/>查看来源</button>}
+          {t.search_scope?.catalog&&<button onClick={()=>setCatalog(true)}><BookOpen/>查阅全部资料</button>}
           <button onClick={()=>show({turn:t,edited:t.answer})}><FileText/>整理并导出 Word</button>
-          {!active.files.length&&p.mods.includes('H')&&p.createH&&<button onClick={()=>draft(t,'hazard')}><PenLine/>隐患草稿</button>}
-          {!active.files.length&&p.mods.includes('R')&&p.createR&&<button onClick={()=>draft(t,'risk')}><PenLine/>风险草稿</button>}
+          {!t.search_scope?.catalog&&!active.files.length&&p.mods.includes('H')&&p.createH&&<button onClick={()=>draft(t,'hazard')}><PenLine/>隐患草稿</button>}
+          {!t.search_scope?.catalog&&!active.files.length&&p.mods.includes('R')&&p.createR&&<button onClick={()=>draft(t,'risk')}><PenLine/>风险草稿</button>}
         </div>
       </article>)}
-      {busy&&<div className="axai-pending"><LoaderCircle/><span>正在处理 · {busy}</span></div>}
+      {busy&&typeof busy!=='string'&&<div className="axai-working">
+        <div className="axai-user">{busy.question}</div>
+        <Processing key={busy.id} pending={busy}/>
+        <button disabled={!busy.grant} onClick={()=>void stop(busy)}>停止处理</button>
+      </div>}
+      {busy&&typeof busy==='string'&&<div className="axai-pending"><LoaderCircle/><span>正在处理 · {busy}</span></div>}
     </div>
     <div className="axai-compose">
-      {error&&<p role="alert">{error}</p>}
+      {error&&<p role="alert">{error} {!busy&&q&&<button onClick={()=>send()}>重试</button>}</p>}
       {!!active.files.length&&<div className="axai-files">{active.files.map(f=><button key={f.file_id} disabled={!!busy} title={'撤回 '+f.name} onClick={()=>revoke(f)}>{f.name} <X/></button>)}</div>}
       <div className="axai-input">
         <textarea ref={composer} value={q} maxLength={1500} rows={2} aria-label="向安全助手提问"
@@ -202,25 +237,22 @@ export default function Assistant(p:Options){
         </div>
       </div><small>回答供核对，请按原文与现场记录复核。上传仅在本次授权内可用。</small>
     </div>
-    {modal&&<section className="axai-modal" role="dialog" aria-label={'turn'in modal?'整理报告':'原文依据'}>
-      <header><b>{'turn'in modal?'整理报告':'原文依据'}</b><button aria-label="关闭" onClick={()=>show(undefined)}><X/></button></header>
+    {modal&&'turn'in modal&&<section className="axai-modal" role="dialog" aria-label="整理报告">
+      <header><b>整理报告</b><button aria-label="关闭" onClick={()=>show(undefined)}><X/></button></header>
       {error&&<p role="alert">{error}</p>}
-      {'turn'in modal?<><p>导出时附本轮检索依据，整理内容可编辑。</p>
+      <p>导出时附本轮检索依据，整理内容可编辑。</p>
         <textarea aria-label="报告正文" value={modal.edited} maxLength={6000} onChange={e=>show({...modal,edited:e.target.value})}/>
         <button disabled={!!busy||!modal.edited.trim()} className="axai-send" onClick={()=>void action(active,'导出 Word',async g=>{
           const out=await request(g,'/assistant/word','POST',{id:modal.turn.id,edited:modal.edited})
           saveDoc(out.docx);show(undefined)
-        })}><FileText/>导出 Word</button></>:<>
-        <h2>{modal.ref.title}</h2><p>{[modal.ref.version,modal.ref.state,modal.ref.location,modal.ref.kind==='sample'?'工作台样例':''].filter(Boolean).join(' · ')}</p>
-        {modal.rows.map((row,i)=><div key={i} className={row.loc===modal.ref.location?'axai-lit':''}>{row.text}</div>)}
-        {modal.ref.id&&<button className="axai-send" onClick={()=>{
-          const r=modal.ref;show(undefined)
-          if(r.kind==='law')p.go('law',r.id)
-          else if(r.id?.startsWith('H-'))p.openHazard(r.id)
-          else if(r.id?.startsWith('R-'))p.openRisk(r.id)
-          else if(r.id)p.openDoc(r.id)
-        }}>进入来源<ArrowUpRight/></button>}
-      </>}
+        })}><FileText/>导出 Word</button>
     </section>}
+  </div>
+  {selected&&sourceTurn&&active.grant&&<aside className="axai-evidence" aria-label="原文依据">
+    <AssistantEvidence turn={sourceTurn} code={selected.code} grant={active.grant}
+      select={code=>show({...selected,code})} close={()=>withAnchor(selected.trigger,undefined)}
+      invalid={()=>{show(undefined);update(active,{grant:undefined,turns:[],files:[],context:''});setError('资料授权或内容已改变，请重新核对。')}}/>
+  </aside>}
+  {catalog&&<ArchiveCatalog close={()=>setCatalog(false)}/>}
   </div>
 }

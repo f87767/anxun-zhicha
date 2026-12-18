@@ -4,11 +4,15 @@ export type Mode = 'law' | 'risk' | 'docs' | 'report' | 'general'
 export type Material = { file_id:string; revision:string; name:string; read_state:string; message:string }
 export type Ref = { code:string; kind:'sample'|'file'|'law'; title:string; text:string; id?:string;
   version?:string; state?:string; location:string; source?: Material & {table_id?:string;index?:number;sha256:string} }
-export type Turn = { id:string; question:string; answer:string; context:string; refs:Ref[]; created:number; mode:Mode }
+export type Progress = {
+  id:string; stage:'search'|'waiting'|'writing'|'verifying'|'done'; law:boolean
+  count:number; law_count:number; law_title:string; article:string; elapsed_ms:number
+}
+export type Turn = { id:string; question:string; answer:string; context:string; refs:Ref[]; created:number; mode:Mode; progress?:Progress; search_scope?:{total:number; searchable:number; groups:number; matches:number; label:string; catalog?:boolean} }
 export type Grant = {task_id:string; snapshot_id:string; access_token:string; expires_at:string}
 const api='http://127.0.0.1:18120/r6/v1/tasks'
 export class GrantError extends Error {}
-export async function request(g:Grant|undefined, path:string, method:string, body?:object) {
+export async function request(g:Grant|undefined, path:string, method:string, body?:object, signal?:AbortSignal) {
   const form=body instanceof FormData
   const headers:Record<string,string>={'X-R6-Lab':'1'}
   if (g) {headers.Authorization='Bearer '+g.access_token; headers['X-Snapshot-ID']=g.snapshot_id}
@@ -17,9 +21,12 @@ export async function request(g:Grant|undefined, path:string, method:string, bod
   let r:Response
   try {
     r=await fetch(api+(g?'/'+g.task_id:'')+path,{method,headers,body:form?body:body?JSON.stringify(body):undefined,
-      credentials:'omit',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(245000)})
-  } catch { throw Error('暂时无法连接助手，请检查服务后重试。') }
+      credentials:'omit',redirect:'error',cache:'no-store',signal:signal??AbortSignal.timeout(245000)})
+  } catch (e) {
+    if(e instanceof DOMException && e.name==='TimeoutError') throw Error('请求超时，请稍后重试。')
+    throw Error('暂时无法连接助手，请检查服务后重试。') }
   const result=await r.json()
+  if(result.error==='stopped') throw Error('已停止本次处理，可修改问题或重试。')
   if ([403,409,410].includes(r.status) && result.error!=='busy') throw new GrantError('授权范围已改变，请重新开始会话。')
   if(!r.ok) throw Error(result.message||'本次未完成，请稍后重试。')
   if(g&&!result.closed&&(result.task_id!==g.task_id||(!path.startsWith('/files')&&result.snapshot_id!==g.snapshot_id)))
