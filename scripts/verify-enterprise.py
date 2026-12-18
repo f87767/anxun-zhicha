@@ -7,7 +7,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright, expect
 
-base = 'http://127.0.0.1:5174/'
+base = 'http://127.0.0.1:%d/' % int(os.environ.get('ENTERPRISE_TEST_PORT', '5174'))
 demo = base + '?demo=enterprise'
 dest = Path(sys.argv[1] if len(sys.argv)>1 else 'dist/checks')
 dest.mkdir(exist_ok=True, parents=True)
@@ -27,7 +27,7 @@ def visit(path='home'):
     q('.ax-tree').wait_for(state='attached')
 def watch(r):
     u=urlsplit(r.request.url)
-    if u.scheme in ('http','https') and (u.netloc!='127.0.0.1:5174' or u.path.startswith('/inspection') or r.request.method!='GET'):
+    if u.scheme in ('http','https') and (u.netloc!=urlsplit(base).netloc or u.path.startswith('/inspection') or r.request.method!='GET'):
         unexpected.append((u.netloc,u.path))
         return r.abort()
     r.continue_()
@@ -343,6 +343,10 @@ def offline():
     nav('隐患分析')
     expect(q('.an-tiles strong').first).to_have_text('24 项')
     p.context.set_offline(False)
+    p.goto(demo+'&source=local#inventory')
+    body('当前入口不可用')
+    expect(q('.inv-page')).to_have_count(0)
+    expect(tid('service-counts')).to_have_count(0)
     print('PASS served build and three original V3 images, back/forward, offline in-page sync and analysis')
 
 with sync_playwright() as pw:

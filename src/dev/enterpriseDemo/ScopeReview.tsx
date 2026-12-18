@@ -94,6 +94,7 @@ export default function ScopeReview(_p: Props) {
             </div>
             <p className="muted">按发现日统计 2026 年 10 月 1 日至 12 月 18 日 · 按平台和隐患编号去重</p>
           </div>
+          {__R602_DEV__ && <a className="btn" href="?demo=enterprise&source=local#analysis/external">本地服务核对</a>}
           <button
             className={extra ? 'btn' : 'btn primary'}
             onClick={() => {

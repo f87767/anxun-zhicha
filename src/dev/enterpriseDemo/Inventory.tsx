@@ -494,6 +494,9 @@ export default function Inventory({ batch }: Props & { batch: ReturnType<typeof 
           <h1>资料盘点</h1>
           <p>先看手头资料能做什么，再决定补交哪些文件。盘点结果仅供核对。</p>
         </div>
+        {__R602_DEV__ && <a className="btn" href="?demo=enterprise&source=local#inventory">
+          <ShieldCheck size={16} />本地服务核对
+        </a>}
         {items.length > 0 && (
           <div className="row">
             <button className="btn" disabled={!!progress} onClick={() => folder.current?.click()}>

@@ -1,5 +1,5 @@
 import './base.css'
-import { useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import {
   ShieldCheck,
   ClipboardCheck,
@@ -39,6 +39,9 @@ import Connections, { EquipmentSource, initialConnection, type ConnectionState }
 import './workspace.css'
 import { suiteKey as key, canQuote, queryScope } from './access'
 import { SWA_FIXTURE_STORAGE_KEY } from '../swaFixtureAdapter'
+
+const LocalCheck = __R602_DEV__ ? lazy(() => import('./service/LocalCheck')) : null
+const localMode = __R602_DEV__ && new URLSearchParams(location.search).get('source') === 'local'
 
 type Setup = {
   createH: boolean
@@ -458,6 +461,7 @@ export default function App() {
     timer.current = window.setTimeout(() => tell(''), 3200)
   }
   useEffect(() => {
+    if (localMode) return
     try {
       localStorage.setItem(key, JSON.stringify(s))
       markSaved(true)
@@ -575,6 +579,20 @@ export default function App() {
     setS((x) => ({ ...x, ...v }))
     fold([])
   }
+  const serviceReview = view === 'analysis' && focus === 'external' && s.mods.includes('H') && s.scope
+  const serviceInventory = view === 'inventory' && !focus && s.inventory
+  const serviceNav = localMode && (
+    <>
+      {s.inventory && <button className={'ax-start ' + (serviceInventory ? 'active' : '')} onClick={() => go('inventory')}>
+        <LibraryBig size={17} />资料盘点
+      </button>}
+      {s.mods.includes('H') && s.scope && (
+        <button className={'ax-start ' + (serviceReview ? 'active' : '')} onClick={() => go('analysis', 'external')}>
+          <ChartNoAxesCombined size={17} />外部台账核对
+        </button>
+      )}
+    </>
+  )
   const analysis =
     view === 'analysis' && s.scope ? (
       <div className="ax-gap">
@@ -591,8 +609,14 @@ export default function App() {
         {focus === 'external' ? <ScopeReview {...p} /> : <Analysis {...p} />}
       </div>
     ) : null
-  const content =
-    view === 'assistant' ? (
+  const content = localMode ? (
+    LocalCheck && (serviceInventory || serviceReview) ? (
+      <Suspense fallback={<p role="status">正在核验本地服务…</p>}>
+        <LocalCheck key={view} scope={serviceReview ? 'external_readonly' : 'temporary'} />
+      </Suspense>
+    ) : <section className="panel pad"><h2>当前入口不可用</h2>
+      <p>请核对开发环境、组件开关与产品权限。未读取任何任务。</p></section>
+  ) : view === 'assistant' ? (
       <section className={focus === 'full' ? 'ax-query ax-query-full' : 'ax-query'}>
         <div className="between">
           <strong>{focus === 'full' ? '法规问答 · 离线演示' : '法规问答'}</strong>
@@ -644,6 +668,7 @@ export default function App() {
           </button>
         </div>
         <nav className="ax-tree" aria-label="业务菜单">
+          {localMode ? serviceNav : <>
           <button className={'ax-start ' + (view === 'home' ? 'active' : '')} onClick={() => go('home')}>
             <LayoutDashboard size={17} />
             工作台
@@ -677,12 +702,14 @@ export default function App() {
                     ))}
               </div>
             ))}
+          </>}
         </nav>
         <div className="ax-foot">
+          {localMode ? <button onClick={() => location.assign('?demo=enterprise#home')}>返回离线演示</button> :
           <button onClick={() => go('config')} className={view === 'config' ? 'active' : ''}>
             <SlidersHorizontal size={16} />
             {labels.config}
-          </button>
+          </button>}
         </div>
       </aside>
       <main>
@@ -693,8 +720,12 @@ export default function App() {
             </button>
             <span className="ax-desktop">{group?.label || '企业安全管理'}</span>
             <ChevronRight className="ax-desktop" size={13} />
-            <strong>{labels[view]}</strong>
+            <strong>{localMode ? (serviceReview ? '外部台账核对' : serviceInventory ? '资料盘点' : '访问受限') : labels[view]}</strong>
           </div>
+          {localMode ? <div className="row">
+            <span className="tag blue">开发联调 · 只读</span>
+            <a className="link" href="?demo=enterprise#home">返回离线演示</a>
+          </div> :
           <div className="row">
             <span className="tag orange">离线演示</span>
             <span className="ax-wide muted">{today}</span>
@@ -709,7 +740,7 @@ export default function App() {
               </button>
             )}
             <span className="ax-avatar ax-desktop">周</span>
-          </div>
+          </div>}
         </header>
         <div className="container">
           {!saved && (
@@ -721,6 +752,7 @@ export default function App() {
         </div>
       </main>
       <nav className="ax-mobile" aria-label="现场快捷操作">
+        {localMode ? serviceNav : <>
         <button onClick={() => go('home')}>
           <LayoutDashboard size={18} />
           待办
@@ -759,6 +791,7 @@ export default function App() {
           <Menu size={18} />
           更多
         </button>
+        </>}
       </nav>
       {tips && <Guide p={p} close={() => showTips(false)} />}
       {doc && <DocDrawer {...p} key={doc} id={doc} close={() => setDoc('')} />}
