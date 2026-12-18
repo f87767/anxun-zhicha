@@ -10,6 +10,8 @@
     "build": "tsc -b && vite build --mode live",
     "build:live": "tsc -b && vite build --mode live",
     "build:fixture": "tsc -b && vite build --mode fixture",
+    "build:enterprise": "npm run build:fixture -- --outDir dist/fixture && npm run build:live -- --outDir dist/live",
+    "preview:enterprise": "vite preview --mode fixture --outDir dist/fixture --host 127.0.0.1 --port 5174 --strictPort",
     "preview": "vite preview",
     "verify:rules": "node scripts/verify-business-rules.ts",
     "verify:swa": "node scripts/verify-swa-client.ts",

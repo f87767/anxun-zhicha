@@ -1,0 +1,167 @@
+.sc-page {
+  container: scopenote / inline-size;
+}
+.sc-summary {
+  display: grid;
+  gap: 17px;
+}
+.sc-summary .between p {
+  margin-top: 4px;
+}
+.sc-controls label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 13px;
+  color: #495968;
+}
+.sc-controls .muted {
+  margin-left: auto;
+}
+.sc-months {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+}
+.sc-months button {
+  text-align: left;
+  padding: 12px 16px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  display: grid;
+  gap: 3px;
+}
+.sc-months button:hover {
+  background: #f7fafa;
+}
+.sc-months button[aria-pressed='true'] {
+  background: #f0f8f6;
+  border-color: #76b9ac;
+  color: var(--green);
+}
+.sc-months button strong {
+  font-size: 26px;
+  line-height: 36px;
+}
+.sc-months .sc-unknown {
+  font-size: 20px;
+  color: #986123;
+}
+.sc-months button span:last-child,
+.sc-months small {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+.sc-info {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: #566976;
+  font-size: 13px;
+}
+.sc-sheet {
+  overflow: hidden;
+}
+.sc-sheet .between {
+  padding: 16px 20px;
+}
+.sc-sheet .muted {
+  font-size: 12px;
+}
+.sc-sheet td {
+  font-size: 13px;
+}
+.sc-sheet .link[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+.sc-source {
+  padding: 14px;
+  border-radius: 9px;
+  line-height: 1.7;
+  background: #f2f7fb;
+  overflow-wrap: anywhere;
+}
+.sc-source p {
+  margin-top: 6px;
+}
+.sc-empty {
+  padding: 25px;
+  text-align: center;
+  color: var(--muted);
+}
+@container scopenote (max-width:730px) {
+  .sc-controls .muted {
+    margin-left: 0;
+  }
+  .sc-sheet :is(table, tbody, tr, td) {
+    display: block;
+  }
+  .sc-sheet thead {
+    display: none;
+  }
+  .sc-sheet tr.sc-data {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    gap: 6px;
+    padding: 13px 15px;
+    border-top: 1px solid var(--border);
+  }
+  .sc-sheet tr td {
+    padding: 0;
+    border: 0;
+  }
+  .sc-sheet tr.sc-data td:nth-child(3) {
+    grid-column: 1/-1;
+    grid-row: 1;
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .sc-sheet tr.sc-data td:nth-child(2) {
+    grid-row: 2;
+    color: var(--muted);
+  }
+  .sc-sheet tr.sc-data td:nth-child(4) {
+    grid-row: 2;
+  }
+  .sc-sheet tr.sc-data td:nth-child(even) {
+    text-align: right;
+  }
+  .sc-sheet tr.sc-data td:last-child {
+    text-align: right;
+  }
+}
+@container scopenote (max-width:605px) {
+  .sc-months {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .sc-months button {
+    padding: 10px;
+  }
+  .sc-months button strong {
+    font-size: 22px;
+  }
+  .sc-months .sc-unknown {
+    font-size: 18px;
+  }
+  .sc-controls label {
+    display: grid;
+    flex: 1;
+    min-width: 100px;
+    gap: 4px;
+  }
+  .sc-controls select {
+    width: 100%;
+  }
+  .sc-controls .muted {
+    font-size: 12px;
+  }
+  .sc-info {
+    align-items: start;
+  }
+  .sc-info svg {
+    margin-top: 2px;
+  }
+}

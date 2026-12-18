@@ -1606,7 +1606,9 @@ export const SwaConversationPane: React.FC<Props> = ({
       {isHomeCentered && (
         <div className="w-full max-w-[800px] mx-auto px-4 sm:px-6 mt-4 space-y-2.5 shrink-0">
           <div className="flex items-center justify-center gap-2 flex-wrap">
-            {HOME_QUERY_EXAMPLES.map((example) => (
+            {(__SWA_APP_MODE__ === 'fixture' && entitlements.enterpriseId === 'enterprise-demo-jinan'
+              ? ['冲床联锁检查在哪份资料里？', '叉车点检有哪些参考主题？', '帮我对比这份规定的新旧版本']
+              : HOME_QUERY_EXAMPLES).map((example) => (
               <button
                 key={example}
                 type="button"

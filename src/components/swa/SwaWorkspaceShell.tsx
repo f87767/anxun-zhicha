@@ -404,7 +404,7 @@ export const SwaWorkspaceShell: React.FC<Props> = ({
   return (
     <div className="flex flex-col h-full min-h-0 overflow-hidden bg-[#F7F7F5] relative">
       {/* Fixture-Only Walkthrough Toolbar (100% tree-shaken out of live build via compile-time constant!) */}
-      {__SWA_APP_MODE__ === 'fixture' && !isLiveBuild && (
+      {__SWA_APP_MODE__ === 'fixture' && !isLiveBuild && window.self === window.top && (
         <div className="bg-[#FFFBF9] border-b border-[#F5D0C5] px-4 py-1.5 flex items-center justify-between gap-2 flex-wrap text-[12px] shrink-0">
           <div className="flex items-center gap-2 flex-wrap">
             <span className="px-2 py-0.5 rounded bg-[#DF5A2B] text-white font-semibold inline-flex items-center gap-1">
@@ -412,6 +412,7 @@ export const SwaWorkspaceShell: React.FC<Props> = ({
             </span>
             <select
               aria-label="回放 10 种协议状态样例"
+              disabled={connection.phase === 'loading'}
               defaultValue=""
               onChange={(e) => {
                 if (e.target.value) {
@@ -430,6 +431,7 @@ export const SwaWorkspaceShell: React.FC<Props> = ({
             </select>
             <select
               aria-label="演练故障注入"
+              disabled={connection.phase === 'loading'}
               value={fixtureFaultMode}
               onChange={(e) => setFixtureFaultMode(e.target.value as FixtureFaultMode)}
               className="h-7 px-2 rounded-lg border border-[#F5D0C5] bg-white text-[#18181B] text-[12px] cursor-pointer"
@@ -478,7 +480,9 @@ export const SwaWorkspaceShell: React.FC<Props> = ({
               <div className="hidden sm:flex items-center gap-1.5 text-[12px] text-[#52525B] flex-wrap">
                 {ctx.enterprise_id && (
                   <span className="px-2 py-0.5 rounded bg-[#FAFAFA] border border-[#E5E5E3]">
-                    企业：{ctx.enterprise_id}
+                    企业：{__SWA_APP_MODE__ === 'fixture' && entitlements.enterpriseId === ctx.enterprise_id
+                      ? entitlements.enterpriseName || ctx.enterprise_id
+                      : ctx.enterprise_id}
                   </span>
                 )}
                 {ctx.case_id && (

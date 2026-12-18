@@ -59,14 +59,29 @@ export function inferFixtureFileKind(filename: string): MaterialFileKind {
 // Minimal Pure-TS ZIP + DEFLATE-RAW + XLSX Reader (Works in Chromium & Node.js)
 // ---------------------------------------------------------------------------
 
-async function inflateRawBytes(compressed: Uint8Array): Promise<Uint8Array> {
+async function inflateRawBytes(compressed: Uint8Array, remaining: number): Promise<Uint8Array> {
   // Browser & Node 22 standard DecompressionStream('deflate-raw') — piped cleanly via Blob stream to avoid backpressure deadlock!
   if (typeof DecompressionStream !== 'undefined') {
     const ds = new DecompressionStream('deflate-raw');
     const copy = new Uint8Array(compressed.byteLength);
     copy.set(compressed);
-    const out = await new Response(new Blob([copy]).stream().pipeThrough(ds)).arrayBuffer();
-    return new Uint8Array(out);
+    const reader = new Blob([copy]).stream().pipeThrough(ds).getReader();
+    const parts: Uint8Array[] = [];
+    let total = 0;
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      total += value.length;
+      if (total > remaining) {
+        await reader.cancel();
+        throw new Error('工作簿展开后超过本机预读上限');
+      }
+      parts.push(value);
+    }
+    const out = new Uint8Array(total);
+    let pos = 0;
+    for (const bytes of parts) { out.set(bytes, pos); pos += bytes.length; }
+    return out;
   }
   throw new Error('当前环境缺少 deflate-raw 解压能力');
 }
@@ -91,6 +106,8 @@ async function readZipEntries(bytes: Uint8Array): Promise<Map<string, Uint8Array
   const decoder = new TextDecoder('utf-8');
   const entries = new Map<string, Uint8Array>();
 
+  if (totalEntries > 2048) throw new Error('工作簿文件过多');
+  let remaining = 32 * 1024 * 1024;
   let pos = cdOffset;
   for (let idx = 0; idx < totalEntries; idx += 1) {
     if (pos + 46 > bytes.length || view.getUint32(pos, true) !== 0x02014b50) break;
@@ -111,11 +128,11 @@ async function readZipEntries(bytes: Uint8Array): Promise<Map<string, Uint8Array
     const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen;
     const rawSlice = bytes.subarray(dataStart, dataStart + compSize);
 
-    if (method === 0) {
-      entries.set(entryName, rawSlice);
-    } else if (method === 8) {
-      entries.set(entryName, await inflateRawBytes(rawSlice));
-    }
+    if (method !== 0 && method !== 8) continue;
+    const content = method === 0 ? rawSlice : await inflateRawBytes(rawSlice, remaining);
+    remaining -= content.length;
+    if (remaining < 0) throw new Error('工作簿展开后超过本机预读上限');
+    entries.set(entryName, content);
   }
   return entries;
 }

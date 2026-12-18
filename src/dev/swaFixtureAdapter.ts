@@ -24,6 +24,8 @@ import { SwaClientError, type SwaFileDownloadResult, type SwaPartsResponse, type
  *   per-turn authorization checks, and controllable fault injection for browser walkthroughs.
  */
 
+import { docs as demoIndex } from './enterpriseDemo/data.ts';
+
 export const SWA_FIXTURE_STORAGE_KEY = 'anxun_zhicha_swa_fixture_v4';
 
 export type FixtureFaultMode =
@@ -49,6 +51,7 @@ export interface SwaFixtureController {
   transport: SwaTransport;
   setScope(scopeKey: string, enterpriseId: string | null): void;
   getScopeKey(): string;
+  getScopedKinds(scope: string): Record<string, Context['kind']>;
   getFaultMode(): FixtureFaultMode;
   setFaultMode(mode: FixtureFaultMode): void;
   getSampleCaseIds(): string[];
@@ -656,7 +659,7 @@ export function createSwaFixtureController(opts?: {
       const serialized = JSON.stringify({ ...targetStore, _scopeKey: targetScopeKey });
       globalThis.localStorage.setItem(scopedStorageKey(targetScopeKey), serialized);
       // Mirror ONLY the active scope to SWA_FIXTURE_STORAGE_KEY so external checks & page reloads read ONLY active scope!
-      if (targetScopeKey === currentScopeKey) {
+      if (targetScopeKey === currentScopeKey && (typeof window === 'undefined' || window.top === window)) {
         globalThis.localStorage.setItem(SWA_FIXTURE_STORAGE_KEY, serialized);
       }
     } catch {
@@ -774,7 +777,27 @@ export function createSwaFixtureController(opts?: {
 
     let assistantMsg: Message;
 
-    if (q.includes('假设')) {
+    const enterpriseQuestion = task.context.enterprise_id === 'enterprise-demo-jinan' && task.context.kind === 'query';
+    const indexKey = /冲床|联锁|冲压|JX-01/i.test(q) ? 'DEMO-JX-01'
+      : /叉车|车辆|YS-02/i.test(q) ? 'DEMO-YS-02' : '';
+    const source = enterpriseQuestion && payload.public && indexKey
+      ? demoIndex.find((doc) => doc.kind === 'law' && doc.code === indexKey && doc.status === '现行')
+      : undefined;
+    if (source) {
+      const lines = source.body.split('\n');
+      const ref = upsertRef(task, {
+        title: source.name, category: '演练材料', version: source.version,
+        location: source.code + ' · 演示索引 第 2–' + lines.length + ' 行',
+        quote: lines.slice(1).join('\n'), valid: true, grade: 'excerpt',
+        restriction: '仅为本机虚构主题索引节选，不能用作正式条文。',
+      });
+      assistantMsg = {
+        role: 'assistant', time: ts, client_turn_id: payload.client_turn_id,
+        text: '在本机演示索引《' + source.name + '》中找到以下主题 [' + ref.ref + ']\n\n' +
+          lines.slice(1).join('\n\n') + '\n\n这是虚构索引，不能据此认定现场隐患。请在法规检索中核对适用版本和出处。',
+        refs: [ref.ref], result: { kind: 'answer', warnings: [] },
+      };
+    } else if (q.includes('假设')) {
       const warn = '对话中的“假设”情形仅作推演讨论，未写入任何现场事实或核查底稿。';
       assistantMsg = {
         role: 'assistant',
@@ -1553,6 +1576,16 @@ export function createSwaFixtureController(opts?: {
       saveStore();
     },
     getScopeKey: () => currentScopeKey,
+    getScopedKinds(scope) {
+      if (scope !== currentScopeKey) return {};
+      const kinds: Record<string, Context['kind']> = {};
+      for (const id of store.taskOrder) {
+        const ctx = store.tasks[id]?.context;
+        if (ctx && ctx.enterprise_id === currentEnterpriseId &&
+            (ctx.kind === 'query' || ctx.kind === 'inspection')) kinds[id] = ctx.kind;
+      }
+      return kinds;
+    },
     getFaultMode: () => faultMode,
     setFaultMode(mode: FixtureFaultMode) {
       faultMode = mode;

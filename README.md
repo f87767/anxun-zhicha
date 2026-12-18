@@ -1,5 +1,7 @@
 # 安巡智查前端（SWA-4.1）
 
+企业演示请看[启动与验收](docs/企业演示与验收.md)和[后端接口清单](docs/后端接口清单.md)。双击 `start-enterprise.cmd` 或打开[本机企业工作台](http://127.0.0.1:5174/?demo=enterprise)。演示不访问真实业务服务。
+
 安全法规查询与隐患核查协同前端工程，基于 React + TypeScript + Vite + Tailwind CSS，遵循 `SWA-4.1` 同源相对路径 `/inspection/api/` 协议，正式部署基址为 `/work/`。
 
 ---

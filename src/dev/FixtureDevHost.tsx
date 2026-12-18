@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { enterpriseQuery, canOpenQuery } from './enterpriseDemo/access';
 import {
   AlertTriangle,
   ClipboardList,
@@ -141,11 +142,15 @@ const FixtureInnerHost: React.FC<InnerHostProps> = ({
   return (
     <div className="min-h-screen flex flex-col bg-[#F7F7F5] text-[#18181B]">
       {/* Dev/Fixture Top Switcher Bar (Hidden completely in live build!) */}
-      <div className="h-12 bg-white border-b border-[#E5E5E3] px-4 flex items-center justify-between gap-2.5 shrink-0 z-40">
-        <div className="flex items-center gap-2 min-w-0">
+      <div className="h-12 overflow-x-auto bg-white border-b border-[#E5E5E3] px-2 sm:px-4 flex items-center justify-between gap-2.5 shrink-0 z-40">
+        <div className="flex items-center gap-2 shrink-0">
           <span className="w-2 h-2 rounded-full bg-[#DF5A2B] shrink-0" />
           <span className="text-[14.5px] font-semibold text-[#18181B] whitespace-nowrap">
-            安巡智查 · 开发演练壳
+            <a href="?demo=enterprise" target="_blank" rel="noopener noreferrer"
+              className="text-[#ba451c] hover:underline" title="新窗口打开企业安全工作台，独立演示数据">
+              <span className="hidden sm:inline">企业工作台演示 ↗</span>
+              <span className="sm:hidden">工作台 ↗</span>
+            </a>
           </span>
           <div className="inline-flex items-center rounded-lg border border-[#E5E5E3] bg-[#F7F7F5] p-0.5 ml-1">
             <button
@@ -157,7 +162,7 @@ const FixtureInnerHost: React.FC<InnerHostProps> = ({
                   : 'text-[#71717A] hover:text-[#18181B]'
               }`}
             >
-              SWA-4.1 工作助手（演练）
+              SWA<span className="hidden md:inline">-4.1 工作助手（演练）</span>
             </button>
             <button
               type="button"
@@ -169,7 +174,7 @@ const FixtureInnerHost: React.FC<InnerHostProps> = ({
               }`}
             >
               <ClipboardList className="w-3.5 h-3.5" />
-              V3 原型回归（华盛/恒安）
+              V3<span className="hidden md:inline"> 原型回归（华盛/恒安）</span>
             </button>
           </div>
         </div>
@@ -257,7 +262,7 @@ const FixtureInnerHost: React.FC<InnerHostProps> = ({
                 aria-label="切换第01节七种组合与权限异常演练"
                 value={presetId}
                 onChange={(e) => setPresetId(e.target.value as S01FixturePresetId)}
-                className="bg-transparent text-[#18181B] font-medium focus:outline-none cursor-pointer max-w-[190px]"
+                className="bg-transparent text-[#18181B] font-medium focus:outline-none cursor-pointer max-w-[65px] min-[375px]:max-w-[110px] sm:max-w-[190px]"
               >
                 {S01_FIXTURE_PRESETS.map((p) => (
                   <option key={p.id} value={p.id}>
@@ -337,9 +342,35 @@ function readInitialFixturePreset(): S01FixturePresetId {
   return 'legacy';
 }
 
+const EnterpriseDemo = React.lazy(() => import('./enterpriseDemo/App'));
+
 const FixtureDevHost: React.FC<HostProps> = (props) => {
-  const [presetId, setPresetId] = useState<S01FixturePresetId>(() => readInitialFixturePreset());
+  const [presetId, updatePreset] = useState<S01FixturePresetId>(() => readInitialFixturePreset());
+  // Keep the current simulated scope when reloading an older history entry.
+  React.useEffect(() => {
+    const sync = () => {
+      const u = new URL(window.location.href);
+      if (u.searchParams.has('demo') || (presetId === 'legacy' && !u.searchParams.has('fixture_preset'))) return;
+      u.searchParams.set('fixture_preset', presetId);
+      window.history.replaceState(window.history.state, '', u);
+    };
+    sync();
+    window.addEventListener('popstate', sync, true);
+    return () => window.removeEventListener('popstate', sync, true);
+  }, [presetId]);
   const entitlements = getS01FixturePreset(presetId);
+  const demo = new URLSearchParams(window.location.search).get('demo');
+  if (__SWA_APP_MODE__ === 'fixture' && demo === 'enterprise') {
+    return <React.Suspense fallback={<p>正在打开企业工作台…</p>}><EnterpriseDemo /></React.Suspense>;
+  }
+  if (__SWA_APP_MODE__ === 'fixture' && demo === 'enterprise-legal') {
+    if (window.top === window || !canOpenQuery()) return <a href="?demo=enterprise">返回企业工作台</a>;
+    return (
+      <SwaProvider entitlements={enterpriseQuery}>
+        <SwaAppShell heightClass="h-screen" />
+      </SwaProvider>
+    );
+  }
 
   return (
     <AppProvider>
@@ -347,10 +378,10 @@ const FixtureDevHost: React.FC<HostProps> = (props) => {
         entitlements={entitlements}
         onRetryEntitlements={() => {
           // Recover from simulated error/unsubscribed back to C07 full demo when user clicks Retry
-          setPresetId('C07');
+          updatePreset('C07');
         }}
       >
-        <FixtureInnerHost {...props} presetId={presetId} setPresetId={setPresetId} />
+        <FixtureInnerHost {...props} presetId={presetId} setPresetId={updatePreset} />
       </SwaProvider>
     </AppProvider>
   );

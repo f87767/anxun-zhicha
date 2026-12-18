@@ -710,11 +710,17 @@ export const SwaProvider: React.FC<SwaProviderProps> = ({
   }, [activeTask, entitlements, transferTraceMap]);
 
   const knownKindByTaskId = useMemo<Record<string, 'query' | 'inspection'>>(() => {
+    // In fixture mode the scoped adapter owns full task contexts. After a refresh
+    // the wire TaskBrief still has no kind, so restore the local index separately.
+    const fixtureKinds = __SWA_APP_MODE__ === 'fixture'
+      ? fixtureCtrlRef.current?.getScopedKinds(entitlementScopeSig)
+      : undefined;
     return {
       ...(entitlements.trustedTaskKinds || {}),
+      ...fixtureKinds,
       ...loadedKindByTaskId,
     };
-  }, [entitlements.trustedTaskKinds, loadedKindByTaskId]);
+  }, [entitlements.trustedTaskKinds, entitlementScopeSig, loadedKindByTaskId, tasks]);
 
   const clearUnauthorizedTaskError = useCallback(() => {
     setUnauthorizedTaskError(null);
