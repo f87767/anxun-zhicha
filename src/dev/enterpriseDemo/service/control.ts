@@ -1,6 +1,17 @@
 import { ServiceError, type Item, type Snapshot, type Source } from './contract.ts'
 
 export type Decision = 'accepted' | 'rejected'
+const states = ['no_matching_record','reported_pending_review','reported','conflict','adverse','missing_result','unknown'] as const
+export type TestState = typeof states[number]
+export interface TestRecord {
+  citation: string
+  control: string
+  scope: 'current' | 'historical' | 'unverified' | 'superseded'
+  result: string
+  review: string
+  note: string
+  outcome: 'positive' | 'negative' | 'unknown'
+}
 export interface Citation {
   id: string
   role: string
@@ -19,7 +30,8 @@ export interface Candidate {
   control: string
   reason: string
   effect: string
-  basis: 'inferred' | 'documented' | 'suggestion'
+  basis: 'inferred' | 'documented' | 'suggestion' | 'verification'
+  current_test?: TestState
   document_status?: 'official' | 'draft' | 'unknown'
   state: 'pending' | 'review' | Decision
   evidence: string[]
@@ -38,7 +50,8 @@ export interface ControlReport {
   consequence: string
   next: string
   document_status: 'official' | 'draft' | 'unknown'
-  current_test: string
+  current_test: TestState
+  tests?: TestRecord[]
   effectiveness: 'unconfirmed'
   risk_basis: 'inferred' | 'unknown'
   citations: Citation[]
@@ -70,9 +83,42 @@ export function boundFile(s: Snapshot, cite: Citation): Item {
   return file
 }
 
+// Do not infer a link from similar names, the position in the report or the
+// result text. Even a current test needs an explicit link on this candidate.
+export function linkedTests(c: Candidate, tests: TestRecord[]) {
+  return tests.filter(t => t.scope === 'current' && c.control === t.control && c.evidence.includes(t.citation))
+}
+
+function verifyTests(r: ControlReport, requireBinding: boolean) {
+  if (r.tests === undefined && !requireBinding) return
+  verify(r.tests === undefined || Array.isArray(r.tests))
+  const tests = r.tests ?? []
+  const sources = new Map(r.citations.map(ref => [ref.id,ref]))
+  for (const t of tests) {
+    verify(t && nonempty(t.citation) && typeof t.control === 'string' &&
+      ['current','historical','unverified','superseded'].includes(t.scope) &&
+      nonempty(t.result) && typeof t.review === 'string' && typeof t.note === 'string' &&
+      ['positive','negative','unknown'].includes(t.outcome))
+    const ref = sources.get(t.citation)
+    verify(ref && (t.scope === 'current' ? ref.role === 'new' && nonempty(t.control) : ref.role === 'clue'))
+  }
+  for (const c of r.candidates) {
+    const bound = linkedTests(c,tests)
+    for (const id of c.evidence) {
+      const role = sources.get(id)?.role
+      verify(role !== 'clue')
+      if (role === 'new') verify(bound.some(t => t.citation === id))
+    }
+    if (c.current_test === 'conflict') verify(bound.length >= 2)
+    if (c.current_test === 'adverse') verify(bound.some(t => t.outcome === 'negative'))
+  }
+  if (r.current_test === 'conflict') verify(r.candidates.some(c => linkedTests(c,tests).length >= 2))
+  if (r.current_test === 'adverse') verify(tests.some(t => t.scope === 'current' && t.outcome === 'negative'))
+}
+
 // A report has no authority of its own. Check every source against this exact
 // inventory, including after the lab recomputes a result without another model call.
-export function checkedReport(s: Snapshot, data: Record<string,unknown>): ControlReport | null {
+export function checkedReport(s: Snapshot, data: Record<string,unknown>, requireBinding=false): ControlReport | null {
   verify(s.scope === 'temporary' && s.controlAnalysis && data.task_id === s.task_id &&
     data.snapshot_id === s.snapshot_id && Number.isSafeInteger(data.model_requests) &&
     Number(data.model_requests) >= 0)
@@ -83,7 +129,7 @@ export function checkedReport(s: Snapshot, data: Record<string,unknown>): Contro
     ['official','draft','unknown'].includes(r.document_status) &&
     ['inferred','unknown'].includes(r.risk_basis) &&
     [r.owner,r.site,r.code,r.machine,r.mode,r.observation,r.event,r.consequence,r.next,
-      r.current_test,r.method].every(v => typeof v === 'string') &&
+      r.method].every(v => typeof v === 'string') && states.includes(r.current_test) &&
     Number.isSafeInteger(r.model_requests) && r.model_requests >= 0 &&
     Array.isArray(r.citations) && Array.isArray(r.candidates) && Array.isArray(r.limitations) &&
     r.limitations.every(nonempty))
@@ -101,15 +147,17 @@ export function checkedReport(s: Snapshot, data: Record<string,unknown>): Contro
   for (const c of r.candidates) {
     verify(c && nonempty(c.id) && !candidates.has(c.id) && nonempty(c.control) &&
       nonempty(c.reason) && typeof c.effect === 'string' &&
-      ['documented','inferred','suggestion'].includes(c.basis) &&
+      ['documented','inferred','suggestion','verification'].includes(c.basis) &&
+      (c.current_test === undefined || states.includes(c.current_test)) &&
       (c.document_status === undefined || ['official','draft','unknown'].includes(c.document_status)) &&
       ['pending','review','accepted','rejected'].includes(c.state) &&
       Array.isArray(c.evidence) && c.evidence.length && c.evidence.every(id => ids.has(id)))
-    if (c.basis === 'documented' || (c.basis !== 'suggestion' && c.document_status === 'official')) {
+    if (c.basis === 'documented' || (c.basis === 'inferred' && c.document_status === 'official')) {
       verify(r.citations.some(ref => ref.role === 'rule' && c.evidence.includes(ref.id)))
     }
     candidates.add(c.id)
   }
+  verifyTests(r,requireBinding)
   return r
 }
 

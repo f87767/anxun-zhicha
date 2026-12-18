@@ -24,7 +24,38 @@
 .ca .ca-answer, .ca .ca-next { gap: 8px; padding: 16px 18px; border-radius: 10px; }
 .ca .ca-answer { background: #edf6f4; color: var(--ca-dark); }
 .ca .ca-answer h3 { font-size: clamp(17px,2cqw,21px); line-height: 1.5; }
-.ca .ca-answer .tag:not(.orange):not(.blue) { color: #35514d; background: #ffffffbf; }
+.ca .ca-answer .tag:not(.orange):not(.blue):not(.red) { color: #35514d; background: #ffffffbf; }
+.ca .ca-answer:is([data-test-state="conflict"],[data-test-state="adverse"]) {
+  background: #fff2ef;
+  color: #862e25;
+  border-left: 4px solid #be483a;
+}
+.ca .ca-answer[data-test-state="missing_result"] { background: #fff7ec; color: #733811; }
+.ca .ca-tag, .ca .tag { white-space: normal; }
+.ca .ca-test {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) minmax(0,1fr);
+  align-items: center;
+  gap: 9px 16px;
+  background: #f6f8fa;
+  border: 1px solid #e0e6eb;
+  padding: 13px 15px;
+  border-radius: 10px;
+}
+.ca .ca-test[data-scope="current"] { background: #fff; }
+.ca .ca-test[data-scope="current"][data-outcome="negative"] {
+  background: #fff7f5;
+  border-color: #edbeb7;
+}
+.ca .ca-test dl { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); margin: 0; gap: 12px; }
+.ca .ca-test dt { font-size: 12px; color: var(--muted); }
+.ca .ca-test dd { margin: 0; font-weight: 600; }
+.ca .ca-test[data-scope="current"][data-outcome="negative"] dl > div:first-child dd {
+  color: #a22c25;
+}
+.ca .ca-test .ca-test-note { color: #526673; font-size: 13px; }
+.ca .ca-test .link { justify-self: start; }
+.ca .link { min-width: 0; max-width: 100%; text-align: left; overflow-wrap: anywhere; }
 .ca .ca-report:not([data-status="ready"]) .ca-answer { background: #fff7ec; color: #733811; }
 .ca .ca-subject {
   margin: 0;
@@ -51,6 +82,7 @@
 }
 .ca .ca-relation[data-state="accepted"] { border-left-color: #21816d; }
 .ca .ca-relation[data-state="rejected"] { border-left-color: #b8c5c9; background: #f8fafb; }
+.ca .ca-relation:is([data-test-state="adverse"],[data-test-state="conflict"]) { border-left-color: #be483a; }
 .ca .ca-relation strong { font-size: 16px; }
 .ca .ca-relation b { color: #546771; font-size: 13px; margin-right: 10px; }
 .ca .ca-relation p { line-height: 1.7; }
@@ -100,6 +132,7 @@
 .rc .ca-context p { font-size: 13px; color: var(--muted); white-space: pre-wrap; }
 .rc .ca-context pre { background: #fff5d9; border-left: 3px solid #d58a24; border-radius: 5px; }
 @container analysis (max-width: 780px) {
+  .ca .ca-test { grid-template-columns: minmax(0,1fr); }
   .ca .ca-facts, .ca .ca-evidence { grid-template-columns: minmax(0,1fr); }
   .ca .ca-subject { grid-template-columns: repeat(2,minmax(0,1fr)); }
 }

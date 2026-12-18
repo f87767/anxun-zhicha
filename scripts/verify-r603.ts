@@ -1,6 +1,6 @@
 // Contract fixtures only. No model, HTTP or browser behavior is simulated here.
 import assert from 'node:assert/strict'
-import { anchorSource, checkedReport, enabledProducts } from '../src/dev/enterpriseDemo/service/control.ts'
+import { anchorSource, checkedReport, enabledProducts, linkedTests } from '../src/dev/enterpriseDemo/service/control.ts'
 import { ServiceError } from '../src/dev/enterpriseDemo/service/contract.ts'
 
 assert.deepEqual(enabledProducts([]),[])
@@ -63,3 +63,38 @@ for (const defect of [{index:17},{file_id:'F1'},{table_id:'U'},{location:'$["rec
   assert.throws(()=>anchorSource({...row,...defect},data),ServiceError)
 }
 console.log('PASS product filters, task/snapshot binding, source/version/digest checks, text anchors, row anchors and unsupported claims')
+
+const proof=(id,role)=>({...line,id,role})
+const good={citation:'yes',control:'测试',scope:'current',result:'符合',review:'审核栏空白',note:'同一对象',outcome:'positive'}
+const bad={...good,citation:'no',result:'不符合',outcome:'negative'}
+const old={...good,citation:'past',scope:'historical',note:'历史资料'}
+const other={...good,citation:'other',control:'另项',scope:'unverified',note:'缺少对象信息'}
+const replaced={...old,citation:'old',scope:'superseded',note:'明确替代'}
+const base={...analysis,citations:[line,row,proof('yes','new'),proof('no','new'),
+  proof('past','clue'),proof('old','clue'),proof('other','clue')]}
+const link={...candidate,current_test:'conflict',evidence:['r1','yes','no']}
+const unrelated={...candidate,id:'unrelated',control:'另项',current_test:'no_matching_record'}
+const onlyCheck={...candidate,id:'check',control:'验证建议',basis:'verification'}
+const check=(report)=>checkedReport(snapshot,{...receipt,analysis:report},true)
+for(const pair of [[good,bad],[bad,good]]) {
+  const tests=[...pair,old,other,replaced]
+  const conflict={...base,current_test:'conflict',tests,candidates:[link,unrelated,onlyCheck]}
+  assert.equal(check(conflict),conflict)
+  assert.deepEqual(linkedTests(link,tests),pair)
+  assert.deepEqual(linkedTests(unrelated,tests),[])
+  for(const change of [
+    {tests:[good,old]}, {tests:undefined}, {tests:[good,{...bad,citation:'deleted'}]},
+    {tests:[good,{...bad,control:'另项'}]}, {tests:[good,{...bad,scope:'historical'}]},
+    {tests:[good,{...bad,outcome:'unsupported'}]},
+    {candidates:[{...link,evidence:[...link.evidence,'other']}]},
+    {candidates:[link,{...unrelated,evidence:['r1','no']}]},
+  ]) assert.throws(()=>check({...conflict,...change}),ServiceError)
+}
+for(const [state,test] of [['adverse',bad],['reported_pending_review',good],
+  ['missing_result',{...good,result:'未见结果',outcome:'unknown'}]]) {
+  const single={...base,citations:[line,row,proof(test.citation,'new')],current_test:state,tests:[test],
+    candidates:[{...candidate,current_test:state,evidence:['r1',test.citation]}]}
+  assert.equal(check(single),single)
+}
+assert.equal(check(analysis),analysis)
+console.log('PASS per-control binding, both conflict orders, historical / unverified / superseded clues, adverse and missing results')

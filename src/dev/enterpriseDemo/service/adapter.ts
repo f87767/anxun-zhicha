@@ -4,7 +4,8 @@ import { anchorSource, checkedReport, enabledProducts, type Citation, type Decis
 
 // Fixed origin from the local lab contract. Never derive an upload target from a URL,
 // browser storage, or an API response. This module is excluded from both builds.
-const base = __R603_DEV__ ? 'http://127.0.0.1:18116/r6/v1' : 'http://127.0.0.1:18112/r6/v1'
+const base = __R603_CLOSE_DEV__ ? 'http://127.0.0.1:18118/r6/v1' :
+  __R603_DEV__ ? 'http://127.0.0.1:18116/r6/v1' : 'http://127.0.0.1:18112/r6/v1'
 type Dict = Record<string, unknown>
 function requireOk(condition: unknown): asserts condition {
   if (!condition) throw new ServiceError('服务回执缺失或与当前授权范围不一致，已停止展示。')
@@ -223,7 +224,7 @@ export async function analysis(s:Snapshot, signal:AbortSignal, request?:Analysis
   const decision=request && 'candidate_id' in request
   const path=decision ? '/analysis/decision' : '/analysis'
   const data=await call(signal,path,request?'POST':'GET',request,t,s.snapshot_id)
-  const report=checkedReport(s,data)
+  const report=checkedReport(s,data,__R603_CLOSE_DEV__)
   if (request) {
     requireOk(report)
     if ('candidate_id' in request) {

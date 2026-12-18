@@ -30,7 +30,8 @@ export default defineConfig(({ command, mode, isPreview }) => {
   const appMode = env.VITE_APP_MODE || (mode === 'live' ? 'live' : 'fixture')
   const basePath = env.VITE_BASE_PATH || (appMode === 'live' ? '/work/' : '/')
   const isLiveDevServe = command === 'serve' && appMode === 'live'
-  const localCheck = command === 'serve' && !isPreview && (mode === 'r602' || mode === 'r603') && appMode === 'fixture'
+  const controls = mode === 'r603' || mode === 'r603close'
+  const localCheck = command === 'serve' && !isPreview && (mode === 'r602' || controls) && appMode === 'fixture'
 
   return {
     base: basePath,
@@ -43,7 +44,8 @@ export default defineConfig(({ command, mode, isPreview }) => {
     define: {
       __SWA_APP_MODE__: JSON.stringify(appMode),
       __R602_DEV__: JSON.stringify(localCheck),
-      __R603_DEV__: JSON.stringify(localCheck && mode === 'r603'),
+      __R603_DEV__: JSON.stringify(localCheck && controls),
+      __R603_CLOSE_DEV__: JSON.stringify(localCheck && mode === 'r603close'),
       __SWA_CONTRACT__: JSON.stringify('SWA-4.1'),
       // Strictly non-empty ONLY in `npm run dev:live` (tree-shaken to "" in build:live and fixture modes!)
       __SWA_DEV_PROXY_TARGET__: JSON.stringify(isLiveDevServe ? FIXED_UPSTREAM_TARGET : ''),
