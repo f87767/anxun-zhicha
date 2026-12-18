@@ -1,0 +1,62 @@
+.regulations.page { gap:14px; }
+.reg-toggle,.reg-tabs,.reg-tabs button,.reg-toggle button,.reg-search,.reg-related button { display:flex; align-items:center; gap:6px }
+.reg-toggle { background:#e9edef; border-radius:10px; padding:4px; gap:2px }
+.reg-toggle button { padding:7px 14px; color:var(--muted); border-radius:7px; font-weight:550 }
+.reg-toggle button[aria-pressed=true] { color:var(--accent); background:white; box-shadow:0 1px 5px #17304416 }
+.reg-form { padding:14px 18px 11px }
+.reg-search { gap:10px }
+.reg-search input { flex:1; width:0 }
+.reg-search .btn { padding-inline:24px }
+.reg-quick { font-size:12px; color:var(--muted); margin-top:9px; gap:12px }
+.reg-quick button { color:var(--blue) }
+.reg-quick button:hover,.reg-related button:hover { text-decoration:underline; color:var(--accent) }
+.reg-layout { display:grid; grid-template-columns:minmax(260px,26%) minmax(0,1fr); gap:14px; align-items:stretch }
+.reg-catalog,.reg-reader { display:flex; flex-direction:column; height:clamp(504px,calc(100dvh - 300px),960px); overflow:hidden }
+.reg-tabs { padding-inline:18px; gap:22px; border-bottom:1px solid var(--border); flex-wrap:wrap }
+.reg-tabs button { font-weight:550; font-size:14px; padding:12px 0 10px; color:var(--muted); border-bottom:2px solid transparent }
+.reg-tabs button[aria-pressed=true] { border-color:var(--accent); color:var(--accent) }
+.reg-tabs button.reg-export { margin-left:auto; font-size:13px; color:var(--blue) }
+.reg-catalog .reg-tabs { gap:0; justify-content:space-between }
+.reg-count { color:var(--muted); font-size:12px; padding:9px 16px; background:#f8fafb }
+.reg-list,.reg-scroll { overflow:auto; min-height:0; flex:1; overscroll-behavior:contain; scrollbar-width:thin }
+.reg-entry { display:block; text-align:left; width:100%; border-top:1px solid #eef0f3; padding:13px 17px; overflow-wrap:anywhere }
+.reg-entry>span,.reg-entry>small,.reg-scroll small { display:block; color:var(--muted); font-size:12px; margin-top:5px }
+.reg-entry:hover { background:#f7fafb }
+.reg-entry[aria-pressed=true] { background:var(--warm); color:#923816; box-shadow:inset 3px 0 var(--accent) }
+.reg-head { padding:16px 20px 13px; border-bottom:1px solid var(--border) }
+.reg-head h2 { font-size:21px; margin:6px 0 2px }
+.reg-actions { margin-top:12px; gap:8px }
+.reg-locate { padding:10px 20px; background:#fafbfc; color:var(--muted); font-size:13px }
+.reg-locate select { width:min(225px,25vw); min-height:31px; padding:5px 9px; font-size:13px }
+.reg-scroll { padding:14px 20px 24px }
+.reg-scroll article { padding:15px 17px; border-bottom:1px solid var(--border) }
+.reg-scroll article p { white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.85; margin:7px 0; font-size:15px }
+.reg-scroll .reg-current { background:#fff9f1; border-radius:8px; border:1px solid #f4ddc2 }
+.reg-current strong { color:var(--accent); font-size:16px }
+.regulations mark { background:#ffe5a0; color:inherit }
+.reg-related { margin-top:16px }
+.reg-related button { width:100%; text-align:left; padding:8px 0; gap:10px; border-bottom:1px solid var(--border) }
+.reg-related button svg { margin-left:auto }
+.reg-scroll>select { margin-top:14px }
+.reg-compare { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr)); gap:10px; margin:14px 0 }
+.reg-compare article { max-height:340px; overflow:auto; background:#f7f9fb; border-radius:8px }
+.reg-compare button { text-align:left; overflow-wrap:anywhere }
+.reg-scroll textarea { display:block; width:100%; margin-bottom:10px }
+.reg-empty,.reg-list>p { padding:24px; color:var(--muted) }
+.reg-source { border:0; border-radius:12px; margin:auto; padding:20px; width:min(1060px,94vw); max-height:93dvh; color:var(--ink) }
+.reg-source::backdrop { background:#14243375 }
+.reg-source iframe { border:0; display:block; width:100%; height:73dvh; margin-top:14px }
+.reg-source>p { margin-top:20px }
+@media(max-width:1100px) {
+  .reg-layout { grid-template-columns:240px minmax(0,1fr) }
+  .reg-catalog,.reg-reader { height:645px }
+  .reg-tabs { gap:12px }
+}
+@media(max-width:850px) {
+  .reg-layout { grid-template-columns:1fr }
+  .reg-catalog { height:240px }
+  .reg-search { flex-wrap:wrap }
+  .reg-search input { min-width:135px!important }
+  .reg-reader { height:740px }
+  .reg-locate select { width:135px }
+}
