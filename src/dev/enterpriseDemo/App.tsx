@@ -1,5 +1,12 @@
-import './base.css'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import './base.css'
+import { UnifiedNav, BusinessOverlays, TitleActions, Landing, MaterialActions } from './Business'
+import './business.css'
+const Regulations=__WORKBENCH__ ? lazy(()=>import('./Regulations')) : null
+const Professional=__WORKBENCH__ ? lazy(()=>import('./Professional')) : null
+const Identify=__WORKBENCH__ ? lazy(()=>import('./Identify')) : null
+const Statistics=__WORKBENCH__ ? lazy(()=>import('./Statistics')) : null
+
 import {
   ShieldCheck,
   ClipboardCheck,
@@ -41,7 +48,7 @@ import { suiteKey as key, canQuote, queryScope } from './access'
 import { SWA_FIXTURE_STORAGE_KEY } from '../swaFixtureAdapter'
 
 const LocalCheck = __R602_DEV__ ? lazy(() => import('./service/LocalCheck')) : null
-const localMode = __R602_DEV__ && new URLSearchParams(location.search).get('source') === 'local'
+const localMode = !__WORKBENCH__ && __R602_DEV__ && new URLSearchParams(location.search).get('source') === 'local'
 
 type Setup = {
   createH: boolean
@@ -73,6 +80,7 @@ const groups: Group[] = [
 ]
 const labels: Record<View, string> = {
   home: '工作台',
+  pro:'专业分析', identify:'风险辨识', stats:'统计分析', directory:'资料清册', drafts:'业务草稿', organization:'组织与岗位',
   inventory: '资料盘点',
   config: '产品与能力配置',
   ent: '企业资料',
@@ -91,7 +99,7 @@ const labels: Record<View, string> = {
   control: '措施验证',
   recheck: '异常与复评',
   query: '法规检索',
-  assistant: '法规问答',
+  assistant: __WORKBENCH__?'AI安全助手':'法规问答',
 }
 const initial: State = {
   hazards: seed.hazards,
@@ -118,6 +126,13 @@ function loadState(): State {
   return initial
 }
 function enabled(v: View, s: Setup) {
+  if (__WORKBENCH__) {
+    if (v==='drafts'||v==='organization') return true
+    if (v==='directory') return s.inventory
+    if (v==='stats'||v==='pro') return s.mods.includes('H') || s.mods.includes('R')
+    if (v==='identify') return s.mods.includes('R')
+    if (v==='assistant') return s.mods.length>0
+  }
   if (v === 'config' || v === 'home') return true
   if (v === 'inventory' && !s.inventory) return false
   if (v === 'systems' && !s.systems) return false
@@ -445,6 +460,7 @@ function Guide({ p, close }: { p: Props; close: () => void }) {
 }
 export default function App() {
   const batch = useInventory()
+  useEffect(()=>{if(__WORKBENCH__){document.title='安巡智查 · 企业安全工作台';document.body.classList.add('aw')}},[])
   const [s, setS] = useState(loadState),
     [r, setR] = useState(() => route(s)),
     [doc, setDoc] = useState(''),
@@ -497,9 +513,10 @@ export default function App() {
     showMenu(false)
     showTips(false)
     setR(t)
-    if (t.view !== view) window.scrollTo(0, 0)
+    if (t.view !== view || t.focus !== focus) window.scrollTo(0, 0)
   }
   function go(v: View, id = '') {
+    if(__WORKBENCH__ && !enabled(v,s)){toast('当前岗位未开通这项能力');return}
     const page = enabled(v, s) ? v : 'home'
     // A photo is added and selected in the same React event. Its ID is checked
     // against the committed private collection on history navigation or reload.
@@ -509,7 +526,7 @@ export default function App() {
       try {
         if (page === view && focus && !id && !focus.startsWith('filter:'))
           history.replaceState(null, '', hash)
-        else history.pushState(null, '', hash)
+        else history.pushState({ax:true}, '', hash)
       } catch {
         location.hash = hash
       }
@@ -519,7 +536,7 @@ export default function App() {
   useEffect(() => {
     const read = () => show(route(s))
     const esc = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
+      if (e.key !== 'Escape' || e.defaultPrevented || document.querySelector('.u-side-open,.u-draft-edit')) return
       if (doc) setDoc('')
       else if (tips) showTips(false)
       else if (menu) showMenu(false)
@@ -569,6 +586,7 @@ export default function App() {
       ok = false
     }
     batch[1]([])
+    window.dispatchEvent(new Event('ax-reset'))
     setS({ ...initial })
     fold([])
     go('home')
@@ -580,7 +598,7 @@ export default function App() {
     fold([])
   }
   const serviceReview = view === 'analysis' && focus === 'external' && s.mods.includes('H') && s.scope
-  const serviceInventory = view === 'inventory' && !focus && s.inventory
+  const serviceInventory = view === 'inventory' && (!focus || __WORKBENCH__) && s.inventory
   const serviceNav = localMode && (
     <>
       {s.inventory && <button className={'ax-start ' + (serviceInventory ? 'active' : '')} onClick={() => go('inventory')}>
@@ -609,7 +627,19 @@ export default function App() {
         {focus === 'external' ? <ScopeReview {...p} /> : <Analysis {...p} />}
       </div>
     ) : null
-  const content = localMode ? (
+  const content = __WORKBENCH__ && (serviceInventory || serviceReview) && LocalCheck ? (
+    <div className="page">
+      <MaterialActions {...p} external={serviceReview}/>
+      <LocalCheck key={view} scope={serviceReview?'external_readonly':'temporary'} products={s.mods}/>
+    </div>
+  ) : __WORKBENCH__ && (view==='assistant'||view==='drafts') ? null
+    : __WORKBENCH__ && view==='directory' ? <Inventory {...p} batch={batch}/>
+    : __WORKBENCH__ && view==='organization' ? <MaterialActions {...p} organization/>
+    : (view==='query'||view==='law') && Regulations ? <Regulations {...p}/>
+    : view==='pro' && Professional ? <Professional {...p}/>
+    : view==='identify' && Identify ? <Identify {...p}/>
+    : view==='stats' && Statistics ? <Statistics {...p}/>
+    : localMode ? (
     LocalCheck && (serviceInventory || serviceReview) ? (
       <Suspense fallback={<p role="status">正在核验本地服务…</p>}>
         <LocalCheck key={view} scope={serviceReview ? 'external_readonly' : 'temporary'} products={s.mods} />
@@ -633,7 +663,7 @@ export default function App() {
     ) : view === 'inventory' ? (
       <Inventory {...p} batch={batch} />
     ) : view === 'home' ? (
-      <Home {...p} />
+      <>{__WORKBENCH__ && <Landing {...p}/>}<Home {...p} /></>
     ) : view === 'config' ? (
       <Settings data={s} reset={reset} apply={apply} />
     ) : view === 'objects' ? (
@@ -668,7 +698,7 @@ export default function App() {
           </button>
         </div>
         <nav className="ax-tree" aria-label="业务菜单">
-          {localMode ? serviceNav : <>
+          {__WORKBENCH__ ? <UnifiedNav {...p} allowed={v=>enabled(v,s)} counts={counts}/> : localMode ? serviceNav : <>
           <button className={'ax-start ' + (view === 'home' ? 'active' : '')} onClick={() => go('home')}>
             <LayoutDashboard size={17} />
             工作台
@@ -708,7 +738,7 @@ export default function App() {
           {localMode ? <button onClick={() => location.assign('?demo=enterprise#home')}>返回离线演示</button> :
           <button onClick={() => go('config')} className={view === 'config' ? 'active' : ''}>
             <SlidersHorizontal size={16} />
-            {labels.config}
+            {__WORKBENCH__?'设置':labels.config}
           </button>}
         </div>
       </aside>
@@ -718,11 +748,11 @@ export default function App() {
             <button className="ax-small" onClick={() => showMenu(true)} aria-label="打开菜单">
               <Menu size={20} />
             </button>
-            <span className="ax-desktop">{group?.label || '企业安全管理'}</span>
+            {__WORKBENCH__ && (focus||view!=='home') ? <button className="u-back" onClick={()=>history.state?.ax ? history.back() : go('home')}>‹ 返回</button> : <span className="ax-desktop">{__WORKBENCH__?'安巡智查':group?.label || '企业安全管理'}</span>}
             <ChevronRight className="ax-desktop" size={13} />
             <strong>{localMode ? (serviceReview ? '外部台账核对' : serviceInventory ? '资料盘点' : '访问受限') : labels[view]}</strong>
           </div>
-          {localMode ? <div className="row">
+          {__WORKBENCH__ ? <TitleActions {...p}/> : localMode ? <div className="row">
             <span className="tag blue">开发联调 · 只读</span>
             <a className="link" href="?demo=enterprise#home">返回离线演示</a>
           </div> :
@@ -748,7 +778,8 @@ export default function App() {
               浏览器未保存本次更改，刷新后可能丢失。请仅使用演示资料。
             </p>
           )}
-          <div key={view === 'config' ? view : [view, s.mods.join(''), s.createH, s.createR, s.scope, s.systems, s.equipment].join('-')}>{content}</div>
+          <div key={view === 'config' ? view : [view, s.mods.join(''), s.createH, s.createR, s.scope, s.systems, s.equipment].join('-')}><Suspense fallback={<p role="status">正在打开…</p>}>{content}</Suspense></div>
+          {__WORKBENCH__ && <BusinessOverlays {...p}/>}
         </div>
       </main>
       <nav className="ax-mobile" aria-label="现场快捷操作">

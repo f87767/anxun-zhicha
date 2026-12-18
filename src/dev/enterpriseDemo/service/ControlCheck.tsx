@@ -8,6 +8,7 @@ import './control.css'
 
 type Props = {
   snapshot: Snapshot
+  initialQuestion?:string
   disabled: boolean
   locate: (cite: Citation) => void
   revoke: (error: ServiceError) => void
@@ -46,10 +47,13 @@ const basisName = {
   documented:'资料明示', inferred:'推测，待核', suggestion:'建议，待核', verification:'核验建议 · 不计作预防屏障',
 }
 
+// Keep only completion signals across navigation. Newly mounted views must
+// read the report through the authorized API, even after awaiting a request.
+const running = new Map<string, Promise<void>>()
 // Mounted once for each authorized snapshot. Neither prompts nor results go into
 // browser persistence. This controller never holds the upload/revocation lock.
-export default function ControlCheck({snapshot, disabled, locate, revoke}: Props) {
-  const [question, input] = useState('')
+export default function ControlCheck({initialQuestion,snapshot, disabled, locate, revoke}: Props) {
+  const [question, input] = useState(initialQuestion || '')
   const [report, display] = useState<ControlReport | null>(null)
   const [operation, setOperation] = useState<Operation>('restoring')
   const [problem, setProblem] = useState('')
@@ -65,7 +69,20 @@ export default function ControlCheck({snapshot, disabled, locate, revoke}: Props
     if (!deciding) display(null)
     setProblem('')
     try {
-      const current = await analysis(snapshot, controller.signal, action)
+      const key=snapshot.task_id+'/'+snapshot.snapshot_id
+      const inflight=__WORKBENCH__ && running.get(key)
+      if(!action && inflight){
+        setOperation('asking')
+        await inflight
+        if(controller.signal.aborted)return
+      }
+      const keep=__WORKBENCH__ && action && 'question' in action
+      const req=analysis(snapshot,keep?new AbortController().signal:controller.signal,action)
+      if(keep) {
+        const done=req.then(()=>{},()=>{}).finally(()=>{if(running.get(key)===done)running.delete(key)})
+        running.set(key,done)
+      }
+      const current = await req
       if (!controller.signal.aborted) {
         display(current)
         if (current) input(current.question)
@@ -178,7 +195,7 @@ function Report({report:r,locked,locate,decide}:ReportProps) {
     <div className="ca-answer" data-test-state={r.current_test}>
       <div className="between">
         <span className="tag orange"><ShieldQuestion size={14}/>{statusName[r.status]}</span>
-        <span className="muted">{methodName[r.method] || '本次核对'} · 本轮模型请求 {r.model_requests} 次</span>
+        <span className="muted">{methodName[r.method] || '本次核对'}{!__WORKBENCH__ && <> · 本轮模型请求 {r.model_requests} 次</>}</span>
       </div>
       <h3 data-testid="analysis-summary">{r.summary}</h3>
       {ready && <div className="row">

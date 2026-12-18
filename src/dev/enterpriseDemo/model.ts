@@ -1,6 +1,7 @@
 export type Mod = 'H' | 'R' | 'Q'
 export type View =
   | 'inventory'
+  | 'pro' | 'identify' | 'stats' | 'directory' | 'drafts' | 'organization'
   | 'home'
   | 'ent'
   | 'law'

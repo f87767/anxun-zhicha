@@ -4,6 +4,7 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
+    "start": "vite --mode enterprise --port 5180 --strictPort --host 127.0.0.1",
     "dev": "vite --mode fixture",
     "dev:fixture": "vite --mode fixture --host 127.0.0.1 --port 5174 --strictPort",
     "dev:r602": "vite --mode r602 --host 127.0.0.1 --port 5175 --strictPort",

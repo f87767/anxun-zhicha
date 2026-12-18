@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import type {Book} from './regulationTools'
 import {
   ArrowUpRight,
   ClipboardCheck,
@@ -21,7 +22,7 @@ import { company, today } from './model'
 import { PhotoPicker } from './PhotoPicker'
 type Tile = {
   label: string
-  count: number
+  count: number|string
   detail: string
   icon: LucideIcon
   color: string
@@ -33,6 +34,15 @@ export default function Home(p: Props & { inventory?: boolean }) {
     R = mods.includes('R'),
     Q = mods.includes('Q')
   const [kind, filter] = useState('全部')
+  const [books,catalog]=useState<Book[]|null>()
+  useEffect(()=>{
+    if(!__WORKBENCH__)return
+    const ac=new AbortController()
+    import('./regulationTools').then(lib=>lib.request('',ac.signal)).then(r=>r.json())
+      .then(items=>{if(!ac.signal.aborted)catalog(items)})
+      .catch(()=>{if(!ac.signal.aborted)catalog(null)})
+    return ()=>ac.abort()
+  },[])
   const confirmed = hs.filter(formal),
     open = confirmed.filter((h) => h.status !== '已销号'),
     late = hs.filter(overdue)
@@ -56,9 +66,9 @@ export default function Home(p: Props & { inventory?: boolean }) {
       open: () => go('ent'),
     },
     {
-      label: '法规与标准',
-      count: law.length,
-      detail:
+      label: __WORKBENCH__?'法规与案例库':'法规与标准',
+      count: __WORKBENCH__?books?.length??'—':law.length,
+      detail: __WORKBENCH__?(books?'法规、标准与案例 · 归档版本':books===null?'目录暂不可用':'正在读取目录'):
         '本机上传 ' +
         law.filter((d) => d.uploaded).length +
         ' 份 · ' +
@@ -187,7 +197,7 @@ export default function Home(p: Props & { inventory?: boolean }) {
   )
   return (
     <div className="page">
-      <div className="pagehead">
+      <div className="pagehead aw-head">
         <div>
           <h1>{H || R ? '安全工作台' : '企业资料工作台'}</h1>
           <p>
@@ -389,10 +399,15 @@ export default function Home(p: Props & { inventory?: boolean }) {
       )}
       <div className="cols2">
         {summary('企业资料', 'ent', ent)}
-        {summary('法规与标准', 'law', law)}
+        {__WORKBENCH__?<section className="panel pad ax-gap">
+          <div className="between"><h2>法规与标准 · 归档版</h2><button className="link" onClick={()=>go('law')}>进入法规库 <ChevronRight size={14}/></button></div>
+          <div>{books?.slice(0,4).map(b=><button key={b.code} className="ax-docrow" onClick={()=>go('law',b.first)}>
+            <BookOpen size={16}/><div><b>{b.title}</b><p className="muted">{b.version} · {b.sector} · 现行效力待核</p></div><ChevronRight size={14}/></button>)}
+          {!books&&<p className="muted">{books===null?'目录暂不可用，请稍后重试。':'正在读取目录…'}</p>}</div>
+        </section>:summary('法规与标准', 'law', law)}
       </div>
       <div className="between ax-faint">
-        <span>仅统计当前演示数据，不含外部系统与未核对的文件内容。</span>
+        <span>本页统计企业样例台账，临时授权资料单独核对。</span>
         <button className="link" onClick={() => go('config')}>
           <Settings2 size={14} />
           配置产品

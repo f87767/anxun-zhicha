@@ -35,7 +35,7 @@ export function App() {
     <Suspense
       fallback={
         <div className="h-screen flex items-center justify-center bg-[#F7F7F5] text-[14px] text-[#71717A]">
-          正在加载安巡智查演练工作台…
+          正在加载安巡智查工作台…
         </div>
       }
     >

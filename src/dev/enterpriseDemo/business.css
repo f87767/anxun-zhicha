@@ -1,0 +1,79 @@
+.aw{--bg:#f3f6f9;--ink:#172e40;--green:#08766e;--side:206px;background:#f3f6f9}
+.aw .ax-nav{background:#102c3d;color:#fff;border:none;box-shadow:4px 0 18px #122a4010}
+.aw .ax-brand{color:#fff;height:75px;font-size:21px}
+.aw .ax-logo{color:white;background:#08877d;border-radius:11px}
+.aw .ax-tree{padding:8px 13px}
+.aw .ax-tree .u-menu{font-weight:500;font-size:15px;min-height:43px;margin-bottom:5px;gap:12px}
+.aw .ax-tree button,.aw .ax-foot button{color:#d1dfe9}
+.aw .ax-tree .ax-child{color:#bdd0dc;font-size:13px;padding-left:42px;margin-bottom:3px}
+.aw .ax-tree .ax-child.active{color:#71ebd6;background:#ffffff0b}
+.aw .ax-tree button:hover,.aw .ax-foot button:hover,.aw .ax-foot button.active{color:white;background:#ffffff12}
+.aw .ax-tree .u-menu.active,.aw .ax-tree .u-menu.active:hover{background:#08766e;color:white;font-weight:650}
+.aw .ax-tree .u-menu svg:nth-of-type(2){margin-left:auto}
+.aw .ax-foot{border-top:1px solid #ffffff25}
+.aw .ax-foot button{font-size:14px}
+.aw .ax-tree .ax-count{background:#ffffff1f;color:#fff}
+.aw .ax-top{height:58px;z-index:21}
+.aw .container{padding:22px clamp(18px,2.1vw,40px) 46px;max-width:1660px;width:100%}
+.aw .u-ai{background:#e4f7f4;border-color:#c0e6dd;color:#076f67}
+.u-back{color:#376a83;font-size:14px}
+.u-org{padding-right:10px;border-right:1px solid #dde5ea}
+.u-landing{display:grid;grid-template-columns:1.74fr 1fr;gap:18px;margin:0 0 21px}
+.u-prompt{border-radius:15px;background:radial-gradient(ellipse at 100% 0,#2b8c8b 0,transparent 60%),linear-gradient(120deg,#0d3649,#13545b);padding:23px 26px;color:white;display:flex;flex-direction:column;justify-content:center;gap:18px}
+.u-prompt h1,.u-prompt h1 svg{display:flex;align-items:center;gap:12px;color:white;font-size:23px}
+.u-prompt h1 svg{color:#93e7d7}
+.u-prompt .between>span{color:#d4edeb;font-size:13px}
+.u-prompt form{display:flex;align-items:center;background:#fff;padding:6px;box-shadow:0 4px 16px #05233126;border-radius:11px;gap:10px}
+.u-prompt form input{background:none;width:100%;min-width:0;border:0;box-shadow:none;outline:none;padding:8px 11px;color:#193448;font-size:15px}
+.u-prompt form:focus-within{box-shadow:0 0 0 3px #83dacf}
+.u-prompt form button{display:grid;place-items:center;background:#0a8177;width:40px;height:39px;flex-shrink:0;border-radius:8px;color:white}
+.u-quick{display:flex;gap:6px 15px;flex-wrap:wrap}
+.u-quick button{color:#d5eded;display:flex;align-items:center;gap:4px;font-size:12px}
+.u-quick button:hover{color:#fff;text-decoration:underline}
+.u-focus{padding:14px 19px;display:flex;flex-direction:column;justify-content:center}
+.u-focus .between{margin-bottom:5px}
+.u-focus button{display:flex;gap:9px;align-items:center;font-size:13px;min-height:32px;text-align:left}
+.u-focus button>span{flex:1;min-width:0}
+.u-focus button>svg:first-child{color:#067c73}
+.u-focus button em{font-style:normal;color:#637785;font-size:12px}
+.u-focus button:hover{color:var(--green)}
+.aw .aw-head h1{font-size:21px}
+.aw .aw-head h1 + p{display:none}
+.aw .aw-head{margin-bottom:0}
+.aw .ax-tile{border-radius:12px}
+.u-side[hidden],.u-full[hidden]{display:none!important}
+.u-side-open{position:fixed;top:0;right:0;bottom:0;width:min(470px,100vw);background:white;box-shadow:-9px 0 36px #0e293832;z-index:1200;overflow:auto;isolation:isolate}
+.u-full{min-width:0}
+.u-draft-edit{display:flex;position:fixed;inset:0;align-items:center;justify-content:center;z-index:1500;background:#0e29385c}
+.u-draft-edit>section{max-height:90dvh;overflow:auto;width:min(635px,95vw)}
+.u-draft-edit label,.u-draft-edit textarea,.u-draft-edit input{display:block;width:100%}
+.u-draft-edit textarea,.u-draft-edit input{border:1px solid #d5e1e7;border-radius:8px;padding:9px;margin-top:6px}
+.u-card-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,315px),1fr));gap:15px}
+.aw .rc>.pagehead h1,.aw .rc>.pagehead p{display:none}
+.aw .rc>.pagehead{margin-bottom:0;position:relative}
+.aw .rc-ids .u-id{max-width:9ch;display:inline-block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}
+.aw .rc>.pagehead>.btn{position:absolute;right:118px;top:23px;padding:3px 9px;min-height:29px;font-size:13px}
+@media(max-width:930px){.aw{--side:0px}.aw .ax-nav.open{width:238px}}
+@media(max-width:660px){.aw .rc>.pagehead>.btn{position:static}.aw .u-org,.aw .ax-avatar,.aw .u-actions>.muted{display:none}}
+.aw .rc .rc-ids{gap:12px}
+.aw .rc{gap:0}
+.aw .rc>.panel{margin-bottom:16px}
+.aw .ax-tree .u-menu:focus-visible,.aw .u-focus button:focus-visible{outline:2px solid #1a9d89}
+@media(min-width:1280px) and (max-height:800px){.u-prompt{gap:13px;padding:17px 22px}.u-focus{padding:11px 16px}.u-landing{margin-bottom:15px}.aw .container{padding-top:16px}.aw .ax-tree .u-menu{min-height:40px}}
+@media(max-width:1120px){.u-landing{grid-template-columns:1fr 1fr}.u-prompt .between>span{display:none}.u-prompt{padding:17px}.u-quick{gap:4px}}
+@media(max-width:850px){.u-landing{grid-template-columns:1fr}.u-prompt h1{font-size:20px}.u-quick button{font-size:12px}.aw .container{padding:13px 13px 92px}.aw .u-actions{flex-wrap:nowrap;gap:4px}.aw .u-actions .btn{font-size:12px;padding:4px 7px}.aw .u-actions svg{display:none}.aw .ax-top{padding-inline:12px}.aw .u-back{display:none}.aw .rc>.pagehead>.btn{position:static}.aw .ax-crumb{gap:4px}}
+.u-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr));gap:16px}
+.u-num{font-size:30px;display:block;margin-block:6px;color:#0b766b}
+.u-chartbar{display:grid;grid-template-columns:34% minmax(0,1fr) 30px;align-items:center;gap:12px;text-align:left;font-size:13px}
+.u-chartbar span:nth-child(2){display:block;border-radius:4px;background:#eef4f6;height:14px}
+.u-chartbar i{display:block;height:14px;border-radius:4px}
+.u-chartbar:hover{color:var(--green);text-decoration:underline}
+.u-samples,.u-source{display:flex;flex-wrap:wrap;align-items:center;gap:12px;background:#f2f7f8;border:1px solid #dde8ec;border-radius:10px;padding:15px}
+.u-samples>div{flex:1;min-width:240px}
+.u-source{display:block;overflow-wrap:anywhere}
+.u-jsalist>section{display:grid;grid-template-columns:1fr 1.25fr 1.4fr;gap:22px;padding:20px;border-bottom:1px solid #e0e9ec;min-width:0}
+.u-jsalist>section>div{min-width:0;overflow-wrap:anywhere;display:flex;flex-direction:column;align-items:start;gap:10px}
+.u-quote{font-size:13px;display:block;text-align:left;color:#15675f;background:#f1f8f7;border-radius:7px;padding:7px 10px;overflow-wrap:anywhere}
+.u-quote svg{display:inline;margin-right:6px}
+.u-span{grid-column:1/-1}.u-span textarea{width:100%}
+@media(max-width:850px){.u-jsalist>section{grid-template-columns:1fr}}

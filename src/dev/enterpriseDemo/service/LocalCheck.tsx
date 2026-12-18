@@ -8,6 +8,7 @@ import Review from './Review'
 import ControlCheck from './ControlCheck'
 import { boundFile, enabledProducts, type Citation } from './control'
 import './local.css'
+import practice from './practice'
 
 const labels = {
   unread:'未读',original_only:'仅原件',partial:'局部预读',text:'正文可读',table:'表格可读',
@@ -26,6 +27,7 @@ window.addEventListener('storage',e=>{ if (!e.key || e.key===suiteKey) api.forge
 window.addEventListener('pagehide',api.forgetAll)
 
 export default function LocalCheck({scope,products}:{scope:Scope; products:readonly string[]}) {
+  const [loadingSample,loading]=useState(false)
   const external=scope==='external_readonly'
   const [caps,access]=useState<Access>()
   const [snapshot,show]=useState<Snapshot>()
@@ -253,20 +255,28 @@ export default function LocalCheck({scope,products}:{scope:Scope; products:reado
   }
   const summary=snapshot?.summary
   if (suspended) return <div className="page rc" role="status">正在核验当前授权…</div>
-  return <div className="page rc" aria-busy={!!busy}>
+  const known=__WORKBENCH__ && !external && snapshot && practice.find(p=>p.docs.length===snapshot.files.length && p.docs.every(d=>snapshot.files.some(f=>f.sha256===d.hash)))
+  async function useSample(docs:typeof practice[number]['docs']){
+    loading(true)
+    try{
+      const chosen=docs.map(d=>new File([d.text],d.name,{type:d.name.endsWith('.txt')?'text/plain':'application/json'}))
+      select(chosen)
+    } finally {loading(false)}
+  }
+  return <div className="page rc"  aria-busy={!!busy}>
     <div className="pagehead">
       <div><h1>{external?'外部台账核对':'资料盘点'}</h1>
         <p>{external?'只核对独立授权的外部明细，不计入企业台账。':'临时读取选定的虚构文件，不自动归档。'}</p></div>
       <button className="btn" disabled={!!busy} onClick={()=>void refresh()}><RefreshCw size={15}/>{available?'按授权刷新':'重新连接'}</button>
     </div>
     <section className="panel pad rc-stack">
-      <div className="between"><h2 className="row"><ShieldCheck size={18}/>本地服务核对</h2>
-        <span className={'tag '+(error?'orange':caps?'green':'blue')}>{error?'需重新核对':caps?'本机实验服务':'正在连接'}</span></div>
-      {caps && <><p>{caps.notice}</p>
-        <p className="muted">每批最多 {caps.maxFiles} 件 · 单件 {mb(caps.maxFileBytes)} MiB · 本任务最多 {caps.maxTaskFiles} 件、{mb(caps.maxTaskBytes)} MiB · {caps.retain}。切换两个核对入口可回到当前任务。刷新浏览器或离开联调页后需重新选件。</p></>}
+      <div className="between"><h2 className="row"><ShieldCheck size={18}/>当前资料授权</h2>
+        <span className={'tag '+(error?'orange':caps?'green':'blue')}>{error?'需重新核对':caps?'服务已连接':'正在连接'}</span></div>
+      {caps && <>{!__WORKBENCH__ && <p>{caps.notice}</p>}
+        <p className="muted">每批最多 {caps.maxFiles} 件 · 单件 {mb(caps.maxFileBytes)} MiB · 本任务最多 {caps.maxTaskFiles} 件、{mb(caps.maxTaskBytes)} MiB · {caps.retain}。切换两个核对入口可回到当前任务。刷新浏览器或任务到期后需重新选件。</p></>}
       {snapshot && <div className="rc-ids">
-        <span>任务 <code data-testid="task-id">{snapshot.task_id}</code></span>
-        <span>快照 <code data-testid="snapshot-id">{snapshot.snapshot_id}</code></span>
+        <span>任务 <code className="u-id" data-testid="task-id">{snapshot.task_id}</code></span>
+        <span>快照 <code className="u-id" data-testid="snapshot-id">{snapshot.snapshot_id}</code></span>
         {snapshot.expires && <span>授权至 {new Date(snapshot.expires).toLocaleTimeString('zh-CN')}</span>}
       </div>}
       {error && <div role="alert" className="rc-error">{error} 未展示旧结果或模拟数据。</div>}
@@ -286,8 +296,13 @@ export default function LocalCheck({scope,products}:{scope:Scope; products:reado
             <FilePlus2 size={15}/>{snapshot.files.length?'补交文件':'选择文件'}</button>
           <button className="link" disabled={!!busy} onClick={finish}>关闭任务</button>
         </div>
+         {__WORKBENCH__&&!external&&!selected.length&&!snapshot.files.length&&<div className="u-samples">
+        <div><b>从企业样例开始</b><p className="muted">选择原始资料后确认授权。两家企业分别建任务，分析按实际返回展示。</p></div>
+        {practice.map(c=><button disabled={!!busy||loadingSample} key={c.title} className="btn small" onClick={()=>void useSample(c.docs)}>{c.title}</button>)}
+        </div>}
+        {known&&!!known.extra.length&&!selected.length&&<div className="row u-samples"><span>柏里厂 · 后补复测原件（样例）</span><button className="btn small" disabled={!!busy} onClick={()=>void useSample(known.extra)}>选择补件</button></div>}
         {selected.length>0 && <div className="rc-summary rc-stack">
-          <strong>本次选中 {selected.length} 件，仅授权本机实验服务读取原件</strong>
+          <strong>本次选中 {selected.length} 件，本任务临时授权读取原件</strong>
           <div className="rc-list">{selected.map((f,i)=><div key={i}>{f.name} · {f.size.toLocaleString()} 字节</div>)}</div>
           <div className="row"><button className="btn primary" disabled={!!busy} onClick={()=>submit()}>授权并提交</button>
             <button className="btn" onClick={()=>select([])}>取消</button></div>
@@ -301,7 +316,7 @@ export default function LocalCheck({scope,products}:{scope:Scope; products:reado
     {summary && snapshot && <>
       {__R603_DEV__ && !external && !!summary.selected && !selected.length &&
         caps?.controlAnalysis && snapshot.controlAnalysis && enabledProducts(products).length>0 &&
-        <ControlCheck key={snapshot.task_id+'-'+snapshot.snapshot_id} snapshot={snapshot}
+        <ControlCheck initialQuestion={known?known.question:undefined} key={snapshot.task_id+'-'+snapshot.snapshot_id} snapshot={snapshot}
           disabled={!!busy} revoke={handle}
           locate={cite=>preview(boundFile(snapshot,cite),cite.table_id,cite.index,undefined,cite)} />}
       <section className="panel pad rc-stack">

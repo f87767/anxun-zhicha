@@ -2,7 +2,7 @@ import { getS01FixturePreset } from '../s01EntitlementPresets'
 import { buildEntitlementScopeSignature } from '../../utils/productRouting'
 import { company, type Doc } from './model'
 
-export const suiteKey = 'anxun-demo-suite-20261218-v1'
+export const suiteKey = typeof __WORKBENCH__ !== 'undefined' && __WORKBENCH__ ? 'anxun-workbench-suite-v1' : 'anxun-demo-suite-20261218-v1'
 export const enterpriseQuery = {
   ...getS01FixturePreset('C03'),
   enterpriseId: 'enterprise-demo-jinan',

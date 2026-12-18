@@ -394,7 +394,7 @@ const FixtureDevHost: React.FC<HostProps> = (props) => {
   if (new URLSearchParams(window.location.search).get('source') === 'local' && (!__R602_DEV__ || demo !== 'enterprise')) {
     return <main><h1>当前入口不可用</h1><p>此环境不支持读取本地任务。</p><a href="?demo=enterprise">返回离线演示</a></main>;
   }
-  if (__SWA_APP_MODE__ === 'fixture' && demo === 'enterprise') {
+  if (__WORKBENCH__ || (__SWA_APP_MODE__ === 'fixture' && demo === 'enterprise')) {
     return <React.Suspense fallback={<p>正在打开企业工作台…</p>}><EnterpriseDemo /></React.Suspense>;
   }
   if (__SWA_APP_MODE__ === 'fixture' && demo === 'enterprise-legal') {
