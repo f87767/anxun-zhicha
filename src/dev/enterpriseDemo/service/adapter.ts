@@ -44,7 +44,7 @@ async function call(signal:AbortSignal, path:string, method='GET', body?:FormDat
   if (batchKey) headers['Idempotency-Key']=batchKey
   const multipart = body instanceof FormData
   if (body && !multipart) headers['Content-Type']='application/json'
-  const timeout = AbortSignal.timeout(path==='/analysis' && method==='POST' ? 240000 : 30000)
+  const timeout = AbortSignal.timeout(path==='/analysis' && method==='POST' ? 450000 : 30000)
   try {
     const response = await fetch(base + (task ? '/tasks/' + task.id : '') + path, {
       headers, method, body: multipart ? body : body && JSON.stringify(body),
