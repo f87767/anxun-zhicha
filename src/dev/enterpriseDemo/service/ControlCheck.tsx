@@ -38,7 +38,7 @@ const testName: Record<string,string> = {
 }
 const roleName: Record<string,string> = {
   asset:'设备依据', context:'作业背景', observation:'现场观察', work_order:'工单记录',
-  rule:'措施依据', new:'补充核验', other:'其他线索',
+  rule:'措施依据', new:'补充核验', review:'审核情况', other:'其他线索',
 }
 const basisName = {
   documented:'资料明示', inferred:'推测，待核', suggestion:'建议，待核',
@@ -173,7 +173,9 @@ function Report({report:r,locked,locate,decide}:ReportProps) {
             <div className="between">
               <div className="row"><strong>{c.control}</strong>
                 <span className="tag">{basisName[c.basis]}</span>
-                {c.basis==='documented' && <span className="tag">{documentName[r.document_status]}</span>}
+                {c.basis!=='suggestion' && <span className={'tag '+(c.document_status==='official'?'blue':'orange')}>
+                  依据 · {documentName[c.document_status ?? 'unknown']}
+                </span>}
               </div>
               <span className={'tag '+(c.state==='accepted'?'green':c.state==='rejected'?'':'orange')}>{stateName[c.state]}</span>
             </div>

@@ -20,6 +20,7 @@ export interface Candidate {
   reason: string
   effect: string
   basis: 'inferred' | 'documented' | 'suggestion'
+  document_status?: 'official' | 'draft' | 'unknown'
   state: 'pending' | 'review' | Decision
   evidence: string[]
 }
@@ -101,9 +102,12 @@ export function checkedReport(s: Snapshot, data: Record<string,unknown>): Contro
     verify(c && nonempty(c.id) && !candidates.has(c.id) && nonempty(c.control) &&
       nonempty(c.reason) && typeof c.effect === 'string' &&
       ['documented','inferred','suggestion'].includes(c.basis) &&
+      (c.document_status === undefined || ['official','draft','unknown'].includes(c.document_status)) &&
       ['pending','review','accepted','rejected'].includes(c.state) &&
       Array.isArray(c.evidence) && c.evidence.length && c.evidence.every(id => ids.has(id)))
-    if (c.basis === 'documented') verify(r.citations.some(ref => ref.role === 'rule' && c.evidence.includes(ref.id)))
+    if (c.basis === 'documented' || (c.basis !== 'suggestion' && c.document_status === 'official')) {
+      verify(r.citations.some(ref => ref.role === 'rule' && c.evidence.includes(ref.id)))
+    }
     candidates.add(c.id)
   }
   return r

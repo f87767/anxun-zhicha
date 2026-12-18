@@ -27,6 +27,11 @@ const analysis = {
 }
 const ok = {...receipt, analysis}
 assert.equal(checkedReport(snapshot,ok),analysis)
+const individual={...analysis,document_status:'unknown',candidates:[
+  {...candidate,basis:'inferred',document_status:'official'},
+  {...candidate,id:'second',basis:'suggestion',document_status:'unknown',evidence:['r2']},
+]}
+assert.equal(checkedReport(snapshot,{...receipt,analysis:individual}),individual)
 assert.equal(checkedReport(snapshot,{...receipt,analysis:null}),null)
 for (const status of ['clarify','unavailable','insufficient']) {
   const report={...analysis,status,candidates:[],citations:[],document_status:'unknown',method:'source_only'}
@@ -40,6 +45,8 @@ for (const change of [{task_id:'other'},{snapshot_id:'revoked'},{scope:'external
 for (const change of [{effectiveness:'confirmed'},{owner:''},{model_requests:-1},{citations:[row,row]},
   {citations:[{...line,revision:'stale'},row]},{citations:[line,{...row,table_id:'missing'}]},
   {candidates:[{...candidate,evidence:['missing']}]},{candidates:[{...candidate,evidence:['r2']}]},
+  {candidates:[{...candidate,document_status:'unsupported'}]},
+  {candidates:[{...candidate,basis:'inferred',document_status:'official',evidence:['r2']}]},
   {candidates:[candidate,candidate]},{candidates:[{...candidate,state:'closed'}]}]) {
   assert.throws(()=>checkedReport(snapshot,{...receipt,analysis:{...analysis,...change}}),ServiceError)
 }
